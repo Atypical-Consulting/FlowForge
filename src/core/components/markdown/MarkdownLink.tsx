@@ -34,7 +34,7 @@ export function MarkdownLink({
     // Relative links
     const resolvedPath = resolveRelativePath(currentFilePath, href);
 
-    if (href.endsWith(".md") || href.endsWith(".mdx")) {
+    if (/\.mdx?$/i.test(resolvedPath)) {
       // Markdown link → replace current blade
       replaceBlade({
         type: "viewer-markdown",
