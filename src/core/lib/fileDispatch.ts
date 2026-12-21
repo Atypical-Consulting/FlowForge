@@ -67,7 +67,9 @@ const BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
 ]);
 
 function getExtension(filePath: string): string {
-  return filePath.split(".").pop()?.toLowerCase() ?? "";
+  const name = filePath.split("/").pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  return dot === -1 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
 /**
