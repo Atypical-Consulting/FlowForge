@@ -381,6 +381,37 @@ pub async fn checkout_branch(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Delete `name` unless it is checked out or, without `force`, holds commits
+/// that HEAD does not have. Nothing is merged into a HEAD without commits.
+fn delete_local_branch(
+    repo: &git2::Repository,
+    name: &str,
+    force: bool,
+) -> Result<(), GitError> {
+    let mut branch = repo
+        .find_branch(name, git2::BranchType::Local)
+        .map_err(|_| GitError::BranchNotFound(name.to_string()))?;
+
+    if branch.is_head() {
+        return Err(GitError::CannotDeleteCurrentBranch);
+    }
+
+    if !force {
+        let tip = branch.get().peel_to_commit()?.id();
+        let merged = match repo.head() {
+            Ok(head) => is_merged_into(repo, head.peel_to_commit()?.id(), tip)?,
+            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => false,
+            Err(e) => return Err(e.into()),
+        };
+        if !merged {
+            return Err(GitError::BranchNotMerged(name.to_string()));
+        }
+    }
+
+    branch.delete()?;
+    Ok(())
+}
+
 /// Delete a local branch.
 #[tauri::command]
 pub async fn delete_branch(
@@ -396,26 +427,7 @@ pub async fn delete_branch(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let mut branch = repo
-            .find_branch(&branch_name, git2::BranchType::Local)
-            .map_err(|_| GitError::BranchNotFound(branch_name.clone()))?;
-
-        if branch.is_head() {
-            return Err(GitError::CannotDeleteCurrentBranch);
-        }
-
-        if !force {
-            let head_commit = repo.head()?.peel_to_commit()?;
-            let branch_commit = branch.get().peel_to_commit()?;
-
-            if !is_merged_into(&repo, head_commit.id(), branch_commit.id())? {
-                return Err(GitError::BranchNotMerged(branch_name));
-            }
-        }
-
-        branch.delete()?;
-
-        Ok(())
+        delete_local_branch(&repo, &branch_name, force)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -674,42 +686,12 @@ pub async fn batch_delete_branches(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let head_commit = match repo.head() {
-            Ok(head) => Some(head.peel_to_commit()?),
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
-            Err(e) => return Err(e.into()),
-        };
-
         let mut results = Vec::with_capacity(branch_names.len());
         let mut total_deleted = 0u32;
         let mut total_failed = 0u32;
 
         for name in &branch_names {
-            let result: Result<(), String> = (|| {
-                let mut branch = repo
-                    .find_branch(name, git2::BranchType::Local)
-                    .map_err(|_| format!("Branch '{}' not found", name))?;
-
-                if branch.is_head() {
-                    return Err("Cannot delete the current branch".to_string());
-                }
-
-                if !force
-                    && let Some(ref head) = head_commit {
-                        let branch_commit = branch
-                            .get()
-                            .peel_to_commit()
-                            .map_err(|e| e.message().to_string())?;
-                        if !is_merged_into(&repo, head.id(), branch_commit.id())
-                            .map_err(|e| e.message().to_string())?
-                        {
-                            return Err(format!("Branch '{}' is not fully merged", name));
-                        }
-                    }
-
-                branch.delete().map_err(|e| e.message().to_string())?;
-                Ok(())
-            })();
+            let result = delete_local_branch(&repo, name, force);
 
             match result {
                 Ok(()) => {
@@ -725,7 +707,16 @@ pub async fn batch_delete_branches(
                     results.push(BranchDeleteResult {
                         name: name.clone(),
                         deleted: false,
-                        error: Some(e),
+                        error: Some(match e {
+                            GitError::BranchNotFound(_) => format!("Branch '{}' not found", name),
+                            GitError::CannotDeleteCurrentBranch => {
+                                "Cannot delete the current branch".to_string()
+                            }
+                            GitError::BranchNotMerged(_) => {
+                                format!("Branch '{}' is not fully merged", name)
+                            }
+                            other => other.to_string(),
+                        }),
                     });
                 }
             }
@@ -1067,5 +1058,17 @@ mod tests {
 
         assert_eq!(current_branch(&repo), "topic/x");
         assert_eq!(remote_of(&repo, "team/fork/topic/x").as_deref(), Some("team/fork"));
+    }
+
+    #[test]
+    fn unmerged_branch_survives_an_unforced_delete_on_an_unborn_head() {
+        let (_dir, repo) = two_branch_repo();
+        repo.set_head("refs/heads/fresh-orphan").unwrap();
+
+        let err = delete_local_branch(&repo, "feature", false).unwrap_err();
+
+        assert!(matches!(err, GitError::BranchNotMerged(_)), "got {err:?}");
+        assert!(repo.find_branch("feature", git2::BranchType::Local).is_ok());
+        delete_local_branch(&repo, "feature", true).unwrap();
     }
 }
