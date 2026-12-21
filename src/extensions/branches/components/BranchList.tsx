@@ -6,6 +6,7 @@ import { toast } from "@/framework/stores/toast";
 import { useBranchScopes } from "../../../core/hooks/useBranchScopes";
 import { useBulkSelect } from "../../../core/hooks/useBulkSelect";
 import { useMergeWorkflow } from "../../../core/hooks/useMergeWorkflow";
+import type { EnrichedBranch } from "../../../core/lib/branchClassifier";
 import {
   bulkDeleteBranches,
   getProtectedBranches,
@@ -45,6 +46,7 @@ export function BranchList({
 
   const {
     checkoutBranch,
+    checkoutRemoteBranch,
     deleteBranch,
     reloadBranchLists,
     clearBranchError: clearError,
@@ -119,8 +121,12 @@ export function BranchList({
     };
   }, [reloadBranchLists]);
 
-  const handleCheckout = async (branchName: string) => {
-    const success = await checkoutBranch(branchName);
+  const handleCheckout = async ({ name, isRemote }: EnrichedBranch) => {
+    const success = isRemote
+      ? await checkoutRemoteBranch(name)
+      : await checkoutBranch(name);
+    // Switching to `origin/x` checks out the local branch `x`.
+    const branchName = isRemote ? name.replace(/^[^/]+\//, "") : name;
     if (success) {
       if (repoPath) {
         await useBranchMetadataStore
@@ -134,8 +140,8 @@ export function BranchList({
     const message = useBranchStore.getState().branchError;
     toast.error(
       message
-        ? `Could not switch to ${branchName}: ${message}`
-        : `Could not switch to ${branchName}`,
+        ? `Could not switch to ${name}: ${message}`
+        : `Could not switch to ${name}`,
     );
   };
 
@@ -269,7 +275,7 @@ export function BranchList({
                 <BranchItem
                   key={`pin-${branch.name}`}
                   branch={branch}
-                  onCheckout={() => handleCheckout(branch.name)}
+                  onCheckout={() => handleCheckout(branch)}
                   onDelete={() => handleDelete(branch.name, branch.isMerged)}
                   onMerge={() => handleMerge(branch.name)}
                   onTogglePin={() => handleTogglePin(branch.name)}
@@ -305,7 +311,7 @@ export function BranchList({
             <div className="flex-1 min-w-0">
               <BranchItem
                 branch={branch}
-                onCheckout={() => handleCheckout(branch.name)}
+                onCheckout={() => handleCheckout(branch)}
                 onDelete={() => handleDelete(branch.name, branch.isMerged)}
                 onMerge={() => handleMerge(branch.name)}
                 onTogglePin={() => handleTogglePin(branch.name)}

@@ -106,4 +106,23 @@ describe("BranchList actions", () => {
       screen.queryByRole("button", { name: /clean up/i }),
     ).not.toBeInTheDocument();
   });
+
+  it("switches to a remote branch through a local tracking branch", async () => {
+    mockCommands.checkoutRemoteBranch.mockResolvedValue({
+      status: "ok",
+      data: null,
+    });
+    await renderWith([main, originTopic]);
+    await showScope("Remote");
+
+    await click(screen.getByTitle("Switch to branch"));
+
+    expect(mockCommands.checkoutRemoteBranch).toHaveBeenCalledWith(
+      "origin/topic",
+    );
+    // The visit is remembered under the branch that is now checked out.
+    expect(
+      usePreferencesStore.getState().metaRecentBranches["/repo"]?.[0].name,
+    ).toBe("topic");
+  });
 });
