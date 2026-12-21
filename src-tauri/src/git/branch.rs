@@ -185,12 +185,58 @@ pub(crate) fn switch_to_local_branch(
     let branch = repo
         .find_branch(branch_name, git2::BranchType::Local)
         .map_err(|_| GitError::BranchNotFound(branch_name.to_string()))?;
+    if branch.is_head() {
+        return Ok(());
+    }
+    if is_checked_out_in_a_worktree(repo, branch_name) {
+        return Err(GitError::OperationFailed(format!(
+            "Branch '{}' is already checked out in another worktree",
+            branch_name
+        )));
+    }
     let commit = branch.get().peel_to_commit()?;
 
     // Working tree and index first; only move HEAD once that succeeded.
     checkout_tree_safe(repo, commit.as_object())?;
-    repo.set_head(&format!("refs/heads/{}", branch_name))?;
+
+    // `Repository::set_head` repeats the worktree check above, but it also
+    // fails when any entry of `.git/worktrees` is damaged. That would strike
+    // after the files were already switched, so write HEAD directly.
+    let head = repo.find_reference("HEAD")?;
+    let from = match head.symbolic_target()? {
+        Some(target) => target.trim_start_matches("refs/heads/").to_string(),
+        None => head.target().map(|oid| oid.to_string()).unwrap_or_default(),
+    };
+    repo.reference_symbolic(
+        "HEAD",
+        &format!("refs/heads/{}", branch_name),
+        true,
+        &format!("checkout: moving from {} to {}", from, branch_name),
+    )?;
     Ok(())
+}
+
+/// Whether the main or any linked worktree has `branch_name` checked out.
+fn is_checked_out_in_a_worktree(repo: &git2::Repository, branch_name: &str) -> bool {
+    let refname = format!("refs/heads/{}", branch_name);
+    let head_is_branch = |wt: &git2::Repository| {
+        !wt.is_bare()
+            && wt.find_reference("HEAD").is_ok_and(|head| {
+                head.symbolic_target().ok().flatten() == Some(refname.as_str())
+            })
+    };
+
+    if git2::Repository::open(repo.commondir()).is_ok_and(|main| head_is_branch(&main)) {
+        return true;
+    }
+    let Ok(names) = repo.worktrees() else {
+        return false;
+    };
+    names.iter().filter_map(|n| n.ok().flatten()).any(|name| {
+        repo.find_worktree(name)
+            .and_then(|wt| git2::Repository::open_from_worktree(&wt))
+            .is_ok_and(|wt| head_is_branch(&wt))
+    })
 }
 
 /// Create a new branch from HEAD.
@@ -840,5 +886,37 @@ mod tests {
             .collect();
 
         assert_eq!(names, ["main"]);
+    }
+
+    #[test]
+    fn checkout_of_a_branch_used_by_another_worktree_touches_nothing() {
+        let (_dir, repo) = two_branch_repo();
+        let other = tempfile::TempDir::new().unwrap();
+        let main = repo.find_reference("refs/heads/main").unwrap();
+        let mut opts = git2::WorktreeAddOptions::new();
+        opts.reference(Some(&main));
+        repo.worktree("wt", &other.path().join("wt"), Some(&opts))
+            .unwrap();
+
+        let err = switch_to_local_branch(&repo, "main").unwrap_err();
+
+        assert!(err.to_string().contains("another worktree"), "got: {err}");
+        assert_eq!(current_branch(&repo), "feature");
+        assert_eq!(status_paths(&repo), Vec::new(), "files must not be switched");
+    }
+
+    #[test]
+    fn checkout_works_despite_a_damaged_worktree_entry() {
+        let (_dir, repo) = two_branch_repo();
+        std::fs::create_dir_all(repo.path().join("worktrees/stale")).unwrap();
+
+        switch_to_local_branch(&repo, "main").unwrap();
+
+        assert_eq!(current_branch(&repo), "main");
+        assert_eq!(status_paths(&repo), Vec::new());
+        assert_eq!(
+            repo.reflog("HEAD").unwrap().get(0).unwrap().message().unwrap(),
+            Some("checkout: moving from feature to main")
+        );
     }
 }
