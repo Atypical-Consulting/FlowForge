@@ -208,4 +208,17 @@ describe("BranchList actions", () => {
     expect(screen.getByText("(1)")).toBeInTheDocument();
     expect(pinned()).toBe(1);
   });
+
+  it("says why a sixth branch cannot be pinned", async () => {
+    await renderWith([main]);
+    act(() =>
+      usePreferencesStore.setState({
+        metaPinnedBranches: { "/repo": ["a", "b", "c", "d", "e"] },
+      }),
+    );
+
+    await click(screen.getByTitle("Pin branch"));
+
+    expect(toasts().join()).toMatch(/unpin/i);
+  });
 });

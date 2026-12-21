@@ -152,6 +152,14 @@ export function BranchList({
       await store.unpinBranch(repoPath, branchName);
     } else {
       await store.pinBranch(repoPath, branchName);
+      // The store caps the number of pins and drops the extra one.
+      if (
+        !useBranchMetadataStore.getState().isBranchPinned(repoPath, branchName)
+      ) {
+        toast.warning(
+          `Could not pin ${branchName}: the pin limit is reached. Unpin another branch first.`,
+        );
+      }
     }
   };
 
