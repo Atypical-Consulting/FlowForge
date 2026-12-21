@@ -2,11 +2,19 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Channel } from "@tauri-apps/api/core";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import { toast } from "@/framework/stores/toast";
-import { commands, type SyncProgress } from "../../bindings";
+import { commands, type GitError, type SyncProgress } from "../../bindings";
 import {
   describeSyncResult,
   formatSyncException,
 } from "../../extensions/sync/lib/syncMessages";
+import { getErrorMessage } from "../lib/errors";
+
+function commitErrorMessage(error: GitError): string {
+  // The backend only sends the paths for this one.
+  return error.type === "UnresolvedConflicts"
+    ? `Resolve the conflicts in ${error.message} first`
+    : getErrorMessage(error);
+}
 
 interface UseCommitExecutionOptions {
   onCommitSuccess?: (message: string) => void;
@@ -53,8 +61,20 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
   });
 
   const commitMutation = useMutation({
-    mutationFn: ({ message, amend }: { message: string; amend: boolean }) =>
-      commands.createCommit(message, amend),
+    mutationFn: async ({
+      message,
+      amend,
+    }: {
+      message: string;
+      amend: boolean;
+    }) => {
+      // The binding resolves with an error status instead of rejecting.
+      const result = await commands.createCommit(message, amend);
+      if (result.status === "error") {
+        throw new Error(commitErrorMessage(result.error));
+      }
+      return result.data;
+    },
     onSuccess: (_data, { message: commitMessage }) => {
       queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
       queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
@@ -72,7 +92,7 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
       options?.onCommitSuccess?.(commitMessage);
     },
     onError: (error) => {
-      toast.error(`Commit failed: ${String(error)}`);
+      toast.error(`Commit failed: ${error.message}`);
     },
   });
 

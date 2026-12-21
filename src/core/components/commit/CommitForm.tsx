@@ -248,7 +248,7 @@ export function CommitForm() {
           )}
           {commitError && (
             <p className="text-xs text-ctp-red text-center">
-              {String(commitError)}
+              {commitError.message}
             </p>
           )}
         </div>
@@ -360,7 +360,7 @@ export function CommitForm() {
 
           {commitError && (
             <p className="text-xs text-ctp-red text-center">
-              {String(commitError)}
+              {commitError.message}
             </p>
           )}
         </div>

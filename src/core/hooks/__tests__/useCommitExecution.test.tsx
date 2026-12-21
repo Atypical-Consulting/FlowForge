@@ -1,0 +1,48 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  createCommit: vi.fn(),
+  pushToRemote: vi.fn(),
+}));
+vi.mock("../../../bindings", () => ({ commands: mocks }));
+vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
+
+import { useToastStore } from "@/framework/stores/toast";
+import { useCommitExecution } from "../useCommitExecution";
+
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>
+    {children}
+  </QueryClientProvider>
+);
+const messages = () => useToastStore.getState().toasts.map((t) => t.message);
+
+describe("useCommitExecution", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useToastStore.setState({ toasts: [] });
+  });
+
+  it("reports a refused commit as a failure and does not push", async () => {
+    mocks.createCommit.mockResolvedValue({
+      status: "error",
+      error: { type: "UnresolvedConflicts", message: "a.txt" },
+    });
+    const onCommitSuccess = vi.fn();
+    const { result } = renderHook(
+      () => useCommitExecution({ onCommitSuccess }),
+      { wrapper },
+    );
+
+    await act(() => result.current.commitAndPush("feat: x"));
+
+    expect(onCommitSuccess).not.toHaveBeenCalled();
+    expect(mocks.pushToRemote).not.toHaveBeenCalled();
+    expect(messages()).toEqual([
+      "Commit failed: Resolve the conflicts in a.txt first",
+    ]);
+  });
+});
