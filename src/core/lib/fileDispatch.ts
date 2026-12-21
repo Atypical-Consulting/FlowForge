@@ -87,7 +87,7 @@ export function bladeTypeForFile(
 
   // Context-aware fallback
   if (context === "browse") {
-    return "viewer-plaintext";
+    return "viewer-code";
   }
 
   return "diff"; // Staging/commit context defaults to diff view
