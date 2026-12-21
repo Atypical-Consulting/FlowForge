@@ -2,7 +2,6 @@ import { Search } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef } from "react";
 import { useGitOpsStore as useRepositoryStore } from "@/core/stores/domain/git-ops";
-import type { CommandCategory } from "../commandRegistry";
 import { getOrderedCategories, useCommandRegistry } from "../commandRegistry";
 import { searchCommands } from "../fuzzySearch";
 import { usePaletteStore as useCommandPaletteStore } from "../paletteStore";
@@ -40,28 +39,23 @@ export function CommandPalette() {
       ),
     [commandsMap, repoStatus, isOpen],
   );
-  const results = useMemo(
-    () => searchCommands(query, enabledCommands),
-    [query, enabledCommands],
-  );
-
-  // Group by category when query is empty
-  const groupedResults = useMemo(() => {
-    if (query.trim()) return null;
-    const groups = new Map<CommandCategory, typeof results>();
-    for (const item of results) {
-      const cat = item.command.category;
-      if (!groups.has(cat)) groups.set(cat, []);
-      groups.get(cat)?.push(item);
-    }
-    // Sort groups by category order (core first, then extension alphabetically)
-    return getOrderedCategories()
-      .filter((cat) => groups.has(cat as CommandCategory))
-      .map((cat) => ({
-        category: cat,
-        items: groups.get(cat)!,
-      }));
-  }, [results, query]);
+  // Group by category when query is empty (core first, then extension
+  // alphabetically). `results` must follow the displayed order: selection,
+  // Enter and clicks all index into it.
+  const { results, groupedResults } = useMemo(() => {
+    const scored = searchCommands(query, enabledCommands);
+    if (query.trim()) return { results: scored, groupedResults: null };
+    const groups = getOrderedCategories()
+      .map((category) => ({
+        category,
+        items: scored.filter((item) => item.command.category === category),
+      }))
+      .filter((group) => group.items.length > 0);
+    return {
+      results: groups.flatMap((group) => group.items),
+      groupedResults: groups,
+    };
+  }, [query, enabledCommands]);
 
   // Clamp selectedIndex when results list shrinks (e.g., extension disabled while palette open)
   useEffect(() => {
