@@ -34,7 +34,7 @@
     "@visx/text": "^4.0.0",
     "@visx/xychart": "^4.0.0",
     "@xstate/react": "^6.0.0",
-    "@xyflow/react": "^12.10.0",
+    "@xyflow/react": "^13.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "dagre-d3-es": "^7.0.14",
