@@ -21,6 +21,17 @@ import { usePreferencesStore } from "../stores/domain/preferences";
 
 const ASCII = /^[ -~]$/;
 
+const PALETTE_KEYS = ["mod+k", "mod+shift+p"];
+
+/** The app is inert while a dialog or the command palette covers it. */
+function isBehindOverlay(keys: string): boolean {
+  if (document.querySelector('[aria-modal="true"]')) return true;
+  return (
+    useCommandPaletteStore.getState().paletteIsOpen &&
+    !PALETTE_KEYS.includes(keys)
+  );
+}
+
 /**
  * `useHotkeys` matching what the user typed rather than the physical key, so
  * the shortcuts follow the labels on AZERTY, QWERTZ, Dvorak... The physical key
@@ -39,7 +50,10 @@ function useShortcut(
     // The default delimiter would split "mod+," in two.
     delimiter: "|",
     ignoreEventWhen: (e) =>
-      /^[a-z]$/.test(key) && ASCII.test(e.key) && e.key.toLowerCase() !== key,
+      (/^[a-z]$/.test(key) &&
+        ASCII.test(e.key) &&
+        e.key.toLowerCase() !== key) ||
+      isBehindOverlay(keys),
   });
 }
 
@@ -232,23 +246,19 @@ export function useKeyboardShortcuts() {
 
   // Escape - exit focus mode or close current blade (pop blade stack)
   useShortcut("escape", () => {
-    // Priority 1: Don't pop blade if command palette is open
-    if (useCommandPaletteStore.getState().paletteIsOpen) return;
-
-    // Priority 2: Exit focus mode if active
+    // Priority 1: Exit focus mode if active
     const { layoutState, exitFocusMode } = usePreferencesStore.getState();
     if (layoutState.focusedPanel) {
       exitFocusMode();
       return;
     }
 
-    // Priority 3: Pop blade stack
+    // Priority 2: Pop blade stack
     getNavigationActor().send({ type: "POP_BLADE" });
   });
 
   // Backspace - navigate back (pop blade stack)
   useShortcut("backspace", () => {
-    if (useCommandPaletteStore.getState().paletteIsOpen) return;
     getNavigationActor().send({ type: "POP_BLADE" });
   });
 

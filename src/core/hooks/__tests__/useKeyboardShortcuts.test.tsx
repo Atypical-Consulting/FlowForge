@@ -64,3 +64,29 @@ describe("matching the typed key", () => {
     expect(paletteIsOpen()).toBe(true);
   });
 });
+
+describe("behind an overlay", () => {
+  it("does nothing while a dialog is open", () => {
+    render(
+      <>
+        <Harness />
+        <div role="dialog" aria-modal="true">
+          <button type="button">OK</button>
+        </div>
+      </>,
+    );
+    press(",", "Comma");
+    press("k", "KeyK");
+    expect(topBlade()).not.toBe("settings");
+    expect(paletteIsOpen()).toBe(false);
+  });
+
+  it("only toggles the palette while the palette is open", () => {
+    render(<Harness />);
+    press("k", "KeyK");
+    press(",", "Comma");
+    expect(topBlade()).not.toBe("settings");
+    press("k", "KeyK");
+    expect(paletteIsOpen()).toBe(false);
+  });
+});
