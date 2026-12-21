@@ -148,7 +148,10 @@ export function BranchList({
     if (!isMerged) {
       const confirmed = await confirm({
         title: "Force delete branch",
-        description: `Branch "${name}" has unmerged commits. Force delete?`,
+        description:
+          isMerged === false
+            ? `Branch "${name}" has unmerged commits. Force delete?`
+            : `Could not tell whether branch "${name}" is merged. Commits that exist only on it will be lost. Force delete?`,
         confirmLabel: "Force delete",
         danger: true,
       });
