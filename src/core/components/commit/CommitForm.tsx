@@ -73,8 +73,9 @@ export function CommitForm() {
   );
 
   const { commit, isCommitting, commitError } = useCommitExecution({
-    onCommitSuccess: () => {
-      setMessage("");
+    onCommitSuccess: (committed) => {
+      // Keep whatever was typed while the commit was running.
+      setMessage((current) => (current === committed ? "" : current));
       amendPrefill.setAmend(false);
     },
   });

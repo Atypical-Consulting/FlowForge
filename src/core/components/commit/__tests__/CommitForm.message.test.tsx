@@ -1,0 +1,76 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  createCommit: vi.fn(),
+  getStagingStatus: vi.fn(),
+  getLastCommitMessage: vi.fn(),
+}));
+vi.mock("../../../../bindings", () => ({ commands: mocks }));
+vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
+vi.mock("../../../../extensions", () => ({
+  useExtensionHost: () => false,
+}));
+vi.mock("../../../hooks/useBladeNavigation", () => ({
+  useBladeNavigation: () => ({ bladeStack: [], openBlade: vi.fn() }),
+}));
+vi.mock(
+  "../../../../extensions/conventional-commits/components/ConventionalCommitForm",
+  () => ({ ConventionalCommitForm: () => null }),
+);
+
+import { useGitOpsStore } from "../../../stores/domain/git-ops";
+import { createRepoStatus } from "../../../test-utils/mocks/tauri-commands";
+import { CommitForm } from "../CommitForm";
+
+const box = () => screen.getByPlaceholderText("Commit message...");
+const type = (value: string) => fireEvent.change(box(), { target: { value } });
+const amendBox = () =>
+  screen.getByRole("checkbox", { name: "Amend last commit" });
+
+/** What the user typed is only ever cleared by the commit that used it. */
+describe("CommitForm message", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getStagingStatus.mockResolvedValue({
+      status: "ok",
+      data: { staged: [{ path: "a.txt" }], unstaged: [], untracked: [] },
+    });
+    mocks.getLastCommitMessage.mockResolvedValue({
+      status: "ok",
+      data: { fullMessage: "last commit" },
+    });
+    useGitOpsStore.setState({ repoStatus: createRepoStatus() });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CommitForm />
+      </QueryClientProvider>,
+    );
+  });
+
+  it("keeps text typed while the commit was still running", async () => {
+    let finish = (_: unknown) => {};
+    mocks.createCommit.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    type("first");
+    const button = screen.getByRole("button", { name: "Commit" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(mocks.createCommit).toHaveBeenCalled());
+
+    type("second");
+    await act(async () => finish({ status: "ok", data: {} }));
+
+    expect(box()).toHaveValue("second");
+  });
+});
