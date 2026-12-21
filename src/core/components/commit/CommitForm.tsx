@@ -115,6 +115,11 @@ export function CommitForm() {
   const prefilledMergeMessage = useRef<string | null>(null);
   useEffect(() => {
     if (!operationInProgress) {
+      // Finished or aborted: git's message must not label the next commit.
+      const prepared = prefilledMergeMessage.current;
+      if (prepared !== null && message === stripCommentLines(prepared)) {
+        setMessage("");
+      }
       prefilledMergeMessage.current = null;
       return;
     }

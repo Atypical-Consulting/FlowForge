@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { RepoStatus } from "../../../../bindings";
 
 const mocks = vi.hoisted(() => ({
   createCommit: vi.fn(),
@@ -72,5 +73,22 @@ describe("CommitForm message", () => {
     await act(async () => finish({ status: "ok", data: {} }));
 
     expect(box()).toHaveValue("second");
+  });
+
+  it("drops the prepared merge message when the merge is aborted", async () => {
+    act(() =>
+      useGitOpsStore.setState({
+        repoStatus: {
+          ...createRepoStatus(),
+          mergeInProgress: true,
+          mergeMessage: "Merge branch 'x'",
+        } as RepoStatus,
+      }),
+    );
+    expect(box()).toHaveValue("Merge branch 'x'");
+
+    act(() => useGitOpsStore.setState({ repoStatus: createRepoStatus() }));
+
+    expect(box()).toHaveValue("");
   });
 });
