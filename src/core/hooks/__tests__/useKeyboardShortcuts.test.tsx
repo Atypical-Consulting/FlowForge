@@ -1,8 +1,10 @@
 import { usePaletteStore } from "@/framework/command-palette/paletteStore";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { useToastStore } from "@/framework/stores/toast";
+import { commands } from "../../../bindings";
 import { useGitOpsStore } from "../../stores/domain/git-ops";
 import { usePreferencesStore } from "../../stores/domain/preferences";
-import { createRepoStatus, fireEvent, render } from "../../test-utils";
+import { createRepoStatus, fireEvent, render, waitFor } from "../../test-utils";
 import { useKeyboardShortcuts } from "../useKeyboardShortcuts";
 
 function Harness() {
@@ -106,5 +108,22 @@ describe("while a field has focus", () => {
     expect(topBlade()).toBe("settings");
     press("k", "KeyK", { ctrlKey: true }, field);
     expect(paletteIsOpen()).toBe(true);
+  });
+});
+
+describe("git operations", () => {
+  const toasts = () => useToastStore.getState().toasts;
+  beforeEach(() => useToastStore.getState().clearAll());
+
+  it("reports a refused stage-all instead of announcing success", async () => {
+    vi.spyOn(commands, "stageAll").mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "index is locked" },
+    });
+    render(<Harness />);
+    press("a", "KeyA", { ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(toasts()).toHaveLength(1));
+    expect(toasts()[0].type).toBe("error");
+    expect(toasts()[0].message).toContain("index is locked");
   });
 });

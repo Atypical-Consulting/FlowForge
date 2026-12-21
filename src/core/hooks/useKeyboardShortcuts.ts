@@ -12,6 +12,7 @@ import {
   describeSyncResult,
   formatSyncException,
 } from "../../extensions/sync/lib/syncMessages";
+import { getErrorMessage } from "../lib/errors";
 import { showTopologyView } from "../lib/topologyNavigation";
 import {
   useGitOpsStore as useRepositoryStore,
@@ -94,13 +95,17 @@ export function useKeyboardShortcuts() {
 
   // Stage all mutation
   const stageAllMutation = useMutation({
-    mutationFn: () => commands.stageAll(),
+    mutationFn: async () => {
+      const result = await commands.stageAll();
+      if (result.status === "error")
+        throw new Error(getErrorMessage(result.error));
+    },
     onSuccess: () => {
       toast.success("Staged all changes");
       queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
     },
     onError: (error) => {
-      toast.error(`Failed to stage: ${String(error)}`);
+      toast.error(`Failed to stage: ${error.message}`);
     },
   });
 
