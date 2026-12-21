@@ -214,7 +214,7 @@ export function BranchList({
       }
       if (result.totalFailed > 0) {
         toast.warning(
-          `Failed to delete ${result.totalFailed} branch${result.totalFailed !== 1 ? "es" : ""}`,
+          `Kept ${result.totalFailed} branch${result.totalFailed !== 1 ? "es" : ""}: ${result.failed.map((f) => f.error).join("; ")}`,
         );
       }
       // bulkDeleteBranches bypasses the store, so refresh both lists here.

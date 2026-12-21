@@ -9,6 +9,7 @@ import {
   render,
   screen,
 } from "../../../../core/test-utils";
+import { useToastStore } from "../../../../framework/stores/toast";
 import { BranchList } from "../BranchList";
 
 const mockCommands = vi.hoisted(() => ({
@@ -56,6 +57,8 @@ async function click(el: HTMLElement) {
 
 const showScope = (name: string) => click(screen.getByRole("radio", { name }));
 
+const toasts = () => useToastStore.getState().toasts.map((t) => t.message);
+
 const originTopic = createBranchInfo({
   name: "origin/topic",
   isHead: false,
@@ -76,6 +79,7 @@ beforeEach(() => {
     metaPinnedBranches: {},
     metaRecentBranches: {},
   });
+  useToastStore.getState().clearAll();
   mockCommands.getRepositoryStatus.mockResolvedValue({
     status: "ok",
     data: createRepoStatus({ repoPath: "/repo", branchName: "main" }),
@@ -124,5 +128,31 @@ describe("BranchList actions", () => {
     expect(
       usePreferencesStore.getState().metaRecentBranches["/repo"]?.[0].name,
     ).toBe("topic");
+  });
+
+  it("says unmerged branches are kept by a clean-up, and why", async () => {
+    const reason = "Branch 'topic' is not fully merged";
+    mockCommands.batchDeleteBranches.mockResolvedValue({
+      status: "ok",
+      data: {
+        results: [{ name: "topic", deleted: false, error: reason }],
+        totalDeleted: 0,
+        totalFailed: 1,
+      },
+    });
+    await renderWith([
+      main,
+      createBranchInfo({ name: "topic", isHead: false, isMerged: false }),
+    ]);
+
+    await click(screen.getByRole("button", { name: /clean up/i }));
+    await click(screen.getByLabelText("Select topic"));
+    await click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).not.toHaveTextContent("will be lost");
+    expect(dialog).toHaveTextContent("will be kept");
+
+    await click(screen.getByRole("button", { name: "Delete 1" }));
+    expect(toasts().join()).toContain(reason);
   });
 });

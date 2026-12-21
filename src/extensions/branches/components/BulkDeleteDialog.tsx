@@ -66,7 +66,8 @@ export function BulkDeleteDialog({
 
         {hasUnmerged && (
           <p className="text-xs text-ctp-yellow mb-3">
-            Warning: Some branches have unmerged commits that will be lost.
+            Branches with unmerged commits will be kept. Delete them one by one
+            to force it.
           </p>
         )}
 
