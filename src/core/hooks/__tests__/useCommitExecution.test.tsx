@@ -45,4 +45,18 @@ describe("useCommitExecution", () => {
       "Commit failed: Resolve the conflicts in a.txt first",
     ]);
   });
+
+  it("creates one commit when submitted twice in a row", async () => {
+    mocks.createCommit.mockResolvedValue({ status: "ok", data: {} });
+    const { result } = renderHook(() => useCommitExecution(), { wrapper });
+
+    await act(async () => {
+      await Promise.all([
+        result.current.commit("feat: x"),
+        result.current.commit("feat: x"),
+      ]);
+    });
+
+    expect(mocks.createCommit).toHaveBeenCalledTimes(1);
+  });
 });
