@@ -69,14 +69,16 @@ pub fn list_local_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, GitError
     for branch_result in repo.branches(Some(git2::BranchType::Local))? {
         let (branch, _branch_type) = branch_result?;
 
-        let name = branch
-            .name()?
-            .ok_or_else(|| GitError::OperationFailed("Invalid branch name".to_string()))?
-            .to_string();
+        // Leave out a branch that cannot be shown (non-UTF-8 name, missing tip
+        // commit) rather than failing the whole list because of it.
+        let Some(name) = branch.name()?.map(str::to_string) else {
+            continue;
+        };
+        let Ok(commit) = branch.get().peel_to_commit() else {
+            continue;
+        };
 
         let is_head = branch.is_head();
-
-        let commit = branch.get().peel_to_commit()?;
         let last_commit_oid = format!("{:.7}", commit.id());
         let last_commit_message = commit.summary().ok().flatten().unwrap_or("").to_string();
 
@@ -820,5 +822,23 @@ mod tests {
         assert_eq!(branches.len(), 2);
         assert_eq!(branches[1].name, "gh-pages");
         assert_eq!(branches[1].is_merged, Some(false));
+    }
+
+    #[test]
+    fn one_unreadable_branch_does_not_hide_the_others() {
+        let (dir, repo) = init_repo();
+        std::fs::write(repo.path().join("refs/heads/broken"), "1".repeat(40) + "\n").unwrap();
+        let head = repo.head().unwrap().target().unwrap();
+        let mut packed = format!("# pack-refs with: peeled fully-peeled sorted \n{head} ").into_bytes();
+        packed.extend_from_slice(b"refs/heads/caf\xe9\n");
+        std::fs::write(repo.path().join("packed-refs"), packed).unwrap();
+
+        let names: Vec<String> = list_local_branches(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|b| b.name)
+            .collect();
+
+        assert_eq!(names, ["main"]);
     }
 }
