@@ -421,6 +421,13 @@ pub async fn delete_branch(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Remote owning the tracking branch `name` ("origin/x"). Remote names may
+/// themselves contain slashes, so the first path segment is not enough.
+fn remote_of(repo: &git2::Repository, name: &str) -> Option<String> {
+    let remote = repo.branch_remote_name(&format!("refs/remotes/{name}")).ok()?;
+    std::str::from_utf8(&remote).ok().map(str::to_string)
+}
+
 /// List all branches (local and optionally remote) in the repository.
 #[tauri::command]
 pub async fn list_all_branches(
@@ -459,7 +466,10 @@ pub async fn list_all_branches(
                     continue;
                 }
 
-                let remote_name = name.split('/').next().map(|s| s.to_string());
+                let remote_name = remote_of(&repo, &name).or_else(|| {
+                    // Tracking ref of a remote that is no longer configured.
+                    name.split('/').next().map(str::to_string)
+                });
 
                 let commit = match branch.get().peel_to_commit() {
                     Ok(c) => c,
@@ -527,9 +537,10 @@ pub async fn checkout_remote_branch(
 
 fn checkout_remote_in_repo(repo: &git2::Repository, remote_branch: &str) -> Result<(), GitError> {
     // Parse local name from remote branch (e.g., "origin/feature/x" -> "feature/x")
-    let local_name = remote_branch
-        .split_once('/')
-        .map(|(_, rest)| rest.to_string())
+    let local_name = remote_of(repo, remote_branch)
+        .and_then(|remote| remote_branch.strip_prefix(&format!("{remote}/")))
+        .or_else(|| remote_branch.split_once('/').map(|(_, rest)| rest))
+        .map(str::to_string)
         .ok_or_else(|| {
             GitError::InvalidBranchName(format!(
                 "Invalid remote branch format: {}",
@@ -1045,5 +1056,16 @@ mod tests {
 
         assert!(matches!(err, GitError::CheckoutWouldOverwrite(_)), "got {err:?}");
         assert!(repo.find_branch("topic", git2::BranchType::Local).is_err());
+    }
+
+    #[test]
+    fn remote_checkout_handles_a_remote_name_with_a_slash() {
+        let (_dir, repo) = two_branch_repo();
+        add_remote_branch(&repo, "team/fork", "topic/x");
+
+        checkout_remote_in_repo(&repo, "team/fork/topic/x").unwrap();
+
+        assert_eq!(current_branch(&repo), "topic/x");
+        assert_eq!(remote_of(&repo, "team/fork/topic/x").as_deref(), Some("team/fork"));
     }
 }
