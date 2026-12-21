@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
 import { Activity, BarChart3, GitBranch, Users } from "lucide-react";
+import { motion } from "motion/react";
 import type { ComponentType } from "react";
 import { BranchHealthOverview } from "../components/BranchHealthOverview";
 import { CommitActivityChart } from "../components/CommitActivityChart";

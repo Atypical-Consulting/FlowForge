@@ -124,7 +124,6 @@ impl SelectedLines {
 /// Returns files grouped by staged (in index), unstaged (modified in workdir),
 /// and untracked (new files not yet added).
 #[tauri::command]
-#[specta::specta]
 pub async fn get_staging_status(
     state: State<'_, RepositoryState>,
 ) -> Result<StagingStatus, GitError> {
@@ -244,7 +243,6 @@ pub async fn get_staging_status(
 ///
 /// The path must be relative to the repository root.
 #[tauri::command]
-#[specta::specta]
 pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()
@@ -288,7 +286,6 @@ pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Resu
 ///
 /// The path must be relative to the repository root.
 #[tauri::command]
-#[specta::specta]
 pub async fn unstage_file(path: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()
@@ -324,7 +321,6 @@ pub async fn unstage_file(path: String, state: State<'_, RepositoryState>) -> Re
 /// More efficient than calling stage_file repeatedly — performs a single index write.
 /// Paths must be relative to the repository root.
 #[tauri::command]
-#[specta::specta]
 pub async fn stage_files(
     paths: Vec<String>,
     state: State<'_, RepositoryState>,
@@ -358,7 +354,6 @@ pub async fn stage_files(
 /// More efficient than calling unstage_file repeatedly — performs a single reset.
 /// Paths must be relative to the repository root.
 #[tauri::command]
-#[specta::specta]
 pub async fn unstage_files(
     paths: Vec<String>,
     state: State<'_, RepositoryState>,
@@ -398,7 +393,6 @@ pub async fn unstage_files(
 ///
 /// Adds all modified, deleted, and new files to the index.
 #[tauri::command]
-#[specta::specta]
 pub async fn stage_all(state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()
@@ -426,7 +420,6 @@ pub async fn stage_all(state: State<'_, RepositoryState>) -> Result<(), GitError
 ///
 /// Resets the index to match HEAD, keeping workdir changes.
 #[tauri::command]
-#[specta::specta]
 pub async fn unstage_all(state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()
@@ -463,7 +456,6 @@ pub async fn unstage_all(state: State<'_, RepositoryState>) -> Result<(), GitErr
 /// Applies only the selected hunks from the workdir diff to the index,
 /// leaving other hunks unstaged.
 #[tauri::command]
-#[specta::specta]
 pub async fn stage_hunks(
     path: String,
     hunk_indices: Vec<u32>,
@@ -524,7 +516,6 @@ pub async fn stage_hunks(
 /// Reverts the selected hunks from the index back to HEAD state,
 /// keeping other staged hunks intact.
 #[tauri::command]
-#[specta::specta]
 pub async fn unstage_hunks(
     path: String,
     hunk_indices: Vec<u32>,
@@ -698,7 +689,6 @@ pub async fn unstage_hunks(
 /// Lines are identified by their position in the diff. Only additions and deletions
 /// within the specified line ranges are staged.
 #[tauri::command]
-#[specta::specta]
 pub async fn stage_lines(
     path: String,
     hunk_index: u32,
@@ -871,7 +861,6 @@ pub async fn stage_lines(
 /// Reverts the selected lines from the index back to HEAD state,
 /// keeping other staged lines intact.
 #[tauri::command]
-#[specta::specta]
 pub async fn unstage_lines(
     path: String,
     hunk_index: u32,

@@ -206,7 +206,6 @@ fn detect_language(path: &str) -> String {
 /// If `staged` is true, shows diff between HEAD and index.
 /// If `staged` is false, shows diff between index and workdir.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_file_diff(
     path: String,
     staged: bool,
@@ -252,7 +251,6 @@ pub async fn get_file_diff(
 ///
 /// Returns enhanced hunk data with individual line information for interactive staging.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_file_diff_hunks(
     path: String,
     staged: bool,
@@ -383,7 +381,6 @@ fn get_unstaged_diff(
 ///
 /// Shows the changes introduced by the commit (parent -> commit).
 #[tauri::command]
-#[specta::specta]
 pub async fn get_commit_file_diff(
     oid: String,
     path: String,
@@ -462,7 +459,6 @@ pub async fn get_commit_file_diff(
 ///
 /// Returns a data URI like `data:image/png;base64,...` for use in `<img>` tags.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_file_base64(
     file_path: String,
     state: State<'_, RepositoryState>,
@@ -486,7 +482,6 @@ pub async fn get_file_base64(
 ///
 /// Extracts the blob from the commit's tree and returns it as a data URI.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_commit_file_base64(
     oid: String,
     file_path: String,

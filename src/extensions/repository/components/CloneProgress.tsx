@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
 import { CheckCircle, Loader2 } from "lucide-react";
+import { motion } from "motion/react";
 import { cn } from "@/framework/lib/utils";
 import type { CloneProgress as CloneProgressType } from "../../../bindings";
 

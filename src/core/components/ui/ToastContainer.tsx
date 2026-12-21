@@ -1,4 +1,4 @@
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence } from "motion/react";
 import { useEffect, useRef } from "react";
 import { useToastStore } from "@/framework/stores/toast";
 import { Toast } from "./Toast";

@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
 import { FolderGit2, GitBranch } from "lucide-react";
+import { motion } from "motion/react";
 import { fadeInUp } from "@/framework/theme/animations";
 import { Button } from "../../../core/components/ui/button";
 

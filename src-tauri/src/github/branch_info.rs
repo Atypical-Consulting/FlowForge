@@ -15,7 +15,6 @@ use tauri::State;
 /// generates a title from the branch name, and collects commit
 /// messages ahead of the base branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_get_branch_info_for_pr(
     state: State<'_, RepositoryState>,
 ) -> Result<BranchInfoForPr, GitHubError> {

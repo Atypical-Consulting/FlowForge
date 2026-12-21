@@ -28,7 +28,6 @@ pub struct ConflictContent {
 ///
 /// Returns an empty Vec if no conflicts exist (not an error).
 #[tauri::command]
-#[specta::specta]
 pub async fn list_conflict_files(
     state: State<'_, RepositoryState>,
 ) -> Result<Vec<String>, GitError> {
@@ -68,7 +67,6 @@ pub async fn list_conflict_files(
 /// Uses git2 index stages (1=ancestor, 2=ours, 3=theirs) to read clean content
 /// without conflict markers. Returns NotFound if the file is not in the conflict list.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_conflict_content(
     path: String,
     state: State<'_, RepositoryState>,
@@ -133,7 +131,6 @@ pub async fn get_conflict_content(
 /// Writes the resolved content to the working directory file, then stages it
 /// via `index.add_path()` which automatically clears the conflict entry.
 #[tauri::command]
-#[specta::specta]
 pub async fn resolve_conflict_file(
     path: String,
     content: String,

@@ -419,7 +419,6 @@ use tauri::State;
 ///
 /// Generates markdown changelog grouped by commit type.
 #[tauri::command]
-#[specta::specta]
 pub async fn generate_changelog_cmd(
     state: State<'_, RepositoryState>,
     from_ref: Option<String>,

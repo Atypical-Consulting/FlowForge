@@ -8,7 +8,6 @@ use std::path::PathBuf;
 /// - Only truly unrecoverable I/O errors (e.g. permission denied on an existing directory)
 ///   return `Err`.
 #[tauri::command]
-#[specta::specta]
 pub async fn discover_extensions(extensions_dir: String) -> Result<Vec<ExtensionManifest>, String> {
     let dir = PathBuf::from(&extensions_dir);
 

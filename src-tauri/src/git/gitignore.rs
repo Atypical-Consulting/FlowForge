@@ -144,7 +144,6 @@ fn categorize_template(name: &str) -> &'static str {
 /// Attempts to fetch from GitHub API with a 5s timeout, falling back to
 /// bundled templates on any error.
 #[tauri::command]
-#[specta::specta]
 pub async fn list_gitignore_templates() -> Result<GitignoreTemplateList, GitError> {
     // Try GitHub API first
     let client = reqwest::Client::new();
@@ -198,7 +197,6 @@ pub async fn list_gitignore_templates() -> Result<GitignoreTemplateList, GitErro
 ///
 /// Tries GitHub API first, falls back to bundled templates.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_gitignore_template(name: String) -> Result<GitignoreTemplate, GitError> {
     // Try GitHub API first
     let client = reqwest::Client::new();
@@ -244,7 +242,6 @@ pub async fn get_gitignore_template(name: String) -> Result<GitignoreTemplate, G
 ///
 /// Returns all detected project types with recommended .gitignore templates.
 #[tauri::command]
-#[specta::specta]
 pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitError> {
     let path_clone = path.clone();
 
@@ -350,7 +347,6 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
 
 /// Write initialization files (.gitignore, README.md, etc.) to a directory.
 #[tauri::command]
-#[specta::specta]
 pub async fn write_init_files(path: String, files: Vec<InitFile>) -> Result<(), GitError> {
     let path_clone = path.clone();
 

@@ -1,4 +1,4 @@
-import { motion } from "framer-motion";
+import { motion } from "motion/react";
 import { cn } from "@/framework/lib/utils";
 import type { TypeSuggestion } from "../../../bindings";
 import { COMMIT_TYPE_THEME } from "../lib/commit-type-theme";

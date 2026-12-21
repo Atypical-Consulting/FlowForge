@@ -31,7 +31,6 @@ pub struct RepoFileContent {
 /// Pass an empty string for `path` to list the root directory.
 /// Returns directories first, then files, both sorted alphabetically.
 #[tauri::command]
-#[specta::specta]
 pub async fn list_repo_files(
     path: String,
     state: State<'_, RepositoryState>,
@@ -157,7 +156,6 @@ pub async fn list_repo_files(
 /// Binary files are returned as base64-encoded content.
 /// Text files are returned as UTF-8 strings.
 #[tauri::command]
-#[specta::specta]
 pub async fn read_repo_file(
     file_path: String,
     state: State<'_, RepositoryState>,

@@ -20,7 +20,6 @@ pub struct StashEntry {
 
 /// List all stash entries in the repository.
 #[tauri::command]
-#[specta::specta]
 pub async fn list_stashes(state: State<'_, RepositoryState>) -> Result<Vec<StashEntry>, GitError> {
     let repo_path = state
         .get_path()
@@ -49,7 +48,6 @@ pub async fn list_stashes(state: State<'_, RepositoryState>) -> Result<Vec<Stash
 
 /// Save current changes to stash.
 #[tauri::command]
-#[specta::specta]
 pub async fn stash_save(
     message: Option<String>,
     include_untracked: bool,
@@ -94,7 +92,6 @@ pub async fn stash_save(
 
 /// Apply a stash by index without removing it.
 #[tauri::command]
-#[specta::specta]
 pub async fn stash_apply(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()
@@ -120,7 +117,6 @@ pub async fn stash_apply(index: u32, state: State<'_, RepositoryState>) -> Resul
 
 /// Apply a stash by index and remove it from the stash list.
 #[tauri::command]
-#[specta::specta]
 pub async fn stash_pop(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()
@@ -146,7 +142,6 @@ pub async fn stash_pop(index: u32, state: State<'_, RepositoryState>) -> Result<
 
 /// Drop a stash by index without applying it.
 #[tauri::command]
-#[specta::specta]
 pub async fn stash_drop(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()

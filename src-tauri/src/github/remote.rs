@@ -60,7 +60,6 @@ pub fn parse_github_url(url: &str) -> Option<(String, String)> {
 /// existing git commands) and iterates all remotes, parsing each
 /// URL to find GitHub repositories.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_detect_remotes(
     state: State<'_, RepositoryState>,
 ) -> Result<Vec<GitHubRemoteInfo>, GitHubError> {

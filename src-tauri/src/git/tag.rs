@@ -29,7 +29,6 @@ pub struct TagInfo {
 
 /// List all tags in the repository.
 #[tauri::command]
-#[specta::specta]
 pub async fn list_tags(state: State<'_, RepositoryState>) -> Result<Vec<TagInfo>, GitError> {
     let repo_path = state
         .get_path()
@@ -99,7 +98,6 @@ pub async fn list_tags(state: State<'_, RepositoryState>) -> Result<Vec<TagInfo>
 
 /// Create a new tag.
 #[tauri::command]
-#[specta::specta]
 pub async fn create_tag(
     name: String,
     message: Option<String>,
@@ -175,7 +173,6 @@ pub async fn create_tag(
 
 /// Delete a tag by name.
 #[tauri::command]
-#[specta::specta]
 pub async fn delete_tag(name: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()

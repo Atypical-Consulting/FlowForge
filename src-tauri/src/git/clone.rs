@@ -82,7 +82,6 @@ fn extract_repo_name(url: &str) -> Option<String> {
 /// # Returns
 /// The path to the cloned repository on success
 #[tauri::command]
-#[specta::specta]
 pub async fn clone_repository(
     url: String,
     destination: String,

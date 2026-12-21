@@ -51,7 +51,6 @@ pub struct ExtensionFetchResult {
 /// Clones the repo to a temp directory, reads the manifest file,
 /// and returns both the manifest JSON and the temp path for subsequent install.
 #[tauri::command]
-#[specta::specta]
 pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchResult, String> {
     let temp_base = std::env::temp_dir().join("flowforge-ext-install");
     tokio::fs::create_dir_all(&temp_base)
@@ -108,7 +107,6 @@ pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchR
 /// Moves the cloned repository to the extensions directory under
 /// the extension's ID extracted from the manifest.
 #[tauri::command]
-#[specta::specta]
 pub async fn extension_install(
     temp_path: String,
     extensions_dir: String,
@@ -169,7 +167,6 @@ pub async fn extension_install(
 
 /// Uninstall an extension by removing its directory.
 #[tauri::command]
-#[specta::specta]
 pub async fn extension_uninstall(
     extension_id: String,
     extensions_dir: String,
@@ -200,7 +197,6 @@ pub async fn extension_uninstall(
 
 /// Cancel an in-progress extension install by cleaning up the temp directory.
 #[tauri::command]
-#[specta::specta]
 pub async fn extension_cancel_install(temp_path: String) -> Result<(), String> {
     let path = std::path::PathBuf::from(&temp_path);
     if path.exists() {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MotionConfig } from "framer-motion";
+import { MotionConfig } from "motion/react";
 import type { ReactNode } from "react";
 import { NavigationProvider } from "@/framework/layout/navigation/context";
 import { useUIStore } from "../../stores/domain/ui-state";

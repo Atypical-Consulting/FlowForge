@@ -8,8 +8,8 @@
  * 4. Error state with retry
  */
 
-import { motion } from "framer-motion";
 import { AlertTriangle, Check } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/framework/lib/utils";
 import { GithubIcon } from "../../../core/components/icons/GithubIcon";

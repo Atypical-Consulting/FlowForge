@@ -1,6 +1,6 @@
 // Global test setup - runs before every test file
 import "@testing-library/jest-dom/vitest";
-import { MotionGlobalConfig } from "framer-motion";
+import { MotionGlobalConfig } from "motion/react";
 
 // Skip framer-motion animations in tests (official solution)
 MotionGlobalConfig.skipAnimations = true;

@@ -2,6 +2,7 @@ import { FolderGit2 } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { openBlade } from "@/framework/layout/bladeOpener";
+import { useInitRepoStore } from "./store";
 
 export async function onActivate(api: ExtensionAPI): Promise<void> {
   const InitRepoBlade = lazy(() =>
@@ -57,9 +58,9 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     },
   });
 
-  api.onDispose(() => {
-    import("./store").then((m) => m.useInitRepoStore.getState().reset());
-  });
+  // Synchronous on purpose: a late dynamic import would reset the store after
+  // a re-activation, and would still be resolving when the tests tear down.
+  api.onDispose(() => useInitRepoStore.getState().reset());
 }
 
 export function onDeactivate(): void {

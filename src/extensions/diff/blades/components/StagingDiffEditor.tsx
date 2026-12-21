@@ -299,7 +299,7 @@ export function StagingDiffEditor({
       for (const line of hunk.lines) {
         if (!isChangedLine(line.origin)) continue;
         const lineNo = line.newLineno ?? line.oldLineno;
-        if (lineNo === null) continue;
+        if (lineNo == null) continue;
 
         const isSelected = lineSelection.selectedLines.has(lineNo);
         decorations.push({

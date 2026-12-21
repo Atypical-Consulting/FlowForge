@@ -18,7 +18,6 @@ use super::types::{
 /// both issues and PRs). The `state` parameter can be "open", "closed",
 /// or "all".
 #[tauri::command]
-#[specta::specta]
 pub async fn github_list_issues(
     owner: String,
     repo: String,
@@ -101,7 +100,6 @@ pub async fn github_list_issues(
 /// Makes two API calls: one for the issue detail and one for
 /// all comments on the issue.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_get_issue(
     owner: String,
     repo: String,

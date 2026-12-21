@@ -25,7 +25,6 @@ pub struct GitGlobalConfig {
 /// Returns None for any value that is not set. Never errors —
 /// if the config file cannot be opened, all fields are None.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_git_global_config() -> Result<GitGlobalConfig, GitError> {
     tokio::task::spawn_blocking(|| {
         let cfg = match git2::Config::open_default() {
@@ -59,7 +58,6 @@ pub async fn get_git_global_config() -> Result<GitGlobalConfig, GitError> {
 /// * `key` - The config key (e.g. "user.name", "user.email", "init.defaultBranch")
 /// * `value` - The value to set
 #[tauri::command]
-#[specta::specta]
 pub async fn set_git_global_config(key: String, value: String) -> Result<(), GitError> {
     tokio::task::spawn_blocking(move || {
         let cfg = git2::Config::open_default()

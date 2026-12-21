@@ -47,7 +47,6 @@ struct GitHubTokenResponse {
 /// Returns device_code, user_code, and verification_uri for the frontend
 /// to display to the user. The user visits the URI and enters the code.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_start_device_flow(
     scopes: Vec<String>,
 ) -> Result<DeviceFlowResponse, GitHubError> {
@@ -101,7 +100,6 @@ pub async fn github_start_device_flow(
 /// - `ExpiredToken`: device code expired, need to restart flow
 /// - `AccessDenied`: user denied authorization
 #[tauri::command]
-#[specta::specta]
 pub async fn github_poll_auth(
     device_code: String,
     interval: u32,

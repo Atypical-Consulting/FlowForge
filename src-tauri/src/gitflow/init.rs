@@ -233,7 +233,6 @@ pub fn init_gitflow_in_repo(
 /// See [`init_gitflow_in_repo`] for the exact steps. Never discards local
 /// changes: the switch to develop is a safe checkout.
 #[tauri::command]
-#[specta::specta]
 pub async fn init_gitflow(
     config: GitflowConfig,
     push_develop: bool,

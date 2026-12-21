@@ -97,7 +97,6 @@ pub async fn fetch_github_user(
 /// Validates the stored token against the GitHub API.
 /// If the token is invalid, auto-deletes it from the keychain.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_get_auth_status() -> Result<AuthResult, GitHubError> {
     let token = match get_token().await {
         Ok(t) => t,
@@ -136,7 +135,6 @@ pub async fn github_get_auth_status() -> Result<AuthResult, GitHubError> {
 
 /// Sign out by deleting the token from the OS keychain.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_sign_out() -> Result<(), GitHubError> {
     delete_token().await
 }

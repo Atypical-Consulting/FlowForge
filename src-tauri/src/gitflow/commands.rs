@@ -118,7 +118,6 @@ fn rollback_main_and_tag(
 
 /// Start a new feature branch from develop.
 #[tauri::command]
-#[specta::specta]
 pub async fn start_feature(
     name: String,
     state: State<'_, RepositoryState>,
@@ -174,7 +173,6 @@ fn start_feature_in_repo(repo: &git2::Repository, name: &str) -> Result<String, 
 
 /// Finish the current feature branch, merging to develop.
 #[tauri::command]
-#[specta::specta]
 pub async fn finish_feature(state: State<'_, RepositoryState>) -> Result<(), GitflowError> {
     let repo_path = state
         .get_path()
@@ -221,7 +219,6 @@ fn finish_feature_in_repo(repo: &git2::Repository) -> Result<(), GitflowError> {
 
 /// Start a new release branch from develop.
 #[tauri::command]
-#[specta::specta]
 pub async fn start_release(
     version: String,
     state: State<'_, RepositoryState>,
@@ -282,7 +279,6 @@ pub async fn start_release(
 /// Finish the current release branch.
 /// Merges to main AND develop, creates version tag, deletes branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn finish_release(
     tag_message: Option<String>,
     state: State<'_, RepositoryState>,
@@ -358,7 +354,6 @@ pub async fn finish_release(
 
 /// Start a new hotfix branch from main.
 #[tauri::command]
-#[specta::specta]
 pub async fn start_hotfix(
     name: String,
     state: State<'_, RepositoryState>,
@@ -415,7 +410,6 @@ pub async fn start_hotfix(
 /// Finish the current hotfix branch.
 /// Merges to main AND develop, creates tag, deletes branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn finish_hotfix(
     tag_message: Option<String>,
     state: State<'_, RepositoryState>,
@@ -522,7 +516,6 @@ pub struct GitflowStatus {
 
 /// Get current Gitflow status for UI.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_gitflow_status(
     state: State<'_, RepositoryState>,
 ) -> Result<GitflowStatus, GitflowError> {
@@ -596,7 +589,6 @@ pub async fn get_gitflow_status(
 
 /// Abort current Gitflow operation, returning to source branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn abort_gitflow(state: State<'_, RepositoryState>) -> Result<(), GitflowError> {
     let repo_path = state
         .get_path()

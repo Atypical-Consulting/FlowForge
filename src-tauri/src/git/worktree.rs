@@ -275,7 +275,6 @@ pub fn delete_worktree_internal(
 
 /// List all worktrees for the current repository.
 #[tauri::command]
-#[specta::specta]
 pub async fn list_worktrees(
     state: State<'_, RepositoryState>,
 ) -> Result<Vec<WorktreeInfo>, GitError> {
@@ -291,7 +290,6 @@ pub async fn list_worktrees(
 
 /// Create a new worktree.
 #[tauri::command]
-#[specta::specta]
 pub async fn create_worktree(
     options: CreateWorktreeOptions,
     state: State<'_, RepositoryState>,
@@ -308,7 +306,6 @@ pub async fn create_worktree(
 
 /// Delete a worktree.
 #[tauri::command]
-#[specta::specta]
 pub async fn delete_worktree(
     name: String,
     force: bool,

@@ -253,7 +253,6 @@ pub(crate) fn merge_branch_in_repo(
 
 /// Merge a source branch into the current branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn merge_branch(
     source_branch: String,
     state: State<'_, RepositoryState>,
@@ -273,7 +272,6 @@ pub async fn merge_branch(
 
 /// Get the status of an in-progress merge.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_merge_status(state: State<'_, RepositoryState>) -> Result<MergeStatus, GitError> {
     let repo_path = state
         .get_path()
@@ -308,7 +306,6 @@ pub async fn get_merge_status(state: State<'_, RepositoryState>) -> Result<Merge
 
 /// Abort an in-progress merge.
 #[tauri::command]
-#[specta::specta]
 pub async fn abort_merge(state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()

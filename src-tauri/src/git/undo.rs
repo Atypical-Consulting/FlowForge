@@ -22,7 +22,6 @@ pub struct UndoInfo {
 /// Get information about what can be undone.
 /// Looks at HEAD reflog to find the previous state.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_undo_info(state: State<'_, RepositoryState>) -> Result<UndoInfo, GitError> {
     let repo_path = state
         .get_path()
@@ -88,7 +87,6 @@ pub async fn get_undo_info(state: State<'_, RepositoryState>) -> Result<UndoInfo
 
 /// Undo the last operation by resetting HEAD to the previous reflog entry.
 #[tauri::command]
-#[specta::specta]
 pub async fn undo_last_operation(state: State<'_, RepositoryState>) -> Result<(), GitError> {
     let repo_path = state
         .get_path()

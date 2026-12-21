@@ -1,4 +1,4 @@
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence } from "motion/react";
 import { cn } from "../../lib/utils";
 import { MenuDropdown } from "./MenuDropdown";
 import type { MenuEntryDef, MenuItemDef } from "./menu-definitions";
