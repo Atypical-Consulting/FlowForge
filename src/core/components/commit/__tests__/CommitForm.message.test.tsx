@@ -27,6 +27,7 @@ vi.mock(
   () => ({ ConventionalCommitForm: () => null }),
 );
 
+import { useConfirmStore } from "@/framework/stores/confirm";
 import { useGitOpsStore } from "../../../stores/domain/git-ops";
 import { createRepoStatus } from "../../../test-utils/mocks/tauri-commands";
 import { CommitForm } from "../CommitForm";
@@ -90,5 +91,27 @@ describe("CommitForm message", () => {
     act(() => useGitOpsStore.setState({ repoStatus: createRepoStatus() }));
 
     expect(box()).toHaveValue("");
+  });
+
+  it("gives the draft back when amend is unticked", async () => {
+    type("my draft");
+    fireEvent.click(amendBox());
+    // "Replace commit message?" - keep the draft.
+    await waitFor(() =>
+      expect(useConfirmStore.getState().pending).not.toBeNull(),
+    );
+    await act(async () => useConfirmStore.getState().settle(false));
+    await waitFor(() => expect(amendBox()).toBeChecked());
+    fireEvent.click(amendBox());
+    expect(box()).toHaveValue("my draft");
+
+    fireEvent.click(amendBox());
+    await waitFor(() =>
+      expect(useConfirmStore.getState().pending).not.toBeNull(),
+    );
+    await act(async () => useConfirmStore.getState().settle(true));
+    await waitFor(() => expect(box()).toHaveValue("last commit"));
+    fireEvent.click(amendBox());
+    expect(box()).toHaveValue("my draft");
   });
 });

@@ -86,21 +86,33 @@ export function CommitForm() {
   // (the backend refuses it too), so amend is forced off while merging.
   const amend = amendPrefill.amend && !mergeInProgress;
 
+  // Unticking amend must give back the draft it replaced, and never erase text
+  // the user wrote or edited themselves.
+  const replacedDraft = useRef({ draft: "", prefilled: "" });
+  const toggleAmend = (checked: boolean) =>
+    amendPrefill.toggleAmend(checked, {
+      onPrefill: (msg) => {
+        replacedDraft.current = { draft: message, prefilled: msg };
+        setMessage(msg);
+      },
+      onClear: () => {
+        const { draft, prefilled } = replacedDraft.current;
+        if (message === prefilled) setMessage(draft);
+      },
+      hasContent: message.trim().length > 0,
+    });
+
   // Listen for toggle-amend event from keyboard shortcut
   useEffect(() => {
     const handleToggleAmend = () => {
       if (mergeInProgress) return;
-      amendPrefill.toggleAmend(!amendPrefill.amend, {
-        onPrefill: (msg) => setMessage(msg),
-        onClear: () => setMessage(""),
-        hasContent: message.trim().length > 0,
-      });
+      toggleAmend(!amendPrefill.amend);
     };
     document.addEventListener("toggle-amend", handleToggleAmend);
     return () => {
       document.removeEventListener("toggle-amend", handleToggleAmend);
     };
-  }, [amendPrefill, message, mergeInProgress]);
+  });
 
   // Auto-reset conventional commit mode when extension is disabled
   useEffect(() => {
@@ -297,13 +309,7 @@ export function CommitForm() {
                     checked={amend}
                     disabled={mergeInProgress}
                     aria-label="Amend last commit"
-                    onChange={(e) =>
-                      amendPrefill.toggleAmend(e.target.checked, {
-                        onPrefill: (msg) => setMessage(msg),
-                        onClear: () => setMessage(""),
-                        hasContent: message.trim().length > 0,
-                      })
-                    }
+                    onChange={(e) => toggleAmend(e.target.checked)}
                     className="rounded border-ctp-surface2"
                   />
                   <span className="text-xs">Amend last commit</span>
