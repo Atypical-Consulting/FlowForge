@@ -39,6 +39,16 @@ pub struct BranchInfo {
     pub remote_name: Option<String>,
 }
 
+/// Whether every commit of `tip` is reachable from `head`. Unrelated histories
+/// (an orphan `gh-pages` branch) have no merge base and are simply not merged.
+fn is_merged_into(
+    repo: &git2::Repository,
+    head: git2::Oid,
+    tip: git2::Oid,
+) -> Result<bool, git2::Error> {
+    Ok(head == tip || repo.graph_descendant_of(head, tip)?)
+}
+
 /// List all local branches of the repository at `repo_path`.
 ///
 /// Opens a fresh repository handle, so the result always reflects the refs
@@ -73,8 +83,7 @@ pub fn list_local_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, GitError
         let is_merged = if is_head {
             None
         } else if let Some(ref head) = head_commit {
-            let merge_base = repo.merge_base(head.id(), commit.id())?;
-            Some(merge_base == commit.id())
+            Some(is_merged_into(&repo, head.id(), commit.id())?)
         } else {
             Some(false)
         };
@@ -280,9 +289,8 @@ pub async fn delete_branch(
         if !force {
             let head_commit = repo.head()?.peel_to_commit()?;
             let branch_commit = branch.get().peel_to_commit()?;
-            let merge_base = repo.merge_base(head_commit.id(), branch_commit.id())?;
 
-            if merge_base != branch_commit.id() {
+            if !is_merged_into(&repo, head_commit.id(), branch_commit.id())? {
                 return Err(GitError::BranchNotMerged(branch_name));
             }
         }
@@ -315,42 +323,8 @@ pub async fn list_all_branches(
             Err(e) => return Err(e.into()),
         };
 
-        let mut branches = Vec::new();
-
         // Always include local branches
-        for branch_result in repo.branches(Some(git2::BranchType::Local))? {
-            let (branch, _branch_type) = branch_result?;
-
-            let name = branch
-                .name()?
-                .ok_or_else(|| GitError::OperationFailed("Invalid branch name".to_string()))?
-                .to_string();
-
-            let is_head = branch.is_head();
-
-            let commit = branch.get().peel_to_commit()?;
-            let last_commit_oid = format!("{:.7}", commit.id());
-            let last_commit_message = commit.summary().ok().flatten().unwrap_or("").to_string();
-
-            let is_merged = if is_head {
-                None
-            } else if let Some(ref head) = head_commit {
-                let merge_base = repo.merge_base(head.id(), commit.id())?;
-                Some(merge_base == commit.id())
-            } else {
-                Some(false)
-            };
-
-            branches.push(BranchInfo {
-                name,
-                is_head,
-                last_commit_oid,
-                last_commit_message,
-                is_merged,
-                is_remote: false,
-                remote_name: None,
-            });
-        }
+        let mut branches = list_local_branches(&repo_path)?;
 
         // Optionally include remote branches
         if include_remote {
@@ -594,10 +568,9 @@ pub async fn batch_delete_branches(
                             .get()
                             .peel_to_commit()
                             .map_err(|e| e.message().to_string())?;
-                        let merge_base = repo
-                            .merge_base(head.id(), branch_commit.id())
-                            .map_err(|e| e.message().to_string())?;
-                        if merge_base != branch_commit.id() {
+                        if !is_merged_into(&repo, head.id(), branch_commit.id())
+                            .map_err(|e| e.message().to_string())?
+                        {
                             return Err(format!("Branch '{}' is not fully merged", name));
                         }
                     }
@@ -832,5 +805,20 @@ mod tests {
         assert!(!after[1].is_head, "main is no longer HEAD");
         assert_eq!(after[0].is_merged, None, "HEAD branch has no merged flag");
         assert_eq!(after[1].is_merged, Some(true));
+    }
+
+    #[test]
+    fn orphan_branch_does_not_break_the_branch_list() {
+        let (dir, repo) = init_repo();
+        let sig = repo.signature().unwrap();
+        let tree = repo.head().unwrap().peel_to_tree().unwrap();
+        repo.commit(Some("refs/heads/gh-pages"), &sig, &sig, "pages", &tree, &[])
+            .unwrap();
+
+        let branches = list_local_branches(dir.path()).unwrap();
+
+        assert_eq!(branches.len(), 2);
+        assert_eq!(branches[1].name, "gh-pages");
+        assert_eq!(branches[1].is_merged, Some(false));
     }
 }
