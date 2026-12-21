@@ -1,3 +1,4 @@
+import type { GitflowConfig } from "../../../bindings";
 import type { GitflowContext } from "./types";
 
 /**
@@ -8,7 +9,9 @@ import type { GitflowContext } from "./types";
  */
 export function describeGitflowSuccess(
   context: Pick<GitflowContext, "operation" | "phase" | "name" | "result">,
+  config?: GitflowConfig | null,
 ): string {
+  const { mainBranch = "main", developBranch = "develop" } = config ?? {};
   const { operation, phase, name, result } = context;
   const label = operation ?? "gitflow operation";
   const subject = name ? `${label} ${name}` : label;
@@ -21,10 +24,10 @@ export function describeGitflowSuccess(
 
   if (phase === "finish") {
     if (operation === "feature") {
-      return `Finished ${subject} into develop`;
+      return `Finished ${subject} into ${developBranch}`;
     }
     const tagged = result ? `, tagged ${result}` : "";
-    return `Finished ${subject} into main and develop${tagged}`;
+    return `Finished ${subject} into ${mainBranch} and ${developBranch}${tagged}`;
   }
 
   return `Aborted ${subject}`;

@@ -1,0 +1,74 @@
+import { type App, expect, type Repo, test } from "./fixtures";
+
+const CONFIG = {
+  mainBranch: "main",
+  developBranch: "develop",
+  featurePrefix: "feature/",
+  releasePrefix: "release/",
+  hotfixPrefix: "hotfix/",
+};
+
+/** Run a command on the real backend, without the UI. */
+async function call(app: App, cmd: string, args: Record<string, unknown> = {}) {
+  return app.invoke(cmd, args);
+}
+
+async function openAndInit(app: App, repo: Repo, config = CONFIG) {
+  await call(app, "open_repository", { path: repo.path });
+  const reply = await call(app, "init_gitflow", {
+    config,
+    pushDevelop: false,
+  });
+  expect(reply.err).toBeUndefined();
+}
+
+const branch = (repo: Repo) => repo.git("branch", "--show-current");
+const state = (repo: Repo) =>
+  repo.git("for-each-ref", "--format=%(refname) %(objectname)");
+
+test.describe("gitflow commands", () => {
+  test("honour the configured branch names and prefixes", async ({
+    app,
+    repo,
+  }) => {
+    repo.git("branch", "-m", "main", "trunk");
+    await openAndInit(app, repo, {
+      mainBranch: "trunk",
+      developBranch: "next",
+      featurePrefix: "feat/",
+      releasePrefix: "rel/",
+      hotfixPrefix: "fix/",
+    });
+
+    const status = (await call(app, "get_gitflow_status")).ok as Record<
+      string,
+      unknown
+    >;
+    expect(status.isGitflowReady).toBe(true);
+    expect(status.canStartFeature).toBe(true);
+
+    expect(await call(app, "start_feature", { name: "x" })).toMatchObject({
+      ok: "feat/x",
+    });
+    repo.commit("feat: x", { "x.txt": "x" });
+    expect(await call(app, "finish_feature")).toMatchObject({ ok: null });
+    expect(branch(repo)).toBe("next");
+
+    expect(
+      await call(app, "start_release", { version: "1.0.0" }),
+    ).toMatchObject({
+      ok: "rel/1.0.0",
+    });
+    expect(
+      await call(app, "finish_release", { tagMessage: null }),
+    ).toMatchObject({
+      ok: "v1.0.0",
+    });
+    expect(repo.git("merge-base", "--is-ancestor", "v1.0.0", "trunk")).toBe("");
+
+    repo.git("checkout", "-q", "trunk");
+    expect(await call(app, "start_hotfix", { name: "y" })).toMatchObject({
+      ok: "fix/y",
+    });
+  });
+});

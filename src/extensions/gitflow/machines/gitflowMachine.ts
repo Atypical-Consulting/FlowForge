@@ -1,5 +1,6 @@
 import { assign, setup } from "xstate";
 import { toast } from "@/framework/stores/toast";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import { abortGitflowOp, executeGitflowOp, refreshAll } from "./actors";
 import { describeGitflowSuccess } from "./messages";
 import type { GitflowContext, GitflowEvent } from "./types";
@@ -59,7 +60,12 @@ export const gitflowMachine = setup({
     // toasts are emitted here rather than from whichever component happened
     // to send the event (the dialog may already be unmounted by then).
     notifySuccess: ({ context }) => {
-      toast.success(describeGitflowSuccess(context));
+      toast.success(
+        describeGitflowSuccess(
+          context,
+          useGitOpsStore.getState().gitflowStatus?.context.config,
+        ),
+      );
     },
     notifyError: ({ context }) => {
       if (context.error) toast.error(context.error);

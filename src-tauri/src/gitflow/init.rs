@@ -81,6 +81,55 @@ pub fn get_gitflow_config(repo: &Repository) -> Option<GitflowConfig> {
     })
 }
 
+/// Resolve the configured develop branch name for this repository.
+///
+/// Prefers the name stored in `.git/config` (gitflow.branch.develop); falls back
+/// to whichever of `develop`/`development` actually exists, defaulting to `develop`.
+pub(crate) fn resolve_develop_branch(repo: &Repository) -> String {
+    if let Some(config) = get_gitflow_config(repo)
+        && repo
+            .find_branch(&config.develop_branch, git2::BranchType::Local)
+            .is_ok()
+    {
+        return config.develop_branch;
+    }
+    if repo.find_branch("development", git2::BranchType::Local).is_ok()
+        && repo.find_branch("develop", git2::BranchType::Local).is_err()
+    {
+        return "development".to_string();
+    }
+    "develop".to_string()
+}
+
+/// Resolve the configured main branch name for this repository.
+///
+/// Prefers the name stored in `.git/config` (gitflow.branch.main); falls back to
+/// whichever of `main`/`master` actually exists, defaulting to `main`.
+pub(crate) fn resolve_main_branch(repo: &Repository) -> String {
+    if let Some(config) = get_gitflow_config(repo)
+        && repo
+            .find_branch(&config.main_branch, git2::BranchType::Local)
+            .is_ok()
+    {
+        return config.main_branch;
+    }
+    if repo.find_branch("main", git2::BranchType::Local).is_ok() {
+        "main".to_string()
+    } else {
+        "master".to_string()
+    }
+}
+
+/// The branch names and prefixes to work with: the stored configuration, or
+/// the defaults adapted to the branches that exist.
+pub fn effective_config(repo: &Repository) -> GitflowConfig {
+    GitflowConfig {
+        main_branch: resolve_main_branch(repo),
+        develop_branch: resolve_develop_branch(repo),
+        ..get_gitflow_config(repo).unwrap_or_default()
+    }
+}
+
 /// Validate that a branch name is valid for git.
 fn validate_branch_name(name: &str) -> Result<(), GitflowError> {
     if name.is_empty() {
@@ -115,7 +164,8 @@ fn validate_prefix(prefix: &str, prefix_name: &str) -> Result<(), GitflowError> 
         )));
     }
 
-    Ok(())
+    // A prefix git cannot use in a branch name would make every start fail.
+    validate_branch_name(&format!("{prefix}x"))
 }
 
 /// Store Gitflow configuration in .git/config.

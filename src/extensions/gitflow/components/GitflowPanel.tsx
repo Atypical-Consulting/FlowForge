@@ -95,6 +95,9 @@ export function GitflowPanel() {
     );
   }
 
+  const { mainBranch = "main", developBranch = "develop" } =
+    status.context.config ?? {};
+
   return (
     <div className="p-3 space-y-3">
       {/* Active flow indicator */}
@@ -209,7 +212,7 @@ export function GitflowPanel() {
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={
             !status.canStartFeature
-              ? "Switch to develop branch to start a feature"
+              ? `Switch to ${developBranch} branch to start a feature`
               : "Start a new feature branch"
           }
         >
@@ -224,7 +227,7 @@ export function GitflowPanel() {
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={
             !status.canStartRelease
-              ? "Switch to develop branch (no active release)"
+              ? `Switch to ${developBranch} branch (no active release)`
               : "Start a new release branch"
           }
         >
@@ -239,7 +242,7 @@ export function GitflowPanel() {
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={
             !status.canStartHotfix
-              ? "Switch to main branch to start a hotfix"
+              ? `Switch to ${mainBranch} branch to start a hotfix`
               : "Start a new hotfix branch"
           }
         >

@@ -1,5 +1,7 @@
 //! Branch name parsing and validation for Gitflow.
 
+use crate::gitflow::init::GitflowConfig;
+
 /// Branch type classification for Gitflow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchType {
@@ -17,34 +19,31 @@ pub enum BranchType {
     Other(String),
 }
 
-/// Parse a branch name into its Gitflow type.
-pub fn parse_branch_type(name: &str) -> BranchType {
-    // Check for main branch
-    if is_main_branch(name) {
+/// Parse a branch name into its Gitflow type, following the repository's
+/// configured branch names and prefixes.
+pub fn parse_branch_type(name: &str, config: &GitflowConfig) -> BranchType {
+    if name == config.main_branch {
         return BranchType::Main;
     }
-
-    // Check for develop branch
-    if is_develop_branch(name) {
+    if name == config.develop_branch {
         return BranchType::Develop;
     }
 
-    // Check for feature branch
-    if let Some(feature_name) = name.strip_prefix("feature/") {
-        return BranchType::Feature(feature_name.to_string());
+    let after = |prefix: &str| {
+        name.strip_prefix(prefix)
+            .filter(|_| !prefix.is_empty())
+            .map(str::to_string)
+    };
+    if let Some(feature_name) = after(&config.feature_prefix) {
+        return BranchType::Feature(feature_name);
+    }
+    if let Some(version) = after(&config.release_prefix) {
+        return BranchType::Release(version);
+    }
+    if let Some(hotfix_name) = after(&config.hotfix_prefix) {
+        return BranchType::Hotfix(hotfix_name);
     }
 
-    // Check for release branch
-    if let Some(version) = name.strip_prefix("release/") {
-        return BranchType::Release(version.to_string());
-    }
-
-    // Check for hotfix branch
-    if let Some(hotfix_name) = name.strip_prefix("hotfix/") {
-        return BranchType::Hotfix(hotfix_name.to_string());
-    }
-
-    // Default to Other
     BranchType::Other(name.to_string())
 }
 
@@ -86,30 +85,22 @@ pub fn is_valid_version(version: &str) -> bool {
     version.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
-/// Check if a branch name is the main branch.
-pub fn is_main_branch(name: &str) -> bool {
-    name == "main" || name == "master"
-}
-
-/// Check if a branch name is the develop branch.
-pub fn is_develop_branch(name: &str) -> bool {
-    name == "develop" || name == "development"
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn parse_branch_type(name: &str) -> BranchType {
+        super::parse_branch_type(name, &GitflowConfig::default())
+    }
+
     #[test]
     fn test_parse_main_branch() {
         assert_eq!(parse_branch_type("main"), BranchType::Main);
-        assert_eq!(parse_branch_type("master"), BranchType::Main);
     }
 
     #[test]
     fn test_parse_develop_branch() {
         assert_eq!(parse_branch_type("develop"), BranchType::Develop);
-        assert_eq!(parse_branch_type("development"), BranchType::Develop);
     }
 
     #[test]

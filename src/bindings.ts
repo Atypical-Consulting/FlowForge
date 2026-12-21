@@ -1190,6 +1190,11 @@ export type GitflowContext = {
 	hasDevelop: boolean,
 	/**  Whether the repository has Gitflow initialized (config in .git/config) */
 	isInitialized: boolean,
+	/**
+	 *  Branch names and prefixes in effect: the stored configuration, or the
+	 *  defaults matching the branches that exist
+	 */
+	config?: GitflowConfig | null,
 };
 
 /**  Gitflow operation errors that serialize across the IPC boundary. */

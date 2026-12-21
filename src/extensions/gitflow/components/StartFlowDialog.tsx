@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/core/components/ui/dialog";
 import { Input } from "@/core/components/ui/input";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import { useGitflowWorkflow } from "../hooks/useGitflowWorkflow";
 
 interface StartFlowDialogProps {
@@ -20,21 +21,24 @@ const config = {
     title: "Start Feature",
     label: "Feature name",
     placeholder: "my-feature-name",
+    prefixKey: "featurePrefix",
     prefix: "feature/",
   },
   release: {
     title: "Start Release",
     label: "Version",
     placeholder: "1.0.0",
+    prefixKey: "releasePrefix",
     prefix: "release/",
   },
   hotfix: {
     title: "Start Hotfix",
     label: "Hotfix name",
     placeholder: "fix-critical-bug",
+    prefixKey: "hotfixPrefix",
     prefix: "hotfix/",
   },
-};
+} as const;
 
 export function StartFlowDialog({ flowType, onClose }: StartFlowDialogProps) {
   const { isBusy: isLoading, error, startOperation } = useGitflowWorkflow();
@@ -43,7 +47,11 @@ export function StartFlowDialog({ flowType, onClose }: StartFlowDialogProps) {
   // stale error left over from an earlier one (the panel shows that).
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
-  const { title, label, placeholder, prefix } = config[flowType];
+  const { title, label, placeholder, prefixKey, ...defaults } =
+    config[flowType];
+  const prefix =
+    useGitOpsStore((s) => s.gitflowStatus?.context.config?.[prefixKey]) ??
+    defaults.prefix;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -8,51 +8,29 @@ use tauri::State;
 use crate::git::repository::RepositoryState;
 use crate::gitflow::checkout::{checkout_branch_safe, ensure_clean_working_tree};
 use crate::gitflow::error::GitflowError;
-use crate::gitflow::init::get_gitflow_config;
+use crate::gitflow::init::{effective_config, GitflowConfig};
 use crate::gitflow::machine::GitflowState;
 use crate::gitflow::merge::merge_no_ff;
-use crate::gitflow::policy::{
-    is_develop_branch, is_main_branch, is_valid_feature_name, is_valid_version,
-};
-use crate::gitflow::state::{get_current_branch_name, GitflowContext};
+use crate::gitflow::policy::{is_valid_feature_name, is_valid_version};
+use crate::gitflow::state::{get_current_branch_name, reconstruct_state, GitflowContext};
 
-/// Resolve the configured develop branch name for this repository.
-///
-/// Prefers the name stored in `.git/config` (gitflow.branch.develop); falls back
-/// to whichever of `develop`/`development` actually exists, defaulting to `develop`.
-fn resolve_develop_branch(repo: &git2::Repository) -> String {
-    if let Some(config) = get_gitflow_config(repo)
-        && repo
-            .find_branch(&config.develop_branch, BranchType::Local)
-            .is_ok()
-    {
-        return config.develop_branch;
+/// First local branch starting with `prefix`, if any.
+fn find_branch_with_prefix(
+    repo: &git2::Repository,
+    prefix: &str,
+) -> Result<Option<String>, GitflowError> {
+    if prefix.is_empty() {
+        return Ok(None);
     }
-    if repo.find_branch("development", BranchType::Local).is_ok()
-        && repo.find_branch("develop", BranchType::Local).is_err()
-    {
-        return "development".to_string();
+    for branch in repo.branches(Some(BranchType::Local))? {
+        let (branch, _) = branch?;
+        if let Ok(Some(name)) = branch.name()
+            && name.starts_with(prefix)
+        {
+            return Ok(Some(name.to_string()));
+        }
     }
-    "develop".to_string()
-}
-
-/// Resolve the configured main branch name for this repository.
-///
-/// Prefers the name stored in `.git/config` (gitflow.branch.main); falls back to
-/// whichever of `main`/`master` actually exists, defaulting to `main`.
-fn resolve_main_branch(repo: &git2::Repository) -> String {
-    if let Some(config) = get_gitflow_config(repo)
-        && repo
-            .find_branch(&config.main_branch, BranchType::Local)
-            .is_ok()
-    {
-        return config.main_branch;
-    }
-    if repo.find_branch("main", BranchType::Local).is_ok() {
-        "main".to_string()
-    } else {
-        "master".to_string()
-    }
+    Ok(None)
 }
 
 /// Check whether merging `source` into `target` would produce conflicts, without
@@ -147,14 +125,15 @@ fn start_feature_in_repo(repo: &git2::Repository, name: &str) -> Result<String, 
     let current = get_current_branch_name(repo)?
         .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
 
-    if !is_develop_branch(&current) {
+    let config = effective_config(repo);
+    if current != config.develop_branch {
         return Err(GitflowError::InvalidContext {
-            expected: "develop".to_string(),
+            expected: config.develop_branch,
             actual: current,
         });
     }
 
-    let branch_name = format!("feature/{}", name);
+    let branch_name = format!("{}{}", config.feature_prefix, name);
 
     // Check branch doesn't exist
     if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
@@ -197,12 +176,16 @@ fn finish_feature_in_repo(repo: &git2::Repository) -> Result<(), GitflowError> {
     let current = get_current_branch_name(repo)?
         .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
 
-    let _feature_name = current
-        .strip_prefix("feature/")
-        .ok_or(GitflowError::NotOnFeatureBranch)?;
+    let config = effective_config(repo);
+    if !matches!(
+        reconstruct_state(&current, &config),
+        GitflowState::Feature { .. }
+    ) {
+        return Err(GitflowError::NotOnFeatureBranch);
+    }
 
     // Merge to develop with --no-ff
-    let develop_branch = resolve_develop_branch(repo);
+    let develop_branch = config.develop_branch;
     let message = format!("Merge branch '{}' into {}", current, develop_branch);
     merge_no_ff(repo, &current, &develop_branch, &message)?;
 
@@ -242,23 +225,20 @@ pub async fn start_release(
         let current = get_current_branch_name(&repo)?
             .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
 
-        if !is_develop_branch(&current) {
+        let config = effective_config(&repo);
+        if current != config.develop_branch {
             return Err(GitflowError::InvalidContext {
-                expected: "develop".to_string(),
+                expected: config.develop_branch,
                 actual: current,
             });
         }
 
         // Check no active release
-        for branch in repo.branches(Some(BranchType::Local))? {
-            let (branch, _) = branch?;
-            if let Some(name) = branch.name()?
-                && name.starts_with("release/") {
-                    return Err(GitflowError::ReleaseInProgress(name.to_string()));
-                }
+        if let Some(name) = find_branch_with_prefix(&repo, &config.release_prefix)? {
+            return Err(GitflowError::ReleaseInProgress(name));
         }
 
-        let branch_name = format!("release/{}", version);
+        let branch_name = format!("{}{}", config.release_prefix, version);
 
         // Check branch doesn't exist
         if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
@@ -296,13 +276,15 @@ pub async fn finish_release(
         let current = get_current_branch_name(&repo)?
             .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
 
-        let version = current
-            .strip_prefix("release/")
-            .ok_or(GitflowError::NotOnReleaseBranch)?
-            .to_string();
-
-        let main_branch = resolve_main_branch(&repo);
-        let develop_branch = resolve_develop_branch(&repo);
+        let config = effective_config(&repo);
+        let GitflowState::Release { version } = reconstruct_state(&current, &config) else {
+            return Err(GitflowError::NotOnReleaseBranch);
+        };
+        let GitflowConfig {
+            main_branch,
+            develop_branch,
+            ..
+        } = config;
 
         // 0. Pre-flight: detect a doomed develop merge BEFORE making any
         // irreversible mutation to main or creating the tag. Without this, a
@@ -374,23 +356,20 @@ pub async fn start_hotfix(
         let current = get_current_branch_name(&repo)?
             .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
 
-        if !is_main_branch(&current) {
+        let config = effective_config(&repo);
+        if current != config.main_branch {
             return Err(GitflowError::InvalidContext {
-                expected: "main".to_string(),
+                expected: config.main_branch,
                 actual: current,
             });
         }
 
         // Check no active hotfix
-        for branch in repo.branches(Some(BranchType::Local))? {
-            let (branch, _) = branch?;
-            if let Some(bname) = branch.name()?
-                && bname.starts_with("hotfix/") {
-                    return Err(GitflowError::HotfixInProgress(bname.to_string()));
-                }
+        if let Some(name) = find_branch_with_prefix(&repo, &config.hotfix_prefix)? {
+            return Err(GitflowError::HotfixInProgress(name));
         }
 
-        let branch_name = format!("hotfix/{}", name);
+        let branch_name = format!("{}{}", config.hotfix_prefix, name);
 
         if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
             return Err(GitflowError::BranchExists(branch_name));
@@ -426,13 +405,16 @@ pub async fn finish_hotfix(
         let current = get_current_branch_name(&repo)?
             .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
 
-        let hotfix_name = current
-            .strip_prefix("hotfix/")
-            .ok_or(GitflowError::NotOnHotfixBranch)?
-            .to_string();
-
-        let main_branch = resolve_main_branch(&repo);
-        let develop_branch = resolve_develop_branch(&repo);
+        let config = effective_config(&repo);
+        let GitflowState::Hotfix { name: hotfix_name } = reconstruct_state(&current, &config)
+        else {
+            return Err(GitflowError::NotOnHotfixBranch);
+        };
+        let GitflowConfig {
+            main_branch,
+            develop_branch,
+            ..
+        } = config;
 
         // 0. Pre-flight: detect a doomed develop merge BEFORE making any
         // irreversible mutation to main or creating the tag.
@@ -527,47 +509,30 @@ pub async fn get_gitflow_status(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
         let ctx = GitflowContext::from_repo(&repo)?;
+        let config = effective_config(&repo);
 
         let active_flow = match &ctx.state {
             GitflowState::Feature { name } => Some(ActiveFlow {
                 flow_type: FlowType::Feature,
                 name: name.clone(),
-                source_branch: "develop".to_string(),
+                source_branch: config.develop_branch.clone(),
             }),
             GitflowState::Release { version } => Some(ActiveFlow {
                 flow_type: FlowType::Release,
                 name: version.clone(),
-                source_branch: "develop".to_string(),
+                source_branch: config.develop_branch.clone(),
             }),
             GitflowState::Hotfix { name } => Some(ActiveFlow {
                 flow_type: FlowType::Hotfix,
                 name: name.clone(),
-                source_branch: "main".to_string(),
+                source_branch: config.main_branch.clone(),
             }),
             GitflowState::Idle => None,
         };
 
         // Check for existing release/hotfix branches (even if not on them)
-        let has_active_release = repo
-            .branches(Some(BranchType::Local))?
-            .filter_map(|b| b.ok())
-            .any(|(b, _)| {
-                b.name()
-                    .ok()
-                    .flatten()
-                    .map(|n| n.starts_with("release/"))
-                    .unwrap_or(false)
-            });
-        let has_active_hotfix = repo
-            .branches(Some(BranchType::Local))?
-            .filter_map(|b| b.ok())
-            .any(|(b, _)| {
-                b.name()
-                    .ok()
-                    .flatten()
-                    .map(|n| n.starts_with("hotfix/"))
-                    .unwrap_or(false)
-            });
+        let has_active_release = find_branch_with_prefix(&repo, &config.release_prefix)?.is_some();
+        let has_active_hotfix = find_branch_with_prefix(&repo, &config.hotfix_prefix)?.is_some();
 
         Ok(GitflowStatus {
             current_branch: ctx.current_branch.clone(),
@@ -610,11 +575,12 @@ pub async fn abort_gitflow(state: State<'_, RepositoryState>) -> Result<(), Gitf
 fn abort_gitflow_in_repo(repo: &git2::Repository) -> Result<(), GitflowError> {
     ensure_clean_working_tree(repo)?;
     let ctx = GitflowContext::from_repo(repo)?;
+    let config = effective_config(repo);
 
     let (branch_to_delete, target_branch) = match &ctx.state {
-        GitflowState::Feature { .. } => (ctx.current_branch.clone(), resolve_develop_branch(repo)),
-        GitflowState::Release { .. } => (ctx.current_branch.clone(), resolve_develop_branch(repo)),
-        GitflowState::Hotfix { .. } => (ctx.current_branch.clone(), resolve_main_branch(repo)),
+        GitflowState::Feature { .. } => (ctx.current_branch.clone(), config.develop_branch),
+        GitflowState::Release { .. } => (ctx.current_branch.clone(), config.develop_branch),
+        GitflowState::Hotfix { .. } => (ctx.current_branch.clone(), config.main_branch),
         GitflowState::Idle => {
             return Err(GitflowError::Git("No active Gitflow operation".to_string()));
         }
@@ -634,6 +600,7 @@ fn abort_gitflow_in_repo(repo: &git2::Repository) -> Result<(), GitflowError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gitflow::init::{resolve_develop_branch, resolve_main_branch};
     use crate::gitflow::test_support::{
         checkout, commit_file, create_and_checkout, current_branch, init_repo,
         modification_state, read_file, stage_file, write_file,

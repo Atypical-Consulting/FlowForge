@@ -1,4 +1,5 @@
 import { GitMerge } from "lucide-react";
+import type { GitflowConfig } from "../../../bindings";
 import type { GitflowBranchType } from "../../../core/lib/branchClassifier";
 import {
   BRANCH_TYPE_COLORS,
@@ -12,6 +13,19 @@ import { GitflowActionCards } from "../components/GitflowActionCards";
 import { GitflowBranchReference } from "../components/GitflowBranchReference";
 import { GitflowDiagram } from "../components/GitflowDiagram";
 
+/** Classify with the repository's own Gitflow names, if it has any. */
+function classify(name: string, config?: GitflowConfig | null) {
+  if (config) {
+    if (name === config.mainBranch) return "main";
+    if (name === config.developBranch) return "develop";
+    for (const type of ["feature", "release", "hotfix"] as const) {
+      const prefix = config[`${type}Prefix`];
+      if (prefix && name.startsWith(prefix)) return type;
+    }
+  }
+  return classifyBranch(name);
+}
+
 export function GitflowCheatsheetBlade() {
   const gitflowStatus = useGitflowStore((s) => s.gitflowStatus);
   const repoStatus = useRepositoryStore((s) => s.repoStatus);
@@ -21,7 +35,7 @@ export function GitflowCheatsheetBlade() {
   const branchName =
     gitflowStatus?.currentBranch || repoStatus?.branchName || "";
   const branchType: GitflowBranchType = branchName
-    ? classifyBranch(branchName)
+    ? classify(branchName, gitflowStatus?.context.config)
     : "other";
 
   return (
