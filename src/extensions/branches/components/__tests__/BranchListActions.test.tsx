@@ -184,4 +184,28 @@ describe("BranchList actions", () => {
       false,
     );
   });
+
+  it("pins exactly the branch that was pinned, local or remote", async () => {
+    await renderWith([
+      main,
+      createBranchInfo({ name: "topic", isHead: false }),
+      originTopic,
+    ]);
+    const pinned = () => screen.queryAllByTitle("Unpin branch").length;
+
+    usePreferencesStore.setState({
+      metaPinnedBranches: { "/repo": ["topic"] },
+    });
+    // Quick Access entry + the local row, not origin/topic as well.
+    expect(await screen.findByText("(1)")).toBeInTheDocument();
+    expect(pinned()).toBe(2);
+
+    await act(async () =>
+      usePreferencesStore.setState({
+        metaPinnedBranches: { "/repo": ["origin/topic"] },
+      }),
+    );
+    expect(screen.getByText("(1)")).toBeInTheDocument();
+    expect(pinned()).toBe(1);
+  });
 });
