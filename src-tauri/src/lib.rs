@@ -4,6 +4,9 @@ mod github;
 mod gitflow;
 mod window;
 
+#[cfg(feature = "e2e")]
+pub mod e2e;
+
 use std::sync::Mutex;
 
 use git::{
@@ -67,15 +70,15 @@ use tauri_plugin_window_state::StateFlags;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 use window::{get_default_window_decorations, set_window_decorations};
 
-fn command_builder() -> Builder<tauri::Wry> {
-    Builder::<tauri::Wry>::new()
+fn command_builder<R: tauri::Runtime>() -> Builder<R> {
+    Builder::<R>::new()
         // The whole frontend consumes `{ status: "ok" | "error" }` results and
         // a single shape per type (no `_Serialize`/`_Deserialize` split).
         .error_handling(ErrorHandlingMode::Result)
         .disable_serde_phases()
         .commands(collect_commands![
         // Repository commands
-        open_repository,
+        open_repository::<R>,
         get_repository_status,
         is_git_repository,
         close_repository,
@@ -209,14 +212,14 @@ fn command_builder() -> Builder<tauri::Wry> {
         get_repo_health_quick,
         open_in_terminal,
         // Window commands
-        set_window_decorations,
+        set_window_decorations::<R>,
         get_default_window_decorations,
     ])
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = command_builder();
+    let builder = command_builder::<tauri::Wry>();
 
     #[cfg(debug_assertions)]
     {
@@ -268,7 +271,7 @@ mod tests {
     fn committed_bindings_are_up_to_date() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("bindings.ts");
-        command_builder()
+        command_builder::<tauri::Wry>()
             .export(Typescript::default(), &out)
             .unwrap();
         let committed = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts");

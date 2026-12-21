@@ -37,3 +37,6 @@ screenshots/
 # VitePress
 docs/.vitepress/dist
 docs/.vitepress/cache
+
+test-results
+playwright-report

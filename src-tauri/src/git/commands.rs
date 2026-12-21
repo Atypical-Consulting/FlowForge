@@ -25,11 +25,11 @@ pub struct RepoHealth {
 /// then stores it as the current active repository.
 /// Also starts a file watcher to detect external changes.
 #[tauri::command]
-pub async fn open_repository(
+pub async fn open_repository<R: tauri::Runtime>(
     path: String,
     state: State<'_, RepositoryState>,
     watcher_state: State<'_, Mutex<WatcherState>>,
-    app_handle: tauri::AppHandle,
+    app_handle: tauri::AppHandle<R>,
 ) -> Result<RepoStatus, GitError> {
     let path_buf = PathBuf::from(&path);
 
