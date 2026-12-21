@@ -38,7 +38,6 @@ pub struct LastCommitMessage {
 ///
 /// Returns the HEAD commit's message parsed into subject and body components.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_last_commit_message(
     state: State<'_, RepositoryState>,
 ) -> Result<LastCommitMessage, GitError> {
@@ -128,7 +127,6 @@ fn parse_commit_message(message: &str) -> (String, Option<String>) {
 /// - `SignatureError` if git config lacks user.name/email
 /// - Various git2 errors for other failures
 #[tauri::command]
-#[specta::specta]
 pub async fn create_commit(
     message: String,
     amend: bool,

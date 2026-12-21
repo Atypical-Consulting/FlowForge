@@ -1,5 +1,5 @@
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Search } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef } from "react";
 import { useGitOpsStore as useRepositoryStore } from "@/core/stores/domain/git-ops";
 import type { CommandCategory } from "../commandRegistry";

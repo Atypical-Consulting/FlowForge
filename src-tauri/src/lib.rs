@@ -64,12 +64,16 @@ use gitflow::{
 use specta_typescript::Typescript;
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
-use tauri_specta::{Builder, collect_commands};
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 use window::{get_default_window_decorations, set_window_decorations};
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let builder = Builder::<tauri::Wry>::new().commands(collect_commands![
+fn command_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
+        // The whole frontend consumes `{ status: "ok" | "error" }` results and
+        // a single shape per type (no `_Serialize`/`_Deserialize` split).
+        .error_handling(ErrorHandlingMode::Result)
+        .disable_serde_phases()
+        .commands(collect_commands![
         // Repository commands
         open_repository,
         get_repository_status,
@@ -207,7 +211,12 @@ pub fn run() {
         // Window commands
         set_window_decorations,
         get_default_window_decorations,
-    ]);
+    ])
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = command_builder();
 
     #[cfg(debug_assertions)]
     {
@@ -235,7 +244,7 @@ pub fn run() {
         .manage(Mutex::new(WatcherState::new()))
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
-            builder.mount_events(app);
+            builder.mount_events(app)?;
 
             // Show window after setup to prevent flash
             if let Some(window) = app.get_webview_window("main") {
@@ -247,4 +256,31 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `src/bindings.ts` is generated at app startup, so nothing else notices
+    /// when a command or type changes without the file being regenerated.
+    #[test]
+    fn committed_bindings_are_up_to_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("bindings.ts");
+        command_builder()
+            .export(Typescript::default(), &out)
+            .unwrap();
+        let committed = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts");
+        let generated = std::fs::read_to_string(&out).unwrap();
+
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(committed, generated).unwrap();
+            return;
+        }
+        assert!(
+            generated == std::fs::read_to_string(committed).unwrap(),
+            "src/bindings.ts is stale; run `UPDATE_BINDINGS=1 cargo test committed_bindings`"
+        );
+    }
 }

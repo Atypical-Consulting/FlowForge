@@ -87,7 +87,6 @@ pub struct BranchHealthInfo {
 
 /// Get aggregated repository insights for a given time period.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_repo_insights(
     days: u32,
     state: State<'_, RepositoryState>,
@@ -222,7 +221,6 @@ pub async fn get_repo_insights(
 
 /// Get branch health information for all branches.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_branch_health(
     stale_days: u32,
     state: State<'_, RepositoryState>,

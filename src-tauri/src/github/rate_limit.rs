@@ -31,7 +31,6 @@ struct RateLimitData {
 /// Retrieves the token from the keychain and queries the GitHub
 /// rate limit endpoint to return current usage information.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_check_rate_limit() -> Result<RateLimitInfo, GitHubError> {
     let access_token = token::get_token().await?;
     let client = reqwest::Client::new();

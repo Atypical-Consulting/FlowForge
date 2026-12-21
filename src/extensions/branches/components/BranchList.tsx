@@ -144,7 +144,7 @@ export function BranchList({
     }
   };
 
-  const handleDelete = async (name: string, isMerged: boolean | null) => {
+  const handleDelete = async (name: string, isMerged?: boolean | null) => {
     if (!isMerged) {
       const confirmed = await confirm({
         title: "Force delete branch",

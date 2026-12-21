@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
 import { Users } from "lucide-react";
+import { motion } from "motion/react";
 import { useInsightsStore } from "../insightsStore";
 import type { ContributorStats } from "../types";
 import { GravatarAvatar } from "./GravatarAvatar";

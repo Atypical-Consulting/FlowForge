@@ -79,7 +79,6 @@ struct CatalogEntry {
 /// Queries the NuGet Search API and Registration API, returning
 /// combined package metadata.
 #[tauri::command]
-#[specta::specta]
 pub async fn fetch_nuget_info(package_id: String) -> Result<NugetPackageInfo, GitError> {
     let client = reqwest::Client::new();
 

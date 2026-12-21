@@ -102,7 +102,6 @@ pub fn classify_branch(name: &str) -> BranchType {
 /// # Returns
 /// A CommitGraph containing nodes and edges for visualization.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_commit_graph(
     limit: Option<u32>,
     offset: Option<u32>,

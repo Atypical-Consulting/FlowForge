@@ -25,7 +25,6 @@ pub struct RepoHealth {
 /// then stores it as the current active repository.
 /// Also starts a file watcher to detect external changes.
 #[tauri::command]
-#[specta::specta]
 pub async fn open_repository(
     path: String,
     state: State<'_, RepositoryState>,
@@ -54,7 +53,6 @@ pub async fn open_repository(
 ///
 /// Returns branch name and dirty status for the currently open repository.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_repository_status(
     state: State<'_, RepositoryState>,
 ) -> Result<RepoStatus, GitError> {
@@ -72,7 +70,6 @@ pub async fn get_repository_status(
 /// user *why* the folder could not be opened instead of silently offering to
 /// `git init` an existing repository.
 #[tauri::command]
-#[specta::specta]
 pub async fn is_git_repository(path: String) -> Result<bool, GitError> {
     let path = PathBuf::from(path);
 
@@ -104,7 +101,6 @@ pub async fn is_git_repository(path: String) -> Result<bool, GitError> {
 ///
 /// Stops the file watcher and clears the stored repository path.
 #[tauri::command]
-#[specta::specta]
 pub async fn close_repository(
     state: State<'_, RepositoryState>,
     watcher_state: State<'_, Mutex<WatcherState>>,
@@ -122,7 +118,6 @@ pub async fn close_repository(
 /// Opens a temporary repo handle — does NOT affect the active repository.
 /// Returns status (clean/dirty/ahead/behind/diverged/unknown), branch name, and ahead/behind counts.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_repo_health_quick(path: String) -> Result<RepoHealth, GitError> {
     let path = PathBuf::from(&path);
     if !path.exists() {
@@ -222,7 +217,6 @@ pub async fn get_repo_health_quick(path: String) -> Result<RepoHealth, GitError>
 /// Open the user's configured terminal at the given path.
 /// Spawns the terminal application with platform-specific handling.
 #[tauri::command]
-#[specta::specta]
 pub async fn open_in_terminal(path: String, terminal: String) -> Result<(), GitError> {
     let path_buf = PathBuf::from(&path);
     if !path_buf.exists() {

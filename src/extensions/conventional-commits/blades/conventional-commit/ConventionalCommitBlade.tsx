@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
 import { AlertTriangle, Check, RotateCcw } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { SplitPaneLayout } from "@/framework/layout/SplitPaneLayout";
 import { cn } from "@/framework/lib/utils";

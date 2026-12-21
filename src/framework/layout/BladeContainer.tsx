@@ -1,5 +1,5 @@
 import { useSelector } from "@xstate/react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   bladeTransitionConfig,
   bladeTransitionVariants,

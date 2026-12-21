@@ -18,7 +18,6 @@ use super::types::{
 /// most recently updated. The `state` parameter can be "open",
 /// "closed", or "all".
 #[tauri::command]
-#[specta::specta]
 pub async fn github_list_pull_requests(
     owner: String,
     repo: String,
@@ -99,7 +98,6 @@ pub async fn github_list_pull_requests(
 /// Makes two API calls: one for the PR detail and one for
 /// the issue comments (which includes general discussion comments).
 #[tauri::command]
-#[specta::specta]
 pub async fn github_get_pull_request(
     owner: String,
     repo: String,
@@ -173,7 +171,6 @@ pub async fn github_get_pull_request(
 /// Calls the GitHub REST API PUT endpoint for merging.
 /// Supports merge commit, squash, and rebase strategies.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_merge_pull_request(
     owner: String,
     repo: String,
@@ -211,7 +208,6 @@ pub async fn github_merge_pull_request(
 /// Creates a PR from the specified head branch to the base branch.
 /// Optionally creates it as a draft.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_create_pull_request(
     owner: String,
     repo: String,

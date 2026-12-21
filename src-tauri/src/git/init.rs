@@ -27,7 +27,6 @@ pub struct InitResult {
 /// * `path` - Directory where the repository will be initialized
 /// * `default_branch` - Optional initial branch name (defaults to "main")
 #[tauri::command]
-#[specta::specta]
 pub async fn git_init(
     path: String,
     default_branch: Option<String>,

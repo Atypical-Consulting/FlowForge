@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { motion } from "framer-motion";
 import { AlertCircle, FolderOpen, GitFork } from "lucide-react";
+import { motion } from "motion/react";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
 import {

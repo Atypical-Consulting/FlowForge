@@ -147,7 +147,6 @@ pub(crate) fn find_commits_by_message(
 /// Returns commits reachable from HEAD in `git log` order (children before
 /// parents, newest first). Use skip and limit for pagination.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_commit_history(
     skip: u32,
     limit: u32,
@@ -168,7 +167,6 @@ pub async fn get_commit_history(
 
 /// Get full details of a specific commit.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_commit_details(
     oid: String,
     state: State<'_, RepositoryState>,
@@ -286,7 +284,6 @@ pub async fn get_commit_details(
 /// Search commits by message text.
 /// Returns up to `limit` commits whose message contains `query` (case-insensitive).
 #[tauri::command]
-#[specta::specta]
 pub async fn search_commits(
     query: String,
     limit: u32,

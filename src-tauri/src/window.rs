@@ -76,7 +76,6 @@ pub fn apply_startup_decorations(window: &tauri::WebviewWindow) {
 /// `"never"` sends `false`, and `"auto"` sends whatever
 /// [`get_default_window_decorations`] returns.
 #[tauri::command]
-#[specta::specta]
 pub fn set_window_decorations(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
     window.set_decorations(enabled).map_err(|e| e.to_string())
 }
@@ -85,7 +84,6 @@ pub fn set_window_decorations(window: tauri::WebviewWindow, enabled: bool) -> Re
 /// (`true` = decorations shown). Lets the frontend restore the automatic
 /// behaviour when the user switches the preference back to `"auto"`.
 #[tauri::command]
-#[specta::specta]
 pub fn get_default_window_decorations() -> bool {
     !should_hide_decorations()
 }

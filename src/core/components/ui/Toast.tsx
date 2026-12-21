@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
 import { AlertCircle, AlertTriangle, CheckCircle, Info, X } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import type { Toast as ToastType } from "@/framework/stores/toast";
 import { cn } from "../../lib/utils";

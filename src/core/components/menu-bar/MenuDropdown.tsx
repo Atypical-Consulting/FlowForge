@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from "framer-motion";
+import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef } from "react";
 import { MenuDivider } from "./MenuDivider";
 import { MenuItem } from "./MenuItem";

@@ -497,7 +497,6 @@ pub fn pull_branch(
 
 /// List all configured remotes for the current repository.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_remotes(state: State<'_, RepositoryState>) -> Result<Vec<RemoteInfo>, GitError> {
     let repo_path = get_repo_path(&state).await?;
 
@@ -560,7 +559,6 @@ async fn run_sync(
 /// Downloads objects and refs from the remote but does not modify
 /// the working directory or current branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn fetch_from_remote(
     remote: String,
     on_progress: Channel<SyncProgress>,
@@ -573,7 +571,6 @@ pub async fn fetch_from_remote(
 ///
 /// Sends local commits to the remote repository.
 #[tauri::command]
-#[specta::specta]
 pub async fn push_to_remote(
     remote: String,
     on_progress: Channel<SyncProgress>,
@@ -587,7 +584,6 @@ pub async fn push_to_remote(
 /// Downloads objects from the remote and merges the tracking branch
 /// into the current branch. Fast-forward merges are preferred.
 #[tauri::command]
-#[specta::specta]
 pub async fn pull_from_remote(
     remote: String,
     on_progress: Channel<SyncProgress>,

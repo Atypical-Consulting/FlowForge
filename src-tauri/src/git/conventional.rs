@@ -598,7 +598,6 @@ use tauri::State;
 ///
 /// Returns validation result with errors and warnings.
 #[tauri::command]
-#[specta::specta]
 pub async fn validate_conventional_commit(message: String) -> ValidationResult {
     validate_commit_message(&message)
 }
@@ -608,7 +607,6 @@ pub async fn validate_conventional_commit(message: String) -> ValidationResult {
 /// Analyzes the currently staged files and returns a type suggestion
 /// with confidence level.
 #[tauri::command]
-#[specta::specta]
 pub async fn suggest_commit_type(
     state: State<'_, RepositoryState>,
 ) -> Result<TypeSuggestion, GitError> {
@@ -668,7 +666,6 @@ pub async fn suggest_commit_type(
 ///
 /// Extracts scopes used in previous commits, sorted by frequency.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_scope_suggestions(
     state: State<'_, RepositoryState>,
     limit: Option<u32>,
@@ -722,7 +719,6 @@ pub async fn get_scope_suggestions(
 
 /// Infer scope from staged files based on common directory.
 #[tauri::command]
-#[specta::specta]
 pub async fn infer_scope_from_staged(
     state: State<'_, RepositoryState>,
 ) -> Result<Option<String>, GitError> {

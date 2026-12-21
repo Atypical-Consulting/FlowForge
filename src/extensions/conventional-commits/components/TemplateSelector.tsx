@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   Bug,
@@ -8,6 +7,7 @@ import {
   Sparkles,
   Workflow,
 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/framework/lib/utils";
 import { BUILTIN_TEMPLATES } from "../lib/commit-templates";
 import type { CommitTemplate } from "../store";

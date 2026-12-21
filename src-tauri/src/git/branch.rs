@@ -104,7 +104,6 @@ pub fn list_local_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, GitError
 
 /// List all local branches in the repository.
 #[tauri::command]
-#[specta::specta]
 pub async fn list_branches(state: State<'_, RepositoryState>) -> Result<Vec<BranchInfo>, GitError> {
     let repo_path = state
         .get_path()
@@ -185,7 +184,6 @@ pub(crate) fn switch_to_local_branch(
 
 /// Create a new branch from HEAD.
 #[tauri::command]
-#[specta::specta]
 pub async fn create_branch(
     name: String,
     checkout: bool,
@@ -238,7 +236,6 @@ pub async fn create_branch(
 
 /// Switch to an existing branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn checkout_branch(
     branch_name: String,
     state: State<'_, RepositoryState>,
@@ -259,7 +256,6 @@ pub async fn checkout_branch(
 
 /// Delete a local branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn delete_branch(
     branch_name: String,
     force: bool,
@@ -301,7 +297,6 @@ pub async fn delete_branch(
 
 /// List all branches (local and optionally remote) in the repository.
 #[tauri::command]
-#[specta::specta]
 pub async fn list_all_branches(
     include_remote: bool,
     state: State<'_, RepositoryState>,
@@ -421,7 +416,6 @@ pub async fn list_all_branches(
 
 /// Checkout a remote branch by creating a local tracking branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn checkout_remote_branch(
     remote_branch: String,
     state: State<'_, RepositoryState>,
@@ -510,7 +504,6 @@ pub struct BatchDeleteResult {
 
 /// Get recently checked-out branches from the HEAD reflog.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_recent_checkouts(
     limit: Option<u32>,
     state: State<'_, RepositoryState>,
@@ -562,7 +555,6 @@ pub async fn get_recent_checkouts(
 
 /// Delete multiple local branches in a single batch operation.
 #[tauri::command]
-#[specta::specta]
 pub async fn batch_delete_branches(
     branch_names: Vec<String>,
     force: bool,
@@ -648,7 +640,6 @@ pub async fn batch_delete_branches(
 ///
 /// Returns `{ ahead: 0, behind: 0 }` when the branch has no upstream tracking branch.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_branch_ahead_behind(
     branch_name: String,
     state: State<'_, RepositoryState>,
