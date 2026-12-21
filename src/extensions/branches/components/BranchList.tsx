@@ -199,12 +199,8 @@ export function BranchList({
   const handleBulkDelete = async () => {
     setIsDeleting(true);
     try {
-      // Never delete protected branches (main/master/develop, Gitflow refs)
-      // even if a shift-range selection swept them into `selected`.
       const result = await bulkDeleteBranches({
-        branchNames: Array.from(bulkSelect.selected).filter(
-          (n) => !protectedBranches.has(n),
-        ),
+        branchNames: [...bulkSelect.selected],
         force: false,
       });
       if (result.totalDeleted > 0) {
@@ -340,9 +336,8 @@ export function BranchList({
 
       {showDeleteDialog && (
         <BulkDeleteDialog
-          branches={branches.filter(
-            (b) =>
-              bulkSelect.selected.has(b.name) && !protectedBranches.has(b.name),
+          branches={deletableBranches.filter((b) =>
+            bulkSelect.isSelected(b.name),
           )}
           protectedBranches={Array.from(protectedBranches)}
           isDeleting={isDeleting}

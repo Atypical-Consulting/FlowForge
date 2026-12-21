@@ -155,4 +155,33 @@ describe("BranchList actions", () => {
     await click(screen.getByRole("button", { name: "Delete 1" }));
     expect(toasts().join()).toContain(reason);
   });
+
+  it("only deletes the selected branches the dialog lists", async () => {
+    mockCommands.batchDeleteBranches.mockResolvedValue({
+      status: "ok",
+      data: { results: [], totalDeleted: 1, totalFailed: 0 },
+    });
+    await renderWith([
+      main,
+      createBranchInfo({ name: "hidden", isHead: false, isMerged: true }),
+      createBranchInfo({ name: "seen", isHead: false, isMerged: true }),
+    ]);
+    act(() =>
+      usePreferencesStore.setState({
+        metaRecentBranches: { "/repo": [{ name: "seen", lastVisited: 1 }] },
+      }),
+    );
+
+    await click(screen.getByRole("button", { name: /clean up/i }));
+    await click(screen.getByRole("button", { name: "Select merged" }));
+    await showScope("Recent"); // "hidden" is no longer on screen
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    await click(screen.getByRole("button", { name: "Delete" }));
+    await click(screen.getByRole("button", { name: "Delete 1" }));
+
+    expect(mockCommands.batchDeleteBranches).toHaveBeenCalledWith(
+      ["seen"],
+      false,
+    );
+  });
 });
