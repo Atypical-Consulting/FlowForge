@@ -1,0 +1,66 @@
+import { usePaletteStore } from "@/framework/command-palette/paletteStore";
+import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { useGitOpsStore } from "../../stores/domain/git-ops";
+import { usePreferencesStore } from "../../stores/domain/preferences";
+import { createRepoStatus, fireEvent, render } from "../../test-utils";
+import { useKeyboardShortcuts } from "../useKeyboardShortcuts";
+
+function Harness() {
+  useKeyboardShortcuts();
+  return null;
+}
+
+// jsdom's user agent is not a Mac: "mod" is Ctrl.
+const press = (
+  key: string,
+  code: string,
+  init: KeyboardEventInit = { ctrlKey: true },
+  target: Element = document.body,
+) => {
+  fireEvent.keyDown(target, { key, code, ...init });
+  fireEvent.keyUp(target, { key, code, ...init });
+};
+
+const topBlade = () =>
+  getNavigationActor().getSnapshot().context.bladeStack.at(-1)?.type;
+const paletteIsOpen = () => usePaletteStore.getState().paletteIsOpen;
+
+beforeEach(() => {
+  useGitOpsStore.setState({ repoStatus: createRepoStatus() });
+  usePaletteStore.getState().closePalette();
+  getNavigationActor().send({ type: "RESET_STACK" });
+});
+
+describe("matching the typed key", () => {
+  it("opens the settings with mod+,", () => {
+    render(<Harness />);
+    press(",", "Comma");
+    expect(topBlade()).toBe("settings");
+  });
+
+  it("toggles the sidebar with mod+\\", () => {
+    const togglePanel = vi.fn();
+    usePreferencesStore.setState({ togglePanel });
+    render(<Harness />);
+    press("\\", "Backslash");
+    expect(togglePanel).toHaveBeenCalledWith("sidebar");
+  });
+
+  it("follows the key labels on AZERTY", () => {
+    render(<Harness />);
+    const amend = vi.fn();
+    document.addEventListener("toggle-amend", amend);
+    // "?" sits on the QWERTY M key, "M" on the QWERTY semicolon key.
+    press("?", "KeyM", { ctrlKey: true, shiftKey: true });
+    expect(amend).not.toHaveBeenCalled();
+    press("M", "Semicolon", { ctrlKey: true, shiftKey: true });
+    expect(amend).toHaveBeenCalledOnce();
+    document.removeEventListener("toggle-amend", amend);
+  });
+
+  it("falls back to the key position on a non-Latin layout", () => {
+    render(<Harness />);
+    press("л", "KeyK");
+    expect(paletteIsOpen()).toBe(true);
+  });
+});
