@@ -297,6 +297,18 @@ fn is_checked_out_in_a_worktree(repo: &git2::Repository, branch_name: &str) -> b
     })
 }
 
+/// Switch to a branch that was just created, removing it again if the switch
+/// is refused so that a failed "create and check out" leaves nothing behind.
+fn switch_or_delete_new_branch(
+    repo: &git2::Repository,
+    name: &str,
+    branch: &mut git2::Branch<'_>,
+) -> Result<(), GitError> {
+    switch_to_local_branch(repo, name).inspect_err(|_| {
+        let _ = branch.delete();
+    })
+}
+
 /// Create a new branch from HEAD.
 #[tauri::command]
 pub async fn create_branch(
@@ -326,11 +338,11 @@ pub async fn create_branch(
         let head_commit = repo.head()?.peel_to_commit()?;
 
         // Create branch
-        let branch = repo.branch(&name, &head_commit, false)?;
+        let mut branch = repo.branch(&name, &head_commit, false)?;
 
         // Optionally checkout the new branch
         if checkout {
-            switch_to_local_branch(&repo, &name)?;
+            switch_or_delete_new_branch(&repo, &name, &mut branch)?;
         }
 
         let commit = branch.get().peel_to_commit()?;
@@ -507,44 +519,47 @@ pub async fn checkout_remote_branch(
 
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
-
-        // Parse local name from remote branch (e.g., "origin/feature/x" -> "feature/x")
-        let local_name = remote_branch
-            .split_once('/')
-            .map(|(_, rest)| rest.to_string())
-            .ok_or_else(|| {
-                GitError::InvalidBranchName(format!(
-                    "Invalid remote branch format: {}",
-                    remote_branch
-                ))
-            })?;
-
-        // Check if a local branch with that name already exists
-        if repo
-            .find_branch(&local_name, git2::BranchType::Local)
-            .is_ok()
-        {
-            return switch_to_local_branch(&repo, &local_name);
-        }
-
-        // Find the remote reference
-        let remote_ref = repo
-            .find_branch(&remote_branch, git2::BranchType::Remote)
-            .map_err(|_| GitError::BranchNotFound(remote_branch.clone()))?;
-
-        let commit = remote_ref.get().peel_to_commit()?;
-
-        // Create a local branch from that commit
-        let mut local_branch = repo.branch(&local_name, &commit, false)?;
-
-        // Set the upstream tracking
-        local_branch.set_upstream(Some(&remote_branch))?;
-
-        // Checkout the new local branch
-        switch_to_local_branch(&repo, &local_name)
+        checkout_remote_in_repo(&repo, &remote_branch)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+fn checkout_remote_in_repo(repo: &git2::Repository, remote_branch: &str) -> Result<(), GitError> {
+    // Parse local name from remote branch (e.g., "origin/feature/x" -> "feature/x")
+    let local_name = remote_branch
+        .split_once('/')
+        .map(|(_, rest)| rest.to_string())
+        .ok_or_else(|| {
+            GitError::InvalidBranchName(format!(
+                "Invalid remote branch format: {}",
+                remote_branch
+            ))
+        })?;
+
+    // Check if a local branch with that name already exists
+    if repo
+        .find_branch(&local_name, git2::BranchType::Local)
+        .is_ok()
+    {
+        return switch_to_local_branch(repo, &local_name);
+    }
+
+    // Find the remote reference
+    let remote_ref = repo
+        .find_branch(remote_branch, git2::BranchType::Remote)
+        .map_err(|_| GitError::BranchNotFound(remote_branch.to_string()))?;
+
+    let commit = remote_ref.get().peel_to_commit()?;
+
+    // Create a local branch from that commit
+    let mut local_branch = repo.branch(&local_name, &commit, false)?;
+
+    // Set the upstream tracking
+    local_branch.set_upstream(Some(remote_branch))?;
+
+    // Checkout the new local branch
+    switch_or_delete_new_branch(repo, &local_name, &mut local_branch)
 }
 
 /// A recently checked-out branch extracted from the reflog.
@@ -1009,5 +1024,26 @@ mod tests {
         assert!(matches!(err, GitError::CheckoutWouldOverwrite(p) if p == "readme.txt"));
         let entry = repo.index().unwrap().get_path(Path::new("readme.txt"), 0).unwrap();
         assert_eq!(repo.find_blob(entry.id).unwrap().content(), b"staged work\n");
+    }
+
+    /// Adds remote `name` holding `branch` at the tip of the local `feature`.
+    fn add_remote_branch(repo: &git2::Repository, name: &str, branch: &str) {
+        repo.remote(name, "/nonexistent").unwrap();
+        let tip = repo.find_reference("refs/heads/feature").unwrap().target().unwrap();
+        repo.reference(&format!("refs/remotes/{name}/{branch}"), tip, true, "")
+            .unwrap();
+    }
+
+    #[test]
+    fn refused_remote_checkout_leaves_no_local_branch() {
+        let (_dir, repo) = two_branch_repo();
+        switch_to_local_branch(&repo, "main").unwrap();
+        add_remote_branch(&repo, "origin", "topic");
+        write_file(&repo, "pay.ts", "mine\n");
+
+        let err = checkout_remote_in_repo(&repo, "origin/topic").unwrap_err();
+
+        assert!(matches!(err, GitError::CheckoutWouldOverwrite(_)), "got {err:?}");
+        assert!(repo.find_branch("topic", git2::BranchType::Local).is_err());
     }
 }
