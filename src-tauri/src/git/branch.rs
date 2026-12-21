@@ -126,6 +126,37 @@ pub async fn list_branches(state: State<'_, RepositoryState>) -> Result<Vec<Bran
         .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Paths whose staged content a checkout of `target` would replace: staged
+/// differently from HEAD, changed between HEAD and `target`, and not already
+/// staged as `target` has them. libgit2 only compares the working tree, so it
+/// misses a staged change whose file was put back to the HEAD version.
+fn staged_paths_overwritten_by(
+    repo: &git2::Repository,
+    target: &git2::Object<'_>,
+) -> Result<Vec<String>, GitError> {
+    fn paths(diff: &git2::Diff<'_>) -> HashSet<std::path::PathBuf> {
+        diff.deltas()
+            .flat_map(|d| [d.old_file().path(), d.new_file().path()])
+            .flatten()
+            .map(Path::to_path_buf)
+            .collect()
+    }
+
+    let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+    let mut staged = paths(&repo.diff_tree_to_index(head.as_ref(), None, None)?);
+    if staged.is_empty() {
+        return Ok(Vec::new());
+    }
+    let target = target.peel_to_tree()?;
+    let incoming = paths(&repo.diff_tree_to_tree(head.as_ref(), Some(&target), None)?);
+    let unlike_target = paths(&repo.diff_tree_to_index(Some(&target), None, None)?);
+    staged.retain(|p| incoming.contains(p) && unlike_target.contains(p));
+
+    let mut staged: Vec<String> = staged.iter().map(|p| p.display().to_string()).collect();
+    staged.sort();
+    Ok(staged)
+}
+
 /// Update the index and working tree to `target` with a *safe* checkout.
 ///
 /// Local modifications that do not overlap with the differences between the
@@ -137,6 +168,11 @@ pub(crate) fn checkout_tree_safe(
     repo: &git2::Repository,
     target: &git2::Object<'_>,
 ) -> Result<(), GitError> {
+    let staged = staged_paths_overwritten_by(repo, target)?;
+    if !staged.is_empty() {
+        return Err(GitError::CheckoutWouldOverwrite(staged.join(", ")));
+    }
+
     let conflicts = std::cell::RefCell::new(Vec::<String>::new());
 
     let result = {
@@ -732,7 +768,8 @@ pub async fn get_branch_ahead_behind(
 mod tests {
     use super::*;
     use crate::gitflow::test_support::{
-        commit_file, create_and_checkout, current_branch, init_repo, read_file, write_file,
+        commit_file, create_and_checkout, current_branch, init_repo, read_file, stage_file,
+        write_file,
     };
 
     /// `main` has `shared.txt` + `readme.txt`; `feature` (one commit ahead) has
@@ -958,5 +995,19 @@ mod tests {
         assert!(err.to_string().contains("merge is in progress"), "got: {err}");
         assert_eq!(current_branch(&repo), "main");
         assert_eq!(repo.state(), git2::RepositoryState::Merge);
+    }
+
+    #[test]
+    fn checkout_does_not_discard_a_staged_change_reverted_on_disk() {
+        let (_dir, repo) = two_branch_repo();
+        write_file(&repo, "readme.txt", "staged work\n");
+        stage_file(&repo, "readme.txt");
+        write_file(&repo, "readme.txt", "feature readme\n");
+
+        let err = switch_to_local_branch(&repo, "main").unwrap_err();
+
+        assert!(matches!(err, GitError::CheckoutWouldOverwrite(p) if p == "readme.txt"));
+        let entry = repo.index().unwrap().get_path(Path::new("readme.txt"), 0).unwrap();
+        assert_eq!(repo.find_blob(entry.id).unwrap().content(), b"staged work\n");
     }
 }
