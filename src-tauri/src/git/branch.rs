@@ -168,6 +168,27 @@ pub(crate) fn checkout_tree_safe(
     }
 }
 
+/// Refuse to `action` while a merge, cherry-pick, revert or rebase is pending.
+///
+/// Moving HEAD or starting another merge under it would attach the pending
+/// operation to the wrong commit, or silently drop it.
+pub(crate) fn ensure_no_operation_in_progress(
+    repo: &git2::Repository,
+    action: &str,
+) -> Result<(), GitError> {
+    use git2::RepositoryState as S;
+    let operation = match repo.state() {
+        S::Clean | S::Bisect => return Ok(()),
+        S::Merge => "a merge",
+        S::CherryPick | S::CherryPickSequence => "a cherry-pick",
+        S::Revert | S::RevertSequence => "a revert",
+        _ => "a rebase",
+    };
+    Err(GitError::OperationFailed(format!(
+        "Cannot {action} while {operation} is in progress. Finish or abort it first."
+    )))
+}
+
 /// Switch HEAD to the local branch `branch_name` (`git checkout <branch>`).
 ///
 /// The index and working tree are brought to the branch tip with a safe
@@ -188,6 +209,7 @@ pub(crate) fn switch_to_local_branch(
     if branch.is_head() {
         return Ok(());
     }
+    ensure_no_operation_in_progress(repo, "switch branches")?;
     if is_checked_out_in_a_worktree(repo, branch_name) {
         return Err(GitError::OperationFailed(format!(
             "Branch '{}' is already checked out in another worktree",
@@ -918,5 +940,23 @@ mod tests {
             repo.reflog("HEAD").unwrap().get(0).unwrap().message().unwrap(),
             Some("checkout: moving from feature to main")
         );
+    }
+
+    #[test]
+    fn checkout_is_refused_while_a_merge_is_in_progress() {
+        let (_dir, repo) = two_branch_repo();
+        switch_to_local_branch(&repo, "main").unwrap();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.branch("third", &head, false).unwrap();
+        commit_file(&repo, "main.txt", "m\n", "main work");
+        let topic = repo.find_reference("refs/heads/feature").unwrap();
+        let topic = repo.reference_to_annotated_commit(&topic).unwrap();
+        repo.merge(&[&topic], None, None).unwrap();
+
+        let err = switch_to_local_branch(&repo, "third").unwrap_err();
+
+        assert!(err.to_string().contains("merge is in progress"), "got: {err}");
+        assert_eq!(current_branch(&repo), "main");
+        assert_eq!(repo.state(), git2::RepositoryState::Merge);
     }
 }
