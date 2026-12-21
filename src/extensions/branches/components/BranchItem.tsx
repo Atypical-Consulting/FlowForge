@@ -130,7 +130,10 @@ export function BranchItem({
             actions: {
               checkout: () => handleAction("checkout", onCheckout),
               merge: () => handleAction("merge", onMerge),
-              delete: () => handleAction("delete", onDelete),
+              // Only local branches can be deleted.
+              delete: branch.isRemote
+                ? undefined
+                : () => handleAction("delete", onDelete),
               togglePin: onTogglePin,
             },
           });
@@ -212,19 +215,21 @@ export function BranchItem({
                 <GitMerge className="w-3.5 h-3.5" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => handleAction("delete", onDelete)}
-              disabled={disabled || isAnyLoading}
-              className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-red"
-              title="Delete branch"
-            >
-              {loadingAction === "delete" ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="w-3.5 h-3.5" />
-              )}
-            </button>
+            {!branch.isRemote && (
+              <button
+                type="button"
+                onClick={() => handleAction("delete", onDelete)}
+                disabled={disabled || isAnyLoading}
+                className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-red"
+                title="Delete branch"
+              >
+                {loadingAction === "delete" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
           </>
         )}
       </div>

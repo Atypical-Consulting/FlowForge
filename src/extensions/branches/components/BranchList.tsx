@@ -57,8 +57,6 @@ export function BranchList({
   } = useMergeWorkflow();
   const [mergingBranch, setMergingBranch] = useState<string | null>(null);
 
-  // Bulk delete state
-  const bulkSelect = useBulkSelect(branches.map((b) => b.name));
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -68,6 +66,13 @@ export function BranchList({
     () => getProtectedBranches(gitflowStatus),
     [gitflowStatus],
   );
+
+  // Bulk delete state. The backend only deletes local branches, never HEAD.
+  const deletableBranches = branches.filter(
+    (b) => !b.isRemote && !b.isHead && !protectedBranches.has(b.name),
+  );
+  const deletableNames = new Set(deletableBranches.map((b) => b.name));
+  const bulkSelect = useBulkSelect([...deletableNames]);
 
   useEffect(() => {
     reloadBranchLists();
@@ -236,21 +241,21 @@ export function BranchList({
         onChange={setScope}
       />
 
-      <BranchBulkActions
-        selectionMode={bulkSelect.selectionMode}
-        selectedCount={bulkSelect.selectedCount}
-        onEnterSelectionMode={bulkSelect.enterSelectionMode}
-        onExitSelectionMode={bulkSelect.exitSelectionMode}
-        onSelectAllMerged={() => {
-          const merged = branches
-            .filter(
-              (b) => b.isMerged && !b.isHead && !protectedBranches.has(b.name),
-            )
-            .map((b) => b.name);
-          bulkSelect.selectAllMerged(merged);
-        }}
-        onDeleteSelected={() => setShowDeleteDialog(true)}
-      />
+      {/* Remote branches cannot be deleted from here. */}
+      {activeScopeId !== "remote" && (
+        <BranchBulkActions
+          selectionMode={bulkSelect.selectionMode}
+          selectedCount={bulkSelect.selectedCount}
+          onEnterSelectionMode={bulkSelect.enterSelectionMode}
+          onExitSelectionMode={bulkSelect.exitSelectionMode}
+          onSelectAllMerged={() => {
+            bulkSelect.selectAllMerged(
+              deletableBranches.filter((b) => b.isMerged).map((b) => b.name),
+            );
+          }}
+          onDeleteSelected={() => setShowDeleteDialog(true)}
+        />
+      )}
 
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {pinnedBranches.length > 0 && (
@@ -277,26 +282,26 @@ export function BranchList({
 
         {branches.map((branch) => (
           <div key={branch.name} className="flex items-center gap-1">
-            {bulkSelect.selectionMode &&
-              (protectedBranches.has(branch.name) ? (
-                <span title="Protected branch" className="shrink-0 ml-1">
-                  <Shield className="w-3.5 h-3.5 text-ctp-blue" />
-                </span>
-              ) : (
-                <input
-                  type="checkbox"
-                  checked={bulkSelect.isSelected(branch.name)}
-                  onChange={(e) => {
-                    const shiftKey =
-                      e.nativeEvent instanceof MouseEvent
-                        ? (e.nativeEvent as MouseEvent).shiftKey
-                        : false;
-                    bulkSelect.toggleSelect(branch.name, shiftKey);
-                  }}
-                  className="accent-ctp-blue shrink-0 ml-1"
-                  aria-label={`Select ${branch.name}`}
-                />
-              ))}
+            {bulkSelect.selectionMode && protectedBranches.has(branch.name) && (
+              <span title="Protected branch" className="shrink-0 ml-1">
+                <Shield className="w-3.5 h-3.5 text-ctp-blue" />
+              </span>
+            )}
+            {bulkSelect.selectionMode && deletableNames.has(branch.name) && (
+              <input
+                type="checkbox"
+                checked={bulkSelect.isSelected(branch.name)}
+                onChange={(e) => {
+                  const shiftKey =
+                    e.nativeEvent instanceof MouseEvent
+                      ? (e.nativeEvent as MouseEvent).shiftKey
+                      : false;
+                  bulkSelect.toggleSelect(branch.name, shiftKey);
+                }}
+                className="accent-ctp-blue shrink-0 ml-1"
+                aria-label={`Select ${branch.name}`}
+              />
+            )}
             <div className="flex-1 min-w-0">
               <BranchItem
                 branch={branch}

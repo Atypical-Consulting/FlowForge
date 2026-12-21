@@ -1,5 +1,6 @@
 import { ConfirmDialogHost } from "../../../../core/components/ui/ConfirmDialogHost";
 import { useGitOpsStore } from "../../../../core/stores/domain/git-ops";
+import { usePreferencesStore } from "../../../../core/stores/domain/preferences";
 import {
   act,
   createBranchInfo,
@@ -14,6 +15,9 @@ const mockCommands = vi.hoisted(() => ({
   listBranches: vi.fn(),
   listAllBranches: vi.fn(),
   deleteBranch: vi.fn(),
+  checkoutRemoteBranch: vi.fn(),
+  getRepositoryStatus: vi.fn(),
+  batchDeleteBranches: vi.fn(),
   getBranchAheadBehind: vi.fn(),
 }));
 
@@ -50,6 +54,15 @@ async function click(el: HTMLElement) {
   });
 }
 
+const showScope = (name: string) => click(screen.getByRole("radio", { name }));
+
+const originTopic = createBranchInfo({
+  name: "origin/topic",
+  isHead: false,
+  isRemote: true,
+  isMerged: true,
+});
+
 const main = createBranchInfo({ name: "main", isHead: true });
 
 beforeEach(() => {
@@ -57,6 +70,15 @@ beforeEach(() => {
   mockCommands.getBranchAheadBehind.mockResolvedValue({
     status: "ok",
     data: { ahead: 0, behind: 0 },
+  });
+  usePreferencesStore.setState({
+    metaScopePreference: {},
+    metaPinnedBranches: {},
+    metaRecentBranches: {},
+  });
+  mockCommands.getRepositoryStatus.mockResolvedValue({
+    status: "ok",
+    data: createRepoStatus({ repoPath: "/repo", branchName: "main" }),
   });
   mockCommands.deleteBranch.mockResolvedValue({ status: "ok", data: null });
 });
@@ -73,5 +95,15 @@ describe("BranchList actions", () => {
     const dialog = screen.getByRole("alertdialog");
     expect(dialog).not.toHaveTextContent("has unmerged commits");
     expect(dialog).toHaveTextContent(/could not tell whether/i);
+  });
+
+  it("offers no delete for remote branches, alone or in clean-up mode", async () => {
+    await renderWith([main, originTopic]);
+    await showScope("Remote");
+
+    expect(screen.queryByTitle("Delete branch")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /clean up/i }),
+    ).not.toBeInTheDocument();
   });
 });
