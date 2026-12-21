@@ -43,9 +43,14 @@ function useShortcut(
   { enabled = true }: { enabled?: boolean } = {},
 ) {
   const key = keys.slice(keys.lastIndexOf("+") + 1);
+  const hasModifier = keys.startsWith("mod+");
   useHotkeys(keys, handler, {
     enabled,
-    preventDefault: keys.startsWith("mod+"),
+    preventDefault: hasModifier,
+    // Bare keys belong to the focused field; combinations never type anything.
+    // (The library also counts a focused menu item as a form field.)
+    enableOnFormTags: hasModifier,
+    enableOnContentEditable: hasModifier,
     useKey: true,
     // The default delimiter would split "mod+," in two.
     delimiter: "|",

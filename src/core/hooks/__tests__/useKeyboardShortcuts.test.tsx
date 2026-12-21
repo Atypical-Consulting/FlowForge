@@ -90,3 +90,21 @@ describe("behind an overlay", () => {
     expect(paletteIsOpen()).toBe(false);
   });
 });
+
+describe("while a field has focus", () => {
+  it("keeps the combinations working and leaves bare keys to the field", () => {
+    const { getByRole } = render(
+      <>
+        <Harness />
+        <textarea />
+      </>,
+    );
+    const field = getByRole("textbox");
+    press(",", "Comma", { ctrlKey: true }, field);
+    expect(topBlade()).toBe("settings");
+    press("Backspace", "Backspace", {}, field);
+    expect(topBlade()).toBe("settings");
+    press("k", "KeyK", { ctrlKey: true }, field);
+    expect(paletteIsOpen()).toBe(true);
+  });
+});
