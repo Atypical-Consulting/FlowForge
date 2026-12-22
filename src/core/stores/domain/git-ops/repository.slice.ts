@@ -5,6 +5,7 @@ import { resetAllStores } from "@/framework/stores/registry";
 import { toast, useToastStore } from "@/framework/stores/toast";
 import type { RepoStatus } from "../../../../bindings";
 import { commands } from "../../../../bindings";
+import { useConventionalStore } from "../../../../extensions/conventional-commits/store";
 import { getErrorMessage } from "../../../lib/errors";
 import { queryClient } from "../../../lib/queryClient";
 import type { GitOpsStore } from "./index";
@@ -36,7 +37,10 @@ export interface RepositorySlice {
 /** Unsaved input does not survive leaving the repository: ask first. */
 async function mayLeaveRepository(): Promise<boolean> {
   const { dirtyBladeIds } = getNavigationActor().getSnapshot().context;
-  if (Object.keys(dirtyBladeIds).length === 0) return true;
+  // Kept while its form is closed, so no blade can speak for it.
+  const { description, body } = useConventionalStore.getState();
+  if (!description && !body && Object.keys(dirtyBladeIds).length === 0)
+    return true;
   return confirm({
     title: "Unsaved changes",
     description:
