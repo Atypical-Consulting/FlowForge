@@ -83,7 +83,7 @@ async function run(app: App, command: string) {
   await app.page.keyboard.press(mac ? "Meta+k" : "Control+k");
   await app.page.getByLabel("Search commands").fill(command);
   await app.page
-    .getByRole("list", { name: "Commands" })
+    .getByRole("listbox", { name: "Commands" })
     .getByText(command, { exact: true })
     .click();
 }

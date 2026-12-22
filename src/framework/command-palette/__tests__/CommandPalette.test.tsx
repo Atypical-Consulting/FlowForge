@@ -56,6 +56,21 @@ describe("CommandPalette enablement", () => {
     registerCommands();
   });
 
+  it("exposes the commands as the options of the search field", () => {
+    render(<CommandPalette />);
+    open();
+    const input = screen.getByRole("combobox");
+    const options = screen.getAllByRole("option");
+    expect(screen.getByRole("listbox").id).toBe(
+      input.getAttribute("aria-controls"),
+    );
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+    expect(options[0].id).toBe(input.getAttribute("aria-activedescendant"));
+    // The search field keeps the focus, and with it Escape and the arrows.
+    expect(fireEvent.mouseDown(screen.getByText("Navigation"))).toBe(false);
+    close();
+  });
+
   it("lists commands whose enabled() became true when reopened after the repository opens", () => {
     render(<CommandPalette />);
 
