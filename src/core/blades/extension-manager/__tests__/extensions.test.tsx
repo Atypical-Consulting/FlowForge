@@ -41,7 +41,14 @@ it.each([
   ["page", () => <ExtensionDetailBlade extensionId="demo" />],
 ])("does not announce a failed activation as enabled (%s)", async (_, ui) => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  render(ui()); // jsdom cannot load the extension's file
+  const { registerBuiltIn, deactivateExtension } = useExtensionHost.getState();
+  const activate = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValue(new Error("boom"));
+  await registerBuiltIn({ ...extension, activate });
+  await deactivateExtension("demo");
+  render(ui());
   fireEvent.click(screen.getByRole("switch"));
   await waitFor(() =>
     expect(useExtensionHost.getState().extensions.get("demo")?.status).toBe(

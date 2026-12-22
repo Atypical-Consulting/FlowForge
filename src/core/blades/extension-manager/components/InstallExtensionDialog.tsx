@@ -219,11 +219,16 @@ export function InstallExtensionDialog({
               })()}
             </div>
 
+            <p className="text-xs text-ctp-yellow">
+              FlowForge only runs its built-in extensions for now. This one will
+              be added to the repository, but it will not do anything here.
+            </p>
+
             <DialogFooter>
               <Button variant="ghost" onClick={handleClose}>
                 Cancel
               </Button>
-              <Button onClick={handleInstall}>Install &amp; Activate</Button>
+              <Button onClick={handleInstall}>Install</Button>
             </DialogFooter>
           </div>
         )}
