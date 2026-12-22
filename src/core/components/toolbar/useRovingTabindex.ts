@@ -8,7 +8,9 @@ import { useCallback, useState } from "react";
  * Tab/Shift+Tab exit the toolbar naturally (no prevention).
  */
 export function useRovingTabindex(itemCount: number) {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [lastIndex, setLastIndex] = useState(0);
+  // Actions come and go: some item must always be reachable with Tab.
+  const activeIndex = Math.max(0, Math.min(lastIndex, itemCount - 1));
 
   const getTabIndex = useCallback(
     (index: number): 0 | -1 => (index === activeIndex ? 0 : -1),
@@ -42,13 +44,15 @@ export function useRovingTabindex(itemCount: number) {
           return;
       }
 
-      setActiveIndex(newIndex);
+      setLastIndex(newIndex);
 
       // Focus the element at the new index
       const items = e.currentTarget.querySelectorAll<HTMLElement>(
         "[data-toolbar-item]",
       );
-      items[newIndex]?.focus();
+      const item = items[newIndex];
+      // A custom widget is wrapped: focus the control inside.
+      (item?.querySelector<HTMLElement>("button") ?? item)?.focus();
     },
     [activeIndex, itemCount],
   );

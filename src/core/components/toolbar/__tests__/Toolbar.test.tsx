@@ -173,4 +173,28 @@ describe("Toolbar state", () => {
     await act(async () => finish());
     expect(button("Staging")).toBeEnabled();
   });
+
+  it("stays reachable with Tab when the focused action disappears", () => {
+    useToolbarRegistry
+      .getState()
+      .registerMany([createBranch, push, { ...staging, when: () => true }]);
+    openRepository();
+    render(<Toolbar />);
+    fireEvent.keyDown(screen.getByRole("toolbar"), { key: "End" });
+    closeRepository();
+    expect(button("Staging")).toHaveAttribute("tabindex", "0");
+  });
+
+  it("moves the focus into a widget", () => {
+    useToolbarRegistry.getState().registerMany([
+      { ...push, when: undefined },
+      {
+        ...staging,
+        renderCustom: () => <button type="button">Dark theme</button>,
+      },
+    ]);
+    render(<Toolbar />);
+    fireEvent.keyDown(screen.getByRole("toolbar"), { key: "End" });
+    expect(button("Dark theme")).toHaveFocus();
+  });
 });
