@@ -12,6 +12,7 @@ use tauri::ipc::Channel;
 
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
+use crate::git::remote::transport_message;
 
 /// Progress events for clone operations.
 ///
@@ -249,7 +250,7 @@ fn clone_into(
         if cancelled() {
             GitError::OperationFailed("Clone cancelled".to_string())
         } else {
-            GitError::CloneFailed(e.message().to_string())
+            GitError::CloneFailed(transport_message(&e))
         }
     })?;
     Ok(())

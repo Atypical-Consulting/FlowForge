@@ -107,9 +107,21 @@ async fn get_repo_path(state: &State<'_, RepositoryState>) -> Result<PathBuf, Gi
         .ok_or_else(|| GitError::NotFound("No repository open".to_string()))
 }
 
+const UNKNOWN_HOST_KEY: &str = "the server's SSH key is unknown or has changed. Connect once \
+    with ssh in a terminal to check and accept it";
+
+/// What libgit2 reports, in words when it is only "invalid ssh hostkey".
+pub(crate) fn transport_message(e: &git2::Error) -> String {
+    if e.class() == git2::ErrorClass::Ssh && e.message().to_lowercase().contains("hostkey") {
+        UNKNOWN_HOST_KEY.to_string()
+    } else {
+        e.message().to_string()
+    }
+}
+
 /// Map a libgit2 transport error to the closest typed `GitError`.
 fn map_transport_error(e: git2::Error) -> GitError {
-    let message = e.message().to_string();
+    let message = transport_message(&e);
     let lower = message.to_lowercase();
     match e.class() {
         git2::ErrorClass::Net => GitError::NetworkError(message),
@@ -119,6 +131,7 @@ fn map_transport_error(e: git2::Error) -> GitError {
         {
             GitError::NetworkError(message)
         }
+        git2::ErrorClass::Ssh if message == UNKNOWN_HOST_KEY => GitError::OperationFailed(message),
         git2::ErrorClass::Ssh => GitError::AuthenticationFailed(message),
         _ if lower.contains("auth") || lower.contains("credential") => {
             GitError::AuthenticationFailed(message)
