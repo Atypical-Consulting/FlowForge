@@ -143,10 +143,10 @@ pub async fn github_poll_auth(
 
     // Success -- store token in keychain (NEVER return it to frontend)
     if let Some(access_token) = &data.access_token {
-        token::store_token(access_token).await?;
-
-        // Fetch user info to return username/avatar
+        // Fetch user info to return username/avatar. Before storing the token:
+        // a failure is reported as a failed sign-in and must not leave one behind.
         let user = token::fetch_github_user(&client, access_token).await?;
+        token::store_token(access_token).await?;
 
         // GitHub returns scopes as comma-separated, not space-separated
         let scopes = data
