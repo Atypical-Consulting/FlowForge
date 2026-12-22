@@ -329,8 +329,8 @@ export function StagingDiffEditor({
                 : "line-stage-checkbox",
               glyphMarginHoverMessage: {
                 value: isSelected
-                  ? "Click to deselect line"
-                  : "Click to select line for staging (Shift+click for range)",
+                  ? "Click or press Space to deselect line"
+                  : "Click or press Space to select line for staging (Shift+click for range)",
               },
             },
           };
@@ -419,6 +419,43 @@ export function StagingDiffEditor({
         handleMouseDown(kind === "deleted" ? "-" : "+"),
       ),
       originalEditor?.onMouseDown(handleMouseDown("-")),
+    ];
+    return () => {
+      for (const d of disposables) d?.dispose();
+    };
+  }, [modifiedEditor, originalEditor, kind]);
+
+  // Space ticks the line of the cursor, or every changed line of the selection
+  useEffect(() => {
+    const toggle = (sign: "+" | "-") => (target: editor.ICodeEditor) => {
+      const ls = lineSelectionRef.current;
+      const range = target.getSelection();
+      if (!ls || !range || isOperationPendingRef.current) return;
+      const ids = hunksRef.current
+        .flatMap(changedLineIds)
+        .filter(
+          (id) =>
+            id[0] === sign &&
+            Number(id.slice(1)) >= range.startLineNumber &&
+            Number(id.slice(1)) <= range.endLineNumber,
+        );
+      const unticked = ids.filter((id) => !ls.selectedLines.has(id));
+      for (const id of unticked.length > 0 ? unticked : ids) ls.toggleLine(id);
+      if (announcementRef.current && ids.length > 0)
+        announcementRef.current.textContent = `${ids.length} ${ids.length === 1 ? "line" : "lines"} ${unticked.length > 0 ? "selected" : "deselected"}`;
+    };
+    const action = {
+      id: "staging.toggleLine",
+      label: "Select Line for Staging",
+      // KeyCode.Space
+      keybindings: [10],
+    };
+    const disposables = [
+      modifiedEditor?.addAction({
+        ...action,
+        run: toggle(kind === "deleted" ? "-" : "+"),
+      }),
+      originalEditor?.addAction({ ...action, run: toggle("-") }),
     ];
     return () => {
       for (const d of disposables) d?.dispose();

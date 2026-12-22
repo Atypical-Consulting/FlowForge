@@ -29,7 +29,7 @@ Toggle amend mode with **Cmd/Ctrl+Shift+M** to modify the most recent commit; it
 
 The diff beside the list is where you review and stage:
 
-- **Stage hunk** above each hunk stages it. Tick lines in the margin to stage only those: the button then reads **Stage 2 lines**.
+- **Stage hunk** above each hunk stages it. Tick lines in the margin to stage only those: the button then reads **Stage 2 lines**. From the keyboard, **Space** ticks the line of the cursor or the lines of the selection.
 - **Previous file** and **Next file** move through the list.
 - **Side-by-side** and **Inline** switch the layout; **Show all** shows the unchanged lines and **Collapse** folds them.
 - **Expand diff** gives it the whole view, at the same place and with the same lines ticked. **Escape** or **Restore diff** brings the list back.
