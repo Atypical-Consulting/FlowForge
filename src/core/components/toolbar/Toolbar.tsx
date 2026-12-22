@@ -87,7 +87,7 @@ export function Toolbar() {
       // overflow measurement relies on it (see useToolbarOverflow). The minimum
       // is what the actions were measured to need, within reason; only the
       // overflow trigger in a small window.
-      className="flex flex-1 min-w-12 md:min-w-[min(var(--toolbar-width,18rem),22rem)] xl:min-w-[min(var(--toolbar-width,18rem),32rem)] h-full items-center justify-end gap-1"
+      className="flex flex-1 min-w-12 md:min-w-[min(var(--toolbar-width,18rem),12rem)] lg:min-w-[min(var(--toolbar-width,18rem),22rem)] xl:min-w-[min(var(--toolbar-width,18rem),32rem)] h-full items-center justify-end gap-1"
     >
       {groupBoundaries.map(({ group, startIndex }, groupIdx) => {
         // Determine which actions from this group are still inline

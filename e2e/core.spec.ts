@@ -261,3 +261,22 @@ test("nothing to click is cut off in a small window", async ({
   await page.getByRole("tab", { name: "Appearance" }).click();
   await whole("System");
 });
+
+test("the header names the repository and the branch at 150%", async ({
+  app,
+  page,
+  repo,
+  createRepo,
+}) => {
+  await page.setViewportSize({ width: 800, height: 533 });
+  repo.git("remote", "add", "origin", createRepo("o", { bare: true }).path);
+  await app.open(repo);
+  const header = page.getByRole("banner");
+  await expect(header.getByText("main", { exact: true })).toBeVisible();
+  for (const name of ["repo", "main"]) {
+    const text = header.getByText(name, { exact: true });
+    await expect
+      .poll(() => text.evaluate((e) => e.scrollWidth - e.clientWidth))
+      .toBeLessThanOrEqual(0);
+  }
+});
