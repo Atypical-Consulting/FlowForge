@@ -158,9 +158,8 @@ export function CommitForm() {
   const hasCommittableChanges = hasStagedFiles || mergeInProgress;
 
   // Handle commit from ConventionalCommitForm
-  const handleConventionalCommit = (commitMessage: string) => {
+  const handleConventionalCommit = (commitMessage: string) =>
     commit(commitMessage, false);
-  };
 
   // Simple form logic
   const canSimpleCommit =
