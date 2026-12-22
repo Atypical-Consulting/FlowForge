@@ -16,7 +16,7 @@ topology/
 │   ├── HistoryTable.tsx        # The table: toolbar, virtual rows, selection, keyboard, menu
 │   ├── CommitRow.tsx           # One commit
 │   ├── GraphCell.tsx           # The part of the graph in one row (SVG)
-│   ├── RefLabels.tsx           # Branches, remotes and tags, with "+N"
+│   ├── RefLabels.tsx           # Branches, remotes, tags and stashes, with "+N"
 │   └── ColumnResizer.tsx
 └── lib/
     ├── graphLayout.ts          # Columns and colours of the lines
@@ -34,6 +34,8 @@ The backend (`src-tauri/src/git/graph.rs`) lists the commits in the order of `gi
 - the other parents of a merge join a lane that already leads to them, or open one where it crosses the fewest others;
 - a lane is free again at the commit it ends in; nothing passes through a commit it does not concern;
 - a row depends only on those above it, so loading more never moves or recolours what is on screen.
+
+The stashes are right above the commit they were made on, along one dotted line like that of the uncommitted changes. Their other parents (the index and the new files) are not shown.
 
 HEAD keeps the leftmost column. `main` and `develop` have the colours of the branch list, by the Gitflow names of the repository; every other line takes the colour that is farthest from its neighbours. The colours are `--graph-lane-*` in `src/index.css`.
 

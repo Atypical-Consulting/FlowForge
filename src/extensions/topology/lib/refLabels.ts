@@ -3,7 +3,7 @@ import type { GraphHeads } from "../../../core/stores/domain/git-ops/topology.sl
 
 /** One pill in front of a subject. */
 export interface RefLabel {
-  /** `main`, `origin/main`, `v1.0.0`, or `HEAD` when it is detached */
+  /** `main`, `origin/main`, `v1.0.0`, `stash@{0}`, or `HEAD` when it is detached */
   name: string;
   kind: "head" | GraphRef["kind"];
   /** Remotes that have this local branch at the same commit. */
@@ -12,7 +12,7 @@ export interface RefLabel {
   isCurrent: boolean;
 }
 
-const ORDER = { head: 0, branch: 1, remote: 2, tag: 3 };
+const ORDER = { head: 0, branch: 1, remote: 2, tag: 3, stash: 4 };
 
 /** The pills of every commit that has some, the current branch first. */
 export function labelsByCommit({
@@ -59,7 +59,12 @@ export function labelsByCommit({
 /** What the icons of the pill say, in words. */
 export function describeLabel({ name, kind, remotes, isCurrent }: RefLabel) {
   if (kind === "head") return "HEAD (detached)";
-  const what = { branch: "Branch", remote: "Remote branch", tag: "Tag" }[kind];
+  const what = {
+    branch: "Branch",
+    remote: "Remote branch",
+    tag: "Tag",
+    stash: "Stash",
+  }[kind];
   return [
     `${what} ${name}`,
     isCurrent && "checked out",

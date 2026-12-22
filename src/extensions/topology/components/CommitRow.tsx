@@ -6,7 +6,7 @@ import { cn } from "@/framework/lib/utils";
 import type { CommitSummary } from "../../../bindings";
 import { GravatarAvatar } from "../../git-insights/components/GravatarAvatar";
 import type { ColumnWidths } from "../lib/columns";
-import type { GraphRow } from "../lib/graphLayout";
+import { type GraphRow, UNCOMMITTED_LINE } from "../lib/graphLayout";
 import type { RefLabel } from "../lib/refLabels";
 import { GraphCell } from "./GraphCell";
 import { RefLabels } from "./RefLabels";
@@ -88,7 +88,7 @@ export const CommitRow = memo(function CommitRow({
           <RefLabels
             labels={labels}
             color={
-              graphRow
+              graphRow && graphRow.line !== UNCOMMITTED_LINE
                 ? `var(--graph-lane-${graphColors[graphRow.line]})`
                 : NEUTRAL
             }

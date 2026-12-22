@@ -37,6 +37,9 @@ describe("fitColumns", () => {
     rows[40] = { column: 60 };
     expect(usualLaneCount(rows)).toBe(3);
     expect(usualLaneCount([])).toBe(1);
+    // Only one is beside the others, such as a stash
+    const stash = rows.map((_, i) => ({ column: i === 1 ? 1 : 0 }));
+    expect(usualLaneCount(stash)).toBe(2);
   });
 });
 

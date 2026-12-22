@@ -1321,9 +1321,9 @@ export type GitignoreTemplateName = {
 	category: string,
 };
 
-/**  A branch, remote branch or tag, and the commit it points at. */
+/**  A branch, remote branch, tag or stash, and the commit it points at. */
 export type GraphRef = {
-	/**  Short name, e.g. `main`, `origin/main` or `v1.0.0` */
+	/**  Short name, e.g. `main`, `origin/main`, `v1.0.0` or `stash@{0}` */
 	name: string,
 	kind: GraphRefKind,
 	/**  The remote's own name, for a remote branch */
@@ -1332,11 +1332,11 @@ export type GraphRef = {
 	oid: string,
 };
 
-export type GraphRefKind = "branch" | "remote" | "tag";
+export type GraphRefKind = "branch" | "remote" | "tag" | "stash";
 
 /**  Which commits the history shows. */
 export type GraphScope = 
-/**  Reachable from any branch, remote branch, tag or HEAD */
+/**  Reachable from any branch, remote branch, tag or HEAD, and the stashes */
 "all" | 
 /**  Reachable from HEAD */
 "head";

@@ -123,6 +123,44 @@ test("branch: a merge with conflicts is resolved and committed", async ({
   expect(repo.git("status", "--porcelain")).toBe("");
 });
 
+test("stashes are in the history, and used from there", async ({
+  app,
+  page,
+  repo,
+}) => {
+  const stash = (text: string) => {
+    repo.write("README.md", text);
+    repo.git("stash", "push", "-m", text);
+  };
+  stash("older work");
+  stash("latest work");
+  await app.open(repo);
+  await page.getByRole("button", { name: "History" }).click();
+  const history = page.getByRole("grid", { name: "Commits" });
+  const row = (text: string) => history.getByRole("row", { name: text });
+  await expect(history.getByRole("row")).toHaveCount(5);
+  await expect(row("On main: latest work")).toContainText("stash@{0}");
+
+  const choose = async (text: string, item: string) => {
+    await row(text).click({ button: "right" });
+    await page.getByRole("menuitem", { name: item }).click();
+  };
+  await choose("On main: older work", "Drop (discard)");
+  await page.getByRole("button", { name: "Drop", exact: true }).click();
+  await expect(row("On main: older work")).toHaveCount(0);
+  expect(repo.git("stash", "list").trim().split("\n")).toHaveLength(1);
+
+  // It cannot be applied: that is said here, whatever the sidebar shows
+  repo.write("README.md", "in the way");
+  await choose("On main: latest work", "Apply (keep stash)");
+  await expect(page.getByText(/also changed/).last()).toBeVisible();
+  repo.git("checkout", "--", ".");
+  await choose("On main: latest work", "Pop (apply and remove)");
+  await expect(row("On main: latest work")).toHaveCount(0);
+  await expect(row("Uncommitted changes")).toBeVisible();
+  expect(repo.read("README.md")).toBe("latest work");
+});
+
 test("stash: save, apply, drop and pop", async ({ app, page, repo }) => {
   repo.write("README.md", "# Changed\n");
   repo.write("new.txt", "untracked\n");

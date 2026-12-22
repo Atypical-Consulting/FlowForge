@@ -20,7 +20,7 @@ One table with a commit per row, beside the graph of its branches and merges. It
 Sync with remotes using dedicated toolbar actions or keyboard shortcuts. Progress indicators keep you informed during network operations.
 
 ### Stash Support
-Save and restore work-in-progress changes with Git stash. Name your stashes for easy identification and apply or drop them as needed.
+Save and restore work-in-progress changes with Git stash. Name your stashes for easy identification and apply or drop them as needed, from the sidebar or from the history, where each stash is above the commit it was made on.
 
 ### Repository Initialization
 Create new Git repositories from any folder with guided `.gitignore` template selection, project type auto-detection, and optional initial commit generation. [Learn more &rarr;](/features/init-repo)

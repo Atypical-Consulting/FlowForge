@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -22,7 +22,7 @@ const MAX_PAGE: usize = 5000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum GraphScope {
-    /// Reachable from any branch, remote branch, tag or HEAD
+    /// Reachable from any branch, remote branch, tag or HEAD, and the stashes
     All,
     /// Reachable from HEAD
     Head,
@@ -34,13 +34,14 @@ pub enum GraphRefKind {
     Branch,
     Remote,
     Tag,
+    Stash,
 }
 
-/// A branch, remote branch or tag, and the commit it points at.
+/// A branch, remote branch, tag or stash, and the commit it points at.
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphRef {
-    /// Short name, e.g. `main`, `origin/main` or `v1.0.0`
+    /// Short name, e.g. `main`, `origin/main`, `v1.0.0` or `stash@{0}`
     pub name: String,
     pub kind: GraphRefKind,
     /// The remote's own name, for a remote branch
@@ -145,6 +146,22 @@ fn collect_refs(repo: &git2::Repository) -> Result<Refs, GitError> {
     Ok((refs, replaced))
 }
 
+/// The stashes, the latest first.
+fn collect_stashes(repo: &git2::Repository) -> Result<Vec<GraphRef>, GitError> {
+    // libgit2 makes an empty log for a ref that has none.
+    if repo.refname_to_id("refs/stash").is_err() {
+        return Ok(Vec::new());
+    }
+    let log = repo.reflog("refs/stash")?;
+    let stashes = log.iter().enumerate().map(|(index, entry)| GraphRef {
+        name: format!("stash@{{{index}}}"),
+        kind: GraphRefKind::Stash,
+        remote: None,
+        oid: entry.id_new().to_string(),
+    });
+    Ok(stashes.collect())
+}
+
 fn snapshot(repo: &git2::Repository, scope: GraphScope) -> Result<Snapshot, GitError> {
     let (head, head_branch) = match repo.head() {
         Ok(head) => (
@@ -154,7 +171,10 @@ fn snapshot(repo: &git2::Repository, scope: GraphScope) -> Result<Snapshot, GitE
         Err(e) if e.code() == git2::ErrorCode::UnbornBranch => (None, None),
         Err(e) => return Err(e.into()),
     };
-    let (refs, replaced) = collect_refs(repo)?;
+    let (mut refs, replaced) = collect_refs(repo)?;
+    if scope == GraphScope::All {
+        refs.extend(collect_stashes(repo)?);
+    }
     let grafts = std::fs::read(repo.commondir().join("info/grafts")).unwrap_or_default();
     let shallow = match std::fs::read_to_string(repo.commondir().join("shallow")) {
         Ok(text) => text.lines().filter_map(|l| git2::Oid::from_str(l.trim()).ok()).collect(),
@@ -181,6 +201,9 @@ struct Order {
     version: String,
     commits: Vec<git2::Oid>,
     trunk: Option<git2::Oid>,
+    /// Those of `commits` that are a stash: only their first parent, the commit
+    /// they were made on, is one. The others hold the index and new files.
+    stashes: HashSet<git2::Oid>,
 }
 
 /// The commits of `scope` in display order.
@@ -203,12 +226,20 @@ fn ordered_commits(
     }
 
     let mut tips: Vec<_> = snapshot.head.into_iter().collect();
+    let mut stashes_on: HashMap<git2::Oid, Vec<git2::Oid>> = HashMap::new();
     if scope == GraphScope::All {
         for reference in &snapshot.refs {
-            tips.push(git2::Oid::from_str(&reference.oid)?);
+            let oid = git2::Oid::from_str(&reference.oid)?;
+            if reference.kind != GraphRefKind::Stash {
+                tips.push(oid);
+            } else if let Ok(base) = repo.find_commit(oid).and_then(|stash| stash.parent_id(0)) {
+                // Maybe on no branch any more
+                tips.push(base);
+                stashes_on.entry(base).or_default().push(oid);
+            }
         }
     }
-    let commits = if snapshot.rewritten && !tips.is_empty() && git_available() {
+    let mut commits = if snapshot.rewritten && !tips.is_empty() && git_available() {
         // libgit2 follows the parents that the commits were made with.
         let tips: String = tips.iter().map(|tip| format!("{tip}\n")).collect();
         let printed = run_git(repo, &["rev-list", "--date-order", "--stdin"], &[], tips.as_bytes())
@@ -233,15 +264,35 @@ fn ordered_commits(
         }
     }
 
-    let order = Arc::new(Order { version: snapshot.version.clone(), commits, trunk });
+    // Each stash right above the commit it was made on.
+    let mut stashes = HashSet::new();
+    if !stashes_on.is_empty() {
+        // Unless a branch or a tag leads to it, or it was stored twice
+        let mut known: HashSet<_> = commits.iter().copied().collect();
+        let mut all = Vec::with_capacity(commits.len() + snapshot.refs.len());
+        for oid in commits {
+            for stash in stashes_on.remove(&oid).unwrap_or_default() {
+                if known.insert(stash) {
+                    stashes.insert(stash);
+                    all.push(stash);
+                }
+            }
+            all.push(oid);
+        }
+        commits = all;
+    }
+
+    let order = Arc::new(Order { version: snapshot.version.clone(), commits, trunk, stashes });
     *last = Some(order.clone());
     Ok(order)
 }
 
-/// `commit_summary`, without the parents that a shallow clone does not have.
+/// `commit_summary`, without the parents that a shallow clone does not have, nor
+/// those of a stash that are no commits of the history.
 fn graph_commit(
     repo: &git2::Repository,
     snapshot: &Snapshot,
+    order: &Order,
     oid: git2::Oid,
 ) -> Result<CommitSummary, GitError> {
     let mut summary = commit_summary(&snapshot.commit(repo, oid)?);
@@ -249,6 +300,9 @@ fn graph_commit(
     summary.short_oid = format!("{oid:.7}");
     if snapshot.shallow.contains(&oid) {
         summary.parent_oids.clear();
+    }
+    if order.stashes.contains(&oid) {
+        summary.parent_oids.truncate(1);
     }
     Ok(summary)
 }
@@ -266,7 +320,7 @@ fn commit_graph(
         .iter()
         .skip(offset)
         .take(limit.min(MAX_PAGE))
-        .map(|oid| graph_commit(repo, &snapshot, *oid))
+        .map(|oid| graph_commit(repo, &snapshot, &order, *oid))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(CommitGraph {
         version: snapshot.version,
@@ -312,7 +366,7 @@ fn find_commits(
         if (is_sha && oid.to_string().starts_with(&query))
             || commit_text(&commit, commit.message_bytes()).to_lowercase().contains(&query)
         {
-            found.push(graph_commit(repo, &snapshot, *oid)?);
+            found.push(graph_commit(repo, &snapshot, &order, *oid)?);
         }
     }
     Ok(found)
@@ -567,6 +621,58 @@ mod tests {
         let detached = all(&repo);
         assert_ne!(detached.version, graph.version);
         assert_eq!((detached.head, detached.head_branch), (Some(base.to_string()), None));
+    }
+
+    #[test]
+    fn a_stash_is_right_above_its_base_and_its_other_parents_are_not_shown() {
+        let (dir, repo) = init_repo();
+        let run = |args: &[&str]| git(dir.path(), args);
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        let base = commit_file(&repo, "a.txt", "1\n", "base");
+        let before = all(&repo);
+        assert!(!repo.path().join("logs/refs/stash").exists());
+
+        write("a.txt", "staged\n");
+        run(&["add", "a.txt"]);
+        write("new.txt", "untracked\n");
+        run(&["stash", "push", "-q", "-u", "-m", "older"]);
+        let newest = commit_file(&repo, "a.txt", "2\n", "newest");
+        write("a.txt", "3\n");
+        run(&["stash", "push", "-q", "-m", "latest"]);
+
+        let graph = all(&repo);
+        let shown = subjects(&graph.commits);
+        assert_eq!(shown[..4], ["On main: latest", "newest", "On main: older", "base"]);
+        assert_eq!(graph.total, before.total + 3);
+        assert_eq!(graph.commits[0].parent_oids, [newest.to_string()]);
+        assert_eq!(graph.commits[2].parent_oids, [base.to_string()]);
+        assert_eq!(graph.trunk, Some(newest.to_string()));
+        let stashes: Vec<_> =
+            graph.refs.iter().filter(|r| r.kind == GraphRefKind::Stash).cloned().collect();
+        assert_eq!(stashes[0].name, "stash@{0}");
+        assert_eq!(stashes[1].oid, graph.commits[2].oid);
+
+        // Pages and the search go by the same list, the current branch has none.
+        let page = commit_graph(&repo, 2, 1, GraphScope::All).unwrap();
+        assert_eq!(subjects(&page.commits), ["newest", "On main: older"]);
+        let found = find_commits(&repo, "older", None, GraphScope::All, 9).unwrap();
+        assert_eq!((found.len(), found[0].parent_oids.len()), (1, 1));
+        let head = commit_graph(&repo, 9, 0, GraphScope::Head).unwrap();
+        assert_eq!(head.total, before.total + 1);
+        assert!(head.refs.iter().all(|r| r.kind != GraphRefKind::Stash));
+
+        // On a commit that no branch has any more, and with a branch on a stash.
+        run(&["reset", "-q", "--hard", &base.to_string()]);
+        assert_eq!(subjects(&all(&repo).commits)[..2], ["On main: latest", "newest"]);
+        run(&["branch", "kept", "stash@{0}"]);
+        let commits = all(&repo).commits;
+        let latest: Vec<_> =
+            commits.iter().filter(|c| c.message_subject == "On main: latest").collect();
+        assert_eq!((latest.len(), latest[0].parent_oids.len()), (1, 2));
+        run(&["branch", "-D", "kept"]);
+
+        run(&["stash", "drop", "-q", "stash@{1}"]);
+        assert!(!subjects(&all(&repo).commits).contains(&"On main: older"));
     }
 
     #[test]
