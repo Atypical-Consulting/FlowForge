@@ -175,7 +175,14 @@ export function BranchList({
     }
   };
 
-  const handleDelete = async (name: string, isMerged?: boolean | null) => {
+  const handleDelete = async (name: string) => {
+    // The list may date from before the merge that was just made.
+    const find = () =>
+      useBranchStore
+        .getState()
+        .branchAllList.find((b) => b.name === name && !b.isRemote);
+    if (!find()?.isMerged) await reloadBranchLists();
+    const isMerged = find()?.isMerged;
     if (!isMerged) {
       const confirmed = await confirm({
         title: "Force delete branch",
@@ -293,7 +300,7 @@ export function BranchList({
                   key={`pin-${branch.name}`}
                   branch={branch}
                   onCheckout={() => handleCheckout(branch)}
-                  onDelete={() => handleDelete(branch.name, branch.isMerged)}
+                  onDelete={() => handleDelete(branch.name)}
                   onMerge={() => handleMerge(branch.name)}
                   onTogglePin={() => handleTogglePin(branch.name)}
                   disabled={isLoading}
@@ -329,7 +336,7 @@ export function BranchList({
               <BranchItem
                 branch={branch}
                 onCheckout={() => handleCheckout(branch)}
-                onDelete={() => handleDelete(branch.name, branch.isMerged)}
+                onDelete={() => handleDelete(branch.name)}
                 onMerge={() => handleMerge(branch.name)}
                 onTogglePin={() => handleTogglePin(branch.name)}
                 disabled={isLoading}

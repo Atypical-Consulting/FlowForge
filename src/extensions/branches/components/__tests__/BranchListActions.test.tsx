@@ -103,6 +103,26 @@ describe("BranchList actions", () => {
     expect(dialog).toHaveTextContent(/could not tell whether/i);
   });
 
+  it("knows of a merge made since the list was read", async () => {
+    const topic = createBranchInfo({
+      name: "topic",
+      isHead: false,
+      isMerged: false,
+    });
+    await renderWith([main, topic]);
+    const merged = [main, { ...topic, isMerged: true }];
+    mockCommands.listBranches.mockResolvedValue({ status: "ok", data: merged });
+    mockCommands.listAllBranches.mockResolvedValue({
+      status: "ok",
+      data: merged,
+    });
+
+    await click(screen.getByTitle("Delete branch"));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mockCommands.deleteBranch).toHaveBeenCalledWith("topic", false);
+  });
+
   it("offers no delete for remote branches, alone or in clean-up mode", async () => {
     await renderWith([main, originTopic]);
     await showScope("Remote");
