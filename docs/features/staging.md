@@ -36,4 +36,4 @@ The diff beside the list is where you review and stage:
 
 ## Undo Last Commit
 
-The **Undo** action in the toolbar takes the current branch back to where it was before the last operation. After a commit, its changes stay in your working directory, unstaged, so you can correct them and commit again.
+The **Undo** action in the toolbar takes the current branch back to where it was before the last operation. After a commit, its changes stay in your working directory, unstaged, so you can correct them and commit again. After an amend, what it had added to the commit is staged again.
