@@ -223,6 +223,10 @@ test("worktree: create on a new branch, switch to it and come back", async ({
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog).toBeHidden();
   expect(repo.git("worktree", "list")).toContain("[feature/side]");
+  // The new branch pushes the worktrees down.
+  await expect(
+    section(page, "branches").getByTitle("feature/side", { exact: true }),
+  ).toBeVisible();
 
   await section(page, "ext:worktrees:worktree-panel")
     .getByText("side", { exact: true })
@@ -458,8 +462,14 @@ test("gitflow: a feature that conflicts is finished from the UI", async ({
 
   // What the message says to do
   const branches = section(page, "branches");
-  await branches.getByTitle("develop", { exact: true }).hover();
-  await branches.getByTitle("Merge into current branch").first().click();
+  // The row moves when the list is read again: point at it once more then.
+  await expect(async () => {
+    await branches.getByTitle("develop", { exact: true }).hover();
+    await branches
+      .getByTitle("Merge into current branch")
+      .first()
+      .click({ timeout: 1000 });
+  }).toPass();
   await dialog.getByRole("button", { name: "Merge" }).click();
   await dialog.getByRole("button", { name: "Open Conflict Resolver" }).click();
   await resolver(page).getByText("README.md").first().click();
