@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
+import { getErrorMessage } from "@/core/lib/errors";
 import { orThrow } from "@/core/lib/orThrow";
 import { INDEX_SCOPE } from "@/core/lib/queryClient";
 import { toast } from "@/framework/stores/toast";
@@ -104,6 +105,11 @@ export function useHunkStaging({
 
   return {
     hunks,
+    /** Why nothing can be staged by hunk or by line, if so. */
+    hunksError:
+      hunkQuery.data?.status === "error"
+        ? getErrorMessage(hunkQuery.data.error)
+        : (hunkQuery.error?.message ?? null),
     isLoadingHunks: hunkQuery.isLoading,
     toggleHunk,
     stageHunks,

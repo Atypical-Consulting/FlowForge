@@ -36,6 +36,7 @@ export function DiffBlade({ source }: DiffBladeProps) {
 
   const {
     hunks,
+    hunksError,
     toggleHunk,
     stageHunks,
     unstageHunks,
@@ -137,6 +138,14 @@ export function DiffBlade({ source }: DiffBladeProps) {
             : undefined
         }
       />
+      {hunksError && (
+        <p
+          role="alert"
+          className="px-3 py-1.5 text-xs text-ctp-red bg-ctp-red/10"
+        >
+          Hunks and lines cannot be staged: {hunksError}
+        </p>
+      )}
       {showPreview && isMarkdown ? (
         <DiffMarkdownPreview
           content={diff.newContent}
