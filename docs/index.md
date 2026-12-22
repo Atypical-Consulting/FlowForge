@@ -21,8 +21,8 @@ features:
     details: Start, finish, and manage feature, release, and hotfix branches with a guided workflow — no command-line required. Gitflow ships as a toggleable extension you can disable for plain Git mode.
   - title: Fast & Native
     details: Built with Tauri and Rust for a lightweight, responsive experience that stays out of your way.
-  - title: Visual Topology
-    details: Explore your commit graph in an interactive topology view.
+  - title: Commit Graph
+    details: Read the history of all your branches in one table, beside their graph.
   - title: GitHub Integration
     details: Browse pull requests, create PRs from your current branch, and view issues — all without leaving FlowForge. Sign in via GitHub Device Flow.
   - title: Conventional Commits

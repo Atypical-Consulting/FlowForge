@@ -13,8 +13,8 @@ View file diffs, stage individual files or hunks, write commit messages, and ame
 ### Branch Management
 Create, checkout, merge, and delete branches. Pin frequently used branches and track recent activity. [Learn more &rarr;](/features/branches)
 
-### Commit Topology
-Visualize your repository's commit graph in an interactive node-based view. Select commits to inspect details, navigate history, and understand branch relationships at a glance.
+### Commit History
+One table with a commit per row, beside the graph of its branches and merges. It shows the branches, remotes and tags of each commit, in all branches or only the current one. Search it, read it with the keyboard, and right-click a commit to copy it, switch to its branch, or start a branch or a tag there.
 
 ### Push, Pull & Fetch
 Sync with remotes using dedicated toolbar actions or keyboard shortcuts. Progress indicators keep you informed during network operations.
