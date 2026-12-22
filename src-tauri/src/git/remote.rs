@@ -331,7 +331,7 @@ pub fn fetch_remote(
         .map_err(|_| GitError::RemoteNotFound(remote_name.to_string()))?;
 
     let tips_before = remote_tracking_tips(repo, remote_name);
-    let updates: Arc<Mutex<Vec<(git2::Oid, git2::Oid)>>> = Arc::new(Mutex::new(Vec::new()));
+    let updates: Arc<Mutex<Vec<(String, git2::Oid, git2::Oid)>>> = Arc::new(Mutex::new(Vec::new()));
 
     let mut callbacks = git2::RemoteCallbacks::new();
 
@@ -347,10 +347,8 @@ pub fn fetch_remote(
 
     let updates_sink = updates.clone();
     callbacks.update_tips(move |refname, old, new| {
-        if refname.starts_with("refs/remotes/")
-            && let Ok(mut list) = updates_sink.lock()
-        {
-            list.push((old, new));
+        if let Ok(mut list) = updates_sink.lock() {
+            list.push((refname.to_string(), old, new));
         }
         true
     });
@@ -366,17 +364,19 @@ pub fn fetch_remote(
         .map_err(map_transport_error)?;
 
     let updates = updates.lock().map(|u| u.clone()).unwrap_or_default();
-    let updated_refs = updates.iter().filter(|(_, new)| !new.is_zero()).count() as u32;
+    // New tags and pruned branches are changes too, just not updated branches.
+    let up_to_date = updates.is_empty();
     let new_tips: Vec<git2::Oid> = updates
         .iter()
-        .map(|(_, new)| *new)
-        .filter(|oid| !oid.is_zero())
+        .filter(|(name, _, new)| name.starts_with("refs/remotes/") && !new.is_zero())
+        .map(|(_, _, new)| *new)
         .collect();
+    let updated_refs = new_tips.len() as u32;
     let new_commits = count_new_commits(repo, &new_tips, &tips_before)?;
 
     Ok(SyncResult {
         success: true,
-        message: if updated_refs == 0 {
+        message: if up_to_date {
             format!("Fetched {}: already up to date", remote_name)
         } else {
             format!("Fetched {}", remote_name)
@@ -385,7 +385,7 @@ pub fn fetch_remote(
         remote: remote_name.to_string(),
         branch: None,
         updated_refs,
-        up_to_date: updated_refs == 0,
+        up_to_date,
         upstream_set: false,
     })
 }
@@ -949,5 +949,19 @@ mod tests {
             server.refname_to_id("refs/heads/main").ok(),
             fx.work.head().unwrap().target()
         );
+    }
+
+    #[test]
+    fn fetching_only_a_new_tag_is_not_up_to_date() {
+        let fx = fixture();
+        let server = git2::Repository::open(&fx.bare).unwrap();
+        let head = server.head().unwrap().peel(git2::ObjectType::Commit).unwrap();
+        server.tag_lightweight("v1", &head, false).unwrap();
+
+        let result = fetch_remote(&fx.work, "origin", noop_sink()).unwrap();
+
+        assert!(fx.work.find_reference("refs/tags/v1").is_ok());
+        assert!(!result.up_to_date);
+        assert_eq!(result.updated_refs, 0);
     }
 }
