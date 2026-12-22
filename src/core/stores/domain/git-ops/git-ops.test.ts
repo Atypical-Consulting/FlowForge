@@ -589,6 +589,27 @@ describe("useGitOpsStore", () => {
       expect(store().graphHeads).toBeNull();
     });
 
+    it("shows the history although files keep changing while it loads", async () => {
+      const slow = deferred<ReturnType<typeof page>>();
+      const next = deferred<ReturnType<typeof page>>();
+      mockCommands.getCommitGraph
+        .mockReturnValueOnce(slow.promise)
+        .mockReturnValueOnce(next.promise);
+      store().loadGraph();
+      store().loadGraph(); // a file changed
+      const last = store().loadGraph(); // and another
+      expect(mockCommands.getCommitGraph).toHaveBeenCalledTimes(1);
+
+      slow.resolve(page(makeCommits(3, "c")));
+      await vi.waitFor(() => expect(store().graphCommits).toHaveLength(3));
+
+      // A commit may have been made meanwhile: looked at once more, only once.
+      next.resolve(page(makeCommits(4, "d"), { version: "2" }));
+      await last;
+      expect(store().graphCommits).toHaveLength(4);
+      expect(mockCommands.getCommitGraph).toHaveBeenCalledTimes(2);
+    });
+
     it("a reload keeps the pages already loaded, and all of it when nothing moved", async () => {
       serve(makeCommits(1300, "c"), "1");
       await store().loadGraph();
