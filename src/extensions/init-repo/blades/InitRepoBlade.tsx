@@ -33,8 +33,16 @@ export function InitRepoBlade({
   useEffect(() => {
     setDirectoryPath(directoryPath);
     setReadmeName(pathBaseName(directoryPath));
+    let isOpen = true;
+    void commands.getGitGlobalConfig().then((config) => {
+      const branch = config.status === "ok" && config.data.defaultBranch;
+      // Not over what was typed in the meantime
+      if (branch && isOpen && !useInitRepoStore.getState().isBranchTyped)
+        useInitRepoStore.setState({ defaultBranch: branch });
+    });
 
     return () => {
+      isOpen = false;
       reset();
     };
   }, [directoryPath, setDirectoryPath, setReadmeName, reset]);

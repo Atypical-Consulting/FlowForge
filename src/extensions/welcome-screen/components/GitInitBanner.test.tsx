@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from "../../../core/test-utils/render";
 
-const mockCommands = vi.hoisted(() => ({ gitInit: vi.fn() }));
+const mockCommands = vi.hoisted(() => ({
+  gitInit: vi.fn(),
+  getGitGlobalConfig: vi.fn(async () => ({ status: "ok", data: {} })),
+}));
 vi.mock("../../../bindings", () => ({ commands: mockCommands }));
 
 import { GitInitBanner } from "./GitInitBanner";

@@ -299,3 +299,29 @@ test("a clone that is tried again does not still say it failed", async ({
   await expect(page.getByLabel("Repository: origin")).toBeVisible();
   await expect(page.getByText(/^Clone failed/)).toHaveCount(0);
 });
+
+test("a new repository starts on the default branch of the settings", async ({
+  app,
+  page,
+  repo,
+  tmp,
+}) => {
+  const dir = join(tmp, "new");
+  mkdirSync(dir);
+  await app.open(repo);
+  await page.keyboard.press(`${await mod(page)}+,`);
+  await page.getByRole("tab", { name: "Git" }).click();
+  const setting = page.getByLabel("Default branch");
+  await setting.fill("trunk");
+  const saved = () => repo.git("config", "--global", "init.defaultBranch");
+  await expect.poll(saved).toBe("trunk");
+  await setting.fill("not a name");
+  await expect(
+    page.getByText(/cannot contain spaces.*Not saved/),
+  ).toBeVisible();
+
+  app.dialogAnswers.push(dir);
+  await page.keyboard.press(`${await mod(page)}+n`);
+  await expect(page.locator("#default-branch")).toHaveValue("trunk");
+  expect(saved()).toBe("trunk");
+});

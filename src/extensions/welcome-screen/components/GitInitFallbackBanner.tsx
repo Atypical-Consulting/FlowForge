@@ -27,7 +27,9 @@ export function GitInitFallbackBanner({
     setIsInitializing(true);
     setError(null);
     try {
-      const result = await commands.gitInit(path, "main");
+      const config = await commands.getGitGlobalConfig();
+      const branch = config.status === "ok" && config.data.defaultBranch;
+      const result = await commands.gitInit(path, branch || "main");
       if (result.status === "error") {
         setError(getErrorMessage(result.error));
         return;
