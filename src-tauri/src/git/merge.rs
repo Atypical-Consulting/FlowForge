@@ -375,7 +375,7 @@ fn abort_merge_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
 /// Abort an in-progress merge.
 #[tauri::command]
 pub async fn abort_merge(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    state.with_index(abort_merge_in_repo).await
+    state.with_index(|repo| abort_merge_in_repo(repo)).await
 }
 
 #[cfg(test)]

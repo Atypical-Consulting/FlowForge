@@ -84,17 +84,11 @@ pub async fn stash_save(
     include_untracked: bool,
     state: State<'_, RepositoryState>,
 ) -> Result<String, GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            save_stash(repo, message.as_deref(), include_untracked)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let mut repo = git2::Repository::open(&repo_path)?;
-        save_stash(&mut repo, message.as_deref(), include_untracked)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// libgit2 answers "not found" both for an index past the end and for a
@@ -136,54 +130,33 @@ fn restore_stash(
 /// Apply a stash by index without removing it.
 #[tauri::command]
 pub async fn stash_apply(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            restore_stash(repo, index, false)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let mut repo = git2::Repository::open(&repo_path)?;
-
-        restore_stash(&mut repo, index, false)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Apply a stash by index and remove it from the stash list.
 #[tauri::command]
 pub async fn stash_pop(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            restore_stash(repo, index, true)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let mut repo = git2::Repository::open(&repo_path)?;
-
-        restore_stash(&mut repo, index, true)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Drop a stash by index without applying it.
 #[tauri::command]
 pub async fn stash_drop(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            repo.stash_drop(index as usize).map_err(|e| stash_error(e, index))?;
+
+            Ok(())
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let mut repo = git2::Repository::open(&repo_path)?;
-
-        repo.stash_drop(index as usize).map_err(|e| stash_error(e, index))?;
-
-        Ok(())
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 #[cfg(test)]

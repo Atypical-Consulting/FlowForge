@@ -149,17 +149,11 @@ pub async fn start_feature(
         return Err(GitflowError::InvalidBranchName(name));
     }
 
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            start_feature_in_repo(repo, &name)
+        })
         .await
-        .ok_or(GitflowError::Git("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        start_feature_in_repo(&repo, &name)
-    })
-    .await
-    .map_err(|e| GitflowError::Git(format!("Task error: {}", e)))?
 }
 
 /// Synchronous core of [`start_feature`]: create `feature/<name>` from HEAD
@@ -198,17 +192,11 @@ fn start_feature_in_repo(repo: &git2::Repository, name: &str) -> Result<String, 
 /// Finish the current feature branch, merging to develop.
 #[tauri::command]
 pub async fn finish_feature(state: State<'_, RepositoryState>) -> Result<(), GitflowError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            finish_feature_in_repo(repo)
+        })
         .await
-        .ok_or(GitflowError::Git("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        finish_feature_in_repo(&repo)
-    })
-    .await
-    .map_err(|e| GitflowError::Git(format!("Task error: {}", e)))?
 }
 
 /// Synchronous core of [`finish_feature`]. Requires a clean working tree
@@ -260,47 +248,40 @@ pub async fn start_release(
         )));
     }
 
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            // Must be on develop
+            let current = get_current_branch_name(repo)?
+                .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
+
+            let config = effective_config(repo);
+            if current != config.develop_branch {
+                return Err(GitflowError::InvalidContext {
+                    expected: config.develop_branch,
+                    actual: current,
+                });
+            }
+
+            // Check no active release
+            if let Some(name) = find_branch_with_prefix(repo, &config.release_prefix)? {
+                return Err(GitflowError::ReleaseInProgress(name));
+            }
+
+            let branch_name = format!("{}{}", config.release_prefix, version);
+
+            // Check branch doesn't exist
+            if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
+                return Err(GitflowError::BranchExists(branch_name));
+            }
+
+            // Create and checkout (safe checkout preserves uncommitted changes)
+            let head_commit = repo.head()?.peel_to_commit()?;
+            repo.branch(&branch_name, &head_commit, false)?;
+            checkout_branch_safe(repo, &branch_name)?;
+
+            Ok(branch_name)
+        })
         .await
-        .ok_or(GitflowError::Git("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        // Must be on develop
-        let current = get_current_branch_name(&repo)?
-            .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
-
-        let config = effective_config(&repo);
-        if current != config.develop_branch {
-            return Err(GitflowError::InvalidContext {
-                expected: config.develop_branch,
-                actual: current,
-            });
-        }
-
-        // Check no active release
-        if let Some(name) = find_branch_with_prefix(&repo, &config.release_prefix)? {
-            return Err(GitflowError::ReleaseInProgress(name));
-        }
-
-        let branch_name = format!("{}{}", config.release_prefix, version);
-
-        // Check branch doesn't exist
-        if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
-            return Err(GitflowError::BranchExists(branch_name));
-        }
-
-        // Create and checkout (safe checkout preserves uncommitted changes)
-        let head_commit = repo.head()?.peel_to_commit()?;
-        repo.branch(&branch_name, &head_commit, false)?;
-        checkout_branch_safe(&repo, &branch_name)?;
-
-        Ok(branch_name)
-    })
-    .await
-    .map_err(|e| GitflowError::Git(format!("Task error: {}", e)))?
 }
 
 /// Finish the current release branch.
@@ -310,31 +291,25 @@ pub async fn finish_release(
     tag_message: Option<String>,
     state: State<'_, RepositoryState>,
 ) -> Result<String, GitflowError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            ensure_clean_working_tree(repo)?;
+
+            // Must be on release branch
+            let current = get_current_branch_name(repo)?
+                .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
+
+            let config = effective_config(repo);
+            let GitflowState::Release { version } = reconstruct_state(&current, &config) else {
+                return Err(GitflowError::NotOnReleaseBranch);
+            };
+            let tag_name = format!("{}{}", version_tag_prefix(repo), version);
+            let message = tag_message.unwrap_or_else(|| format!("Release {}", version));
+            finish_into_main_and_develop(repo, &current, &config, &tag_name, &message)?;
+
+            Ok(tag_name)
+        })
         .await
-        .ok_or(GitflowError::Git("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        ensure_clean_working_tree(&repo)?;
-
-        // Must be on release branch
-        let current = get_current_branch_name(&repo)?
-            .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
-
-        let config = effective_config(&repo);
-        let GitflowState::Release { version } = reconstruct_state(&current, &config) else {
-            return Err(GitflowError::NotOnReleaseBranch);
-        };
-        let tag_name = format!("{}{}", version_tag_prefix(&repo), version);
-        let message = tag_message.unwrap_or_else(|| format!("Release {}", version));
-        finish_into_main_and_develop(&repo, &current, &config, &tag_name, &message)?;
-
-        Ok(tag_name)
-    })
-    .await
-    .map_err(|e| GitflowError::Git(format!("Task error: {}", e)))?
 }
 
 // ============================================================================
@@ -351,46 +326,39 @@ pub async fn start_hotfix(
         return Err(GitflowError::InvalidBranchName(name));
     }
 
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            // Must be on main/master
+            let current = get_current_branch_name(repo)?
+                .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
+
+            let config = effective_config(repo);
+            if current != config.main_branch {
+                return Err(GitflowError::InvalidContext {
+                    expected: config.main_branch,
+                    actual: current,
+                });
+            }
+
+            // Check no active hotfix
+            if let Some(name) = find_branch_with_prefix(repo, &config.hotfix_prefix)? {
+                return Err(GitflowError::HotfixInProgress(name));
+            }
+
+            let branch_name = format!("{}{}", config.hotfix_prefix, name);
+
+            if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
+                return Err(GitflowError::BranchExists(branch_name));
+            }
+
+            // Safe checkout preserves uncommitted changes
+            let head_commit = repo.head()?.peel_to_commit()?;
+            repo.branch(&branch_name, &head_commit, false)?;
+            checkout_branch_safe(repo, &branch_name)?;
+
+            Ok(branch_name)
+        })
         .await
-        .ok_or(GitflowError::Git("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        // Must be on main/master
-        let current = get_current_branch_name(&repo)?
-            .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
-
-        let config = effective_config(&repo);
-        if current != config.main_branch {
-            return Err(GitflowError::InvalidContext {
-                expected: config.main_branch,
-                actual: current,
-            });
-        }
-
-        // Check no active hotfix
-        if let Some(name) = find_branch_with_prefix(&repo, &config.hotfix_prefix)? {
-            return Err(GitflowError::HotfixInProgress(name));
-        }
-
-        let branch_name = format!("{}{}", config.hotfix_prefix, name);
-
-        if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
-            return Err(GitflowError::BranchExists(branch_name));
-        }
-
-        // Safe checkout preserves uncommitted changes
-        let head_commit = repo.head()?.peel_to_commit()?;
-        repo.branch(&branch_name, &head_commit, false)?;
-        checkout_branch_safe(&repo, &branch_name)?;
-
-        Ok(branch_name)
-    })
-    .await
-    .map_err(|e| GitflowError::Git(format!("Task error: {}", e)))?
 }
 
 /// Finish the current hotfix branch.
@@ -400,35 +368,29 @@ pub async fn finish_hotfix(
     tag_message: Option<String>,
     state: State<'_, RepositoryState>,
 ) -> Result<String, GitflowError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            ensure_clean_working_tree(repo)?;
+
+            let current = get_current_branch_name(repo)?
+                .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
+
+            let config = effective_config(repo);
+            let GitflowState::Hotfix { name: hotfix_name } = reconstruct_state(&current, &config)
+            else {
+                return Err(GitflowError::NotOnHotfixBranch);
+            };
+            let tag_name = if is_valid_version(&hotfix_name) {
+                format!("{}{}", version_tag_prefix(repo), hotfix_name)
+            } else {
+                format!("hotfix-{}", hotfix_name)
+            };
+            let message = tag_message.unwrap_or_else(|| format!("Hotfix {}", hotfix_name));
+            finish_into_main_and_develop(repo, &current, &config, &tag_name, &message)?;
+
+            Ok(tag_name)
+        })
         .await
-        .ok_or(GitflowError::Git("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        ensure_clean_working_tree(&repo)?;
-
-        let current = get_current_branch_name(&repo)?
-            .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
-
-        let config = effective_config(&repo);
-        let GitflowState::Hotfix { name: hotfix_name } = reconstruct_state(&current, &config)
-        else {
-            return Err(GitflowError::NotOnHotfixBranch);
-        };
-        let tag_name = if is_valid_version(&hotfix_name) {
-            format!("{}{}", version_tag_prefix(&repo), hotfix_name)
-        } else {
-            format!("hotfix-{}", hotfix_name)
-        };
-        let message = tag_message.unwrap_or_else(|| format!("Hotfix {}", hotfix_name));
-        finish_into_main_and_develop(&repo, &current, &config, &tag_name, &message)?;
-
-        Ok(tag_name)
-    })
-    .await
-    .map_err(|e| GitflowError::Git(format!("Task error: {}", e)))?
 }
 
 // ============================================================================
@@ -530,17 +492,11 @@ pub async fn get_gitflow_status(
 /// Abort current Gitflow operation, returning to source branch.
 #[tauri::command]
 pub async fn abort_gitflow(state: State<'_, RepositoryState>) -> Result<(), GitflowError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            abort_gitflow_in_repo(repo)
+        })
         .await
-        .ok_or(GitflowError::Git("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        abort_gitflow_in_repo(&repo)
-    })
-    .await
-    .map_err(|e| GitflowError::Git(format!("Task error: {}", e)))?
 }
 
 /// Synchronous core of [`abort_gitflow`]: switch back to the source branch

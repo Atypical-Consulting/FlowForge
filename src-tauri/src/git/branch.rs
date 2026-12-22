@@ -326,49 +326,42 @@ pub async fn create_branch(
     checkout: bool,
     state: State<'_, RepositoryState>,
 ) -> Result<BranchInfo, GitError> {
-    let repo_path = state
-        .get_path()
-        .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
+    state
+        .with_index(move |repo| {
+            // Validate branch name
+            if !git2::Branch::name_is_valid(&name)? {
+                return Err(GitError::InvalidBranchName(name));
+            }
 
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
+            // Check if branch already exists
+            if repo.find_branch(&name, git2::BranchType::Local).is_ok() {
+                return Err(GitError::BranchAlreadyExists(name));
+            }
 
-        // Validate branch name
-        if !git2::Branch::name_is_valid(&name)? {
-            return Err(GitError::InvalidBranchName(name));
-        }
+            // Get HEAD commit
+            let head_commit = head_commit(repo)?;
 
-        // Check if branch already exists
-        if repo.find_branch(&name, git2::BranchType::Local).is_ok() {
-            return Err(GitError::BranchAlreadyExists(name));
-        }
+            // Create branch
+            let mut branch = repo.branch(&name, &head_commit, false)?;
 
-        // Get HEAD commit
-        let head_commit = head_commit(&repo)?;
+            // Optionally checkout the new branch
+            if checkout {
+                switch_or_delete_new_branch(repo, &name, &mut branch)?;
+            }
 
-        // Create branch
-        let mut branch = repo.branch(&name, &head_commit, false)?;
+            let commit = branch.get().peel_to_commit()?;
 
-        // Optionally checkout the new branch
-        if checkout {
-            switch_or_delete_new_branch(&repo, &name, &mut branch)?;
-        }
-
-        let commit = branch.get().peel_to_commit()?;
-
-        Ok(BranchInfo {
-            name: name.clone(),
-            is_head: checkout,
-            last_commit_oid: format!("{:.7}", commit.id()),
-            last_commit_message: decode(commit.summary_bytes().unwrap_or_default()),
-            is_merged: if checkout { None } else { Some(true) },
-            is_remote: false,
-            remote_name: None,
+            Ok(BranchInfo {
+                name: name.clone(),
+                is_head: checkout,
+                last_commit_oid: format!("{:.7}", commit.id()),
+                last_commit_message: decode(commit.summary_bytes().unwrap_or_default()),
+                is_merged: if checkout { None } else { Some(true) },
+                is_remote: false,
+                remote_name: None,
+            })
         })
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+        .await
 }
 
 /// Switch to an existing branch.
@@ -377,18 +370,11 @@ pub async fn checkout_branch(
     branch_name: String,
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            switch_to_local_branch(repo, &branch_name)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        switch_to_local_branch(&repo, &branch_name)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Delete `name` unless it is checked out or, without `force`, holds commits
@@ -556,17 +542,11 @@ pub async fn checkout_remote_branch(
     remote_branch: String,
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            checkout_remote_in_repo(repo, &remote_branch)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        checkout_remote_in_repo(&repo, &remote_branch)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 fn checkout_remote_in_repo(repo: &git2::Repository, remote_branch: &str) -> Result<(), GitError> {

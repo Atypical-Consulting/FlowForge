@@ -105,6 +105,14 @@ pub(crate) fn merge_message(repo: &git2::Repository) -> Option<String> {
         .filter(|m| !m.is_empty())
 }
 
+/// Taken by whatever rewrites the index or moves HEAD, see
+/// [`RepositoryState::with_index`]. Not reentrant.
+pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
+    static INDEX_LOCK: Mutex<()> = Mutex::new(());
+    // A panic in another command leaves nothing to repair here.
+    INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Application state holding the current repository path.
 ///
 /// CRITICAL: We store the PATH, not the Repository object.
@@ -269,21 +277,22 @@ impl RepositoryState {
     /// Every command that rewrites the index goes through here: two commands
     /// in parallel would each load the index, change it and write it back, and
     /// the slower one would erase what the faster one had just staged.
-    pub(crate) async fn with_index<T: Send + 'static>(
+    pub(crate) async fn with_index<T, E>(
         &self,
-        f: impl FnOnce(&git2::Repository) -> Result<T, GitError> + Send + 'static,
-    ) -> Result<T, GitError> {
-        static INDEX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+        f: impl FnOnce(&mut git2::Repository) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<GitError> + Send + 'static,
+    {
         let path = self
             .get_path()
             .await
             .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
         tokio::task::spawn_blocking(move || {
-            // A panic in another command leaves nothing to repair here.
-            let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let repo = git2::Repository::open(&path)?;
-            f(&repo)
+            let _guard = lock_index();
+            let mut repo = git2::Repository::open(&path).map_err(GitError::from)?;
+            f(&mut repo)
         })
         .await
         .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -401,7 +410,7 @@ mod index_lock_tests {
                         let mut index = repo.index()?;
                         index.add_path(Path::new(&name))?;
                         index.write()?;
-                        Ok(())
+                        Ok::<_, GitError>(())
                     })
                     .await
             }));
