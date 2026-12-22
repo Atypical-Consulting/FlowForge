@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::git::error::GitError;
 
@@ -205,10 +205,10 @@ fn run_debounce_loop(rx: Receiver<PathBuf>, delay: Duration, sink: BatchSink) {
 
 /// Start watching a repository directory for changes.
 /// Debounces events with 500ms delay as per PERF-05.
-pub fn start_watching(
+pub fn start_watching<R: Runtime>(
     state: &mut WatcherState,
     repo_path: PathBuf,
-    app_handle: AppHandle,
+    app_handle: AppHandle<R>,
 ) -> Result<(), GitError> {
     // Stop any existing watcher first
     stop_watching(state);
