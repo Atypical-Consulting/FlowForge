@@ -110,7 +110,8 @@ export function createMarkdownComponents(currentFilePath: string): Components {
       return (
         <div className="relative group my-3">
           <pre
-            className="bg-ctp-crust rounded-md p-4 overflow-x-auto text-sm"
+            // A fence without a language gets no hljs class: undo the inline style
+            className="bg-ctp-crust text-ctp-text rounded-md p-4 overflow-x-auto text-sm [&>code:not(.hljs)]:bg-transparent [&>code:not(.hljs)]:p-0 [&>code:not(.hljs)]:text-inherit [&>code:not(.hljs)]:text-sm"
             {...props}
           >
             {children}
