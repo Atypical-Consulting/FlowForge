@@ -160,3 +160,21 @@ test("a link to a heading of another document opens there", async ({
   await page.getByRole("link", { name: "jump" }).click();
   await expect(page.getByRole("heading", { name: "The end" })).toBeInViewport();
 });
+
+test("an image inside a sentence of a README stays in the line", async ({
+  app,
+  page,
+  repo,
+}) => {
+  const dot =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  repo.commit("icons", {
+    "README.md": `Click ![one](${dot}) or ![two](${dot})\n`,
+  });
+  await browseTo({ app, page }, repo, "README.md");
+
+  const box = async (name: string) =>
+    await page.getByRole("img", { name }).boundingBox();
+  await expect(page.getByRole("img", { name: "two" })).toBeVisible();
+  expect((await box("two"))?.y).toBe((await box("one"))?.y);
+});

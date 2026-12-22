@@ -167,7 +167,7 @@ export function MarkdownImage({
         width: cssSize(width),
         height: width ? "auto" : cssSize(height),
       }}
-      className="max-w-full rounded my-2"
+      className="inline-block max-w-full rounded my-2"
     />
   );
 }
