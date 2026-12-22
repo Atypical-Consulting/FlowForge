@@ -4,8 +4,8 @@ import type { RepoInsights, TimeRange } from "../types";
 
 interface Props {
   insights: RepoInsights | null;
-  /** Local branches with a commit inside the selected time range. */
-  branchCount: number;
+  /** Local branches with a commit in the time range; null until known. */
+  branchCount: number | null;
   timeRange: TimeRange;
   isLoading: boolean;
 }
@@ -50,7 +50,7 @@ export function RepoStatsCards({
     },
     {
       label: "Active Branches",
-      value: branchCount.toString(),
+      value: branchCount?.toString() ?? "\u2014",
       hint: `Local branches with a commit in the last ${timeRange} days (remote-tracking branches are not counted)`,
       icon: GitBranch,
       color: "text-ctp-green",

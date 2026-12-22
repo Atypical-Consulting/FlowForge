@@ -51,7 +51,9 @@ export function InsightsDashboardBlade() {
             {/* Row 1: Stats cards */}
             <RepoStatsCards
               insights={insights}
-              branchCount={countActiveBranches(branchHealth, timeRange)}
+              branchCount={
+                branchHealth && countActiveBranches(branchHealth, timeRange)
+              }
               timeRange={timeRange}
               isLoading={isLoading}
             />
@@ -83,14 +85,14 @@ export function InsightsDashboardBlade() {
               <DashboardCard
                 title="Branch Health"
                 icon={GitBranch}
-                isLoading={isLoading}
+                isLoading={!branchHealth && !branchHealthError}
               >
-                {branchHealthError && branchHealth.length === 0 ? (
+                {branchHealth ? (
+                  <BranchHealthOverview branches={branchHealth} />
+                ) : (
                   <p role="alert" className="text-xs text-ctp-red">
                     Could not read the branches: {branchHealthError}
                   </p>
-                ) : (
-                  <BranchHealthOverview branches={branchHealth} />
                 )}
               </DashboardCard>
             </div>
