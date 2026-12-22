@@ -23,41 +23,57 @@ export const createTagSlice: StateCreator<
   GitOpsMiddleware,
   [],
   TagSlice
-> = (set, get) => ({
-  tagList: [],
-  tagIsLoading: false,
-  tagsLoaded: false,
-  tagError: null,
+> = (set, get) => {
+  /** Whether the error is that of a load, and not of what the user did. */
+  let isLoadError = false;
 
-  loadTags: async () => {
-    set({ tagIsLoading: true, tagError: null }, undefined, "gitOps:tag/load");
-    const isSameRepository = trackRepository(get, "tags");
-    const result = await commands.listTags();
-    if (!isSameRepository()) return;
-    if (result.status === "ok") {
+  return {
+    tagList: [],
+    tagIsLoading: false,
+    tagsLoaded: false,
+    tagError: null,
+
+    loadTags: async () => {
+      // The list is refreshed at any time: that takes no other error away.
       set(
-        { tagList: result.data, tagIsLoading: false, tagsLoaded: true },
+        { tagIsLoading: true, tagError: isLoadError ? null : get().tagError },
         undefined,
-        "gitOps:tag/loadOk",
+        "gitOps:tag/load",
       );
-    } else {
+      isLoadError = false;
+      const isSameRepository = trackRepository(get, "tags");
+      const result = await commands.listTags();
+      if (!isSameRepository()) return;
+      if (result.status === "ok") {
+        set(
+          { tagList: result.data, tagIsLoading: false, tagsLoaded: true },
+          undefined,
+          "gitOps:tag/loadOk",
+        );
+      } else {
+        isLoadError = true;
+        set({ tagError: getErrorMessage(result.error), tagIsLoading: false });
+      }
+    },
+
+    deleteTag: async (name: string) => {
+      set(
+        { tagIsLoading: true, tagError: null },
+        undefined,
+        "gitOps:tag/delete",
+      );
+      const belongsElsewhere = trackFailure(get);
+      const result = await commands.deleteTag(name);
+      if (result.status === "ok") {
+        await get().loadTags();
+        return true;
+      }
+      if (belongsElsewhere(result.error)) return false;
       set({ tagError: getErrorMessage(result.error), tagIsLoading: false });
-    }
-  },
+      return false;
+    },
 
-  deleteTag: async (name: string) => {
-    set({ tagIsLoading: true, tagError: null }, undefined, "gitOps:tag/delete");
-    const belongsElsewhere = trackFailure(get);
-    const result = await commands.deleteTag(name);
-    if (result.status === "ok") {
-      await get().loadTags();
-      return true;
-    }
-    if (belongsElsewhere(result.error)) return false;
-    set({ tagError: getErrorMessage(result.error), tagIsLoading: false });
-    return false;
-  },
-
-  clearTagError: () =>
-    set({ tagError: null }, undefined, "gitOps:tag/clearError"),
-});
+    clearTagError: () =>
+      set({ tagError: null }, undefined, "gitOps:tag/clearError"),
+  };
+};
