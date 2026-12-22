@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use tauri::State;
 
+use crate::git::cli::download_missing_files;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -91,6 +92,7 @@ fn commit_details(repo: &git2::Repository, oid: &str) -> Result<CommitDetails, G
         .map_err(|e| GitError::OperationFailed(format!("Invalid OID: {}", e)))?;
 
     let commit = repo.find_commit(commit_oid)?;
+    download_missing_files(repo, commit_oid)?;
     let author = commit.author();
     let committer = commit.committer();
 
@@ -231,5 +233,24 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!((files[0].path.as_str(), files[0].status.as_str()), ("new.txt", "renamed"));
         assert_eq!((files[0].additions, files[0].deletions), (0, 0));
+    }
+
+    #[test]
+    fn a_partial_clone_downloads_the_files_of_the_commit_shown() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo};
+        let (dir, repo) = init_repo();
+        git(&repo, &["config", "uploadpack.allowFilter", "true"]);
+        let first = commit_file(&repo, "a.txt", "one\n", "one");
+        commit_file(&repo, "a.txt", "two\n", "two");
+        let parent = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().replace('\\', "/");
+        let url = format!("file:///{}", path.trim_start_matches('/'));
+        let clone = parent.path().join("clone");
+        git(&repo, &["clone", "--quiet", "--filter=blob:none", &url, clone.to_str().unwrap()]);
+
+        let clone = git2::Repository::open(clone).unwrap();
+        let details = commit_details(&clone, &first.to_string()).unwrap();
+
+        assert_eq!(details.files_changed[0].additions, 1);
     }
 }

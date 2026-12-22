@@ -3,6 +3,7 @@ use specta::Type;
 use tauri::State;
 
 use crate::git::branch::{checkout_tree_safe, switch_to_local_branch};
+use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -149,7 +150,13 @@ fn undo_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
                 return Err(e);
             }
             // Mixed: the index follows, working directory changes are kept.
-            repo.reset(commit.as_object(), git2::ResetType::Mixed, None)?;
+            if git_available() {
+                let target = target.to_string();
+                run_git(repo, &["reset", "--quiet", "--mixed", &target], &[], &[])
+                    .map_err(GitError::OperationFailed)?;
+            } else {
+                repo.reset(commit.as_object(), git2::ResetType::Mixed, None)?;
+            }
         }
     }
     Ok(())

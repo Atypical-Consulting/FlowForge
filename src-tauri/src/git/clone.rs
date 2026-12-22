@@ -6,10 +6,14 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use specta_typescript::Number;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 use tauri::ipc::Channel;
 
+use crate::git::cli::{git_available, git_command};
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
 use crate::git::remote::{PROGRESS_INTERVAL, at_most_every, transport_message};
@@ -176,8 +180,7 @@ static CLONE_RUN: AtomicU32 = AtomicU32::new(0);
 
 /// Stop the clone in progress; it then fails with "Clone cancelled".
 ///
-/// ponytail: only while objects are received, the bulk of the time. libgit2
-/// offers no way to interrupt a connection attempt or the final checkout.
+/// ponytail: libgit2 offers no way to interrupt a connection attempt.
 #[tauri::command]
 pub async fn cancel_clone() -> Result<(), GitError> {
     CLONE_RUN.fetch_add(1, Ordering::SeqCst);
@@ -229,39 +232,101 @@ fn clone_into(
     let mut fetch_options = git2::FetchOptions::new();
     fetch_options.remote_callbacks(callbacks);
 
-    // Configure checkout with progress callback
-    let mut checkout_builder = git2::build::CheckoutBuilder::new();
-    let progress_checkout = progress_channel.clone();
-
-    let mut due = at_most_every(PROGRESS_INTERVAL);
-    checkout_builder.progress(move |path, current, total| {
-        if !due() {
-            return;
-        }
-        let path_str = path
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
-
-        let _ = progress_checkout.send(CloneProgress::Checkout {
-            current: current as u32,
-            total: total as u32,
-            path: path_str,
-        });
-    });
-
     // Build and execute clone
     let mut builder = git2::build::RepoBuilder::new();
     builder.fetch_options(fetch_options);
-    builder.with_checkout(checkout_builder);
+    let with_git = git_available();
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    if with_git {
+        checkout.dry_run(); // not here, see below
+    } else {
+        let mut due = at_most_every(PROGRESS_INTERVAL);
+        let progress = progress_channel.clone();
+        checkout.progress(move |_, current, total| {
+            if due() {
+                let _ = progress.send(CloneProgress::Checkout {
+                    current: current as u32,
+                    total: total as u32,
+                    path: String::new(),
+                });
+            }
+        });
+    }
+    builder.with_checkout(checkout);
 
-    builder.clone(url, destination).map_err(|e| {
+    let cancelled_error = || GitError::OperationFailed("Clone cancelled".to_string());
+    let repo = builder.clone(url, destination).map_err(|e| {
         if cancelled() {
-            GitError::OperationFailed("Clone cancelled".to_string())
+            cancelled_error()
         } else {
             GitError::CloneFailed(transport_message(&e))
         }
     })?;
-    Ok(())
+    // An empty repository has nothing to write.
+    if !with_git || repo.head().is_err() {
+        return Ok(());
+    }
+    let written = checkout_with_git(destination, progress_channel, &cancelled);
+    if cancelled() {
+        drop(repo);
+        let _ = std::fs::remove_dir_all(destination);
+        return Err(cancelled_error());
+    }
+    // Everything was received: keep it, as git does.
+    written.map_err(|e| {
+        GitError::CloneFailed(format!(
+            "The repository was cloned to {}, but its files could not all be written: {e}",
+            destination.display()
+        ))
+    })
+}
+
+/// Write the files of a new clone. Git does it for its filters (Git LFS...).
+fn checkout_with_git(
+    destination: &Path,
+    progress: Channel<CloneProgress>,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
+    let mut child = git_command()
+        .args(["checkout", "--force", "--progress"])
+        .current_dir(destination)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let stderr = child.stderr.take();
+    // "Updating files:  45% (450/1000)", each over the previous one.
+    let reader = std::thread::spawn(move || {
+        let mut printed = Vec::new();
+        for part in stderr.into_iter().flat_map(|e| BufReader::new(e).split(b'\r')).flatten() {
+            for line in String::from_utf8_lossy(&part).lines() {
+                let counts = line.rsplit_once('(').and_then(|(_, rest)| rest.split_once(')'));
+                let counts = counts.and_then(|(counts, _)| counts.split_once('/'));
+                match counts.map(|(current, total)| (current.parse(), total.parse())) {
+                    Some((Ok(current), Ok(total))) => {
+                        let path = String::new();
+                        let _ = progress.send(CloneProgress::Checkout { current, total, path });
+                    }
+                    _ => printed.push(line.to_string()),
+                }
+            }
+        }
+        printed.join("\n")
+    });
+    let status = loop {
+        if cancelled() {
+            let _ = child.kill();
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    };
+    if status.success() || cancelled() {
+        return Ok(());
+    }
+    Err(reader.join().unwrap_or_default().trim().to_string())
 }
 
 #[cfg(test)]
@@ -339,5 +404,28 @@ mod tests {
         assert!(!destination.exists());
         clone(&url, false).unwrap();
         assert!(destination.join("a.txt").exists());
+        std::fs::remove_dir_all(&destination).unwrap();
+
+        // Cancelled once everything is received, while the files are written.
+        let received = || destination.join(".git/refs/remotes/origin/main").exists();
+        clone_into(&url, &destination, Channel::new(|_| Ok(())), received).unwrap_err();
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn cloned_files_are_written_the_way_git_writes_them() {
+        let (source, repo) = crate::gitflow::test_support::init_repo();
+        let commit = |name, text| {
+            crate::gitflow::test_support::commit_file(&repo, name, text, name);
+        };
+        commit("a.txt", "a\n");
+        commit(".gitattributes", "*.txt working-tree-encoding=UTF-16LE\n");
+        let parent = tempfile::tempdir().unwrap();
+        let destination = parent.path().join("clone");
+
+        let url = source.path().display().to_string();
+        clone_into(&url, &destination, Channel::new(|_| Ok(())), || false).unwrap();
+
+        assert_eq!(std::fs::read(destination.join("a.txt")).unwrap(), b"a\0\n\0");
     }
 }

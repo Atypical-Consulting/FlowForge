@@ -185,6 +185,8 @@ export function createRemoteInfo(overrides?: Partial<RemoteInfo>): RemoteInfo {
   return {
     name: "origin",
     url: "https://github.com/test/repo.git",
+    pullsHere: false,
+    pushesHere: false,
     ...overrides,
   };
 }

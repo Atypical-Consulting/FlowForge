@@ -3,6 +3,7 @@ use specta::Type;
 use specta_typescript::Number;
 use tauri::State;
 
+use crate::git::cli::run_git;
 use crate::git::error::GitError;
 use crate::git::history::decode;
 use crate::git::repository::RepositoryState;
@@ -120,6 +121,27 @@ fn validate_tag_name(name: &str) -> Result<(), GitError> {
     }
 }
 
+/// Create an annotated tag, signed when the user wants tags to be.
+pub(crate) fn create_annotated_tag(
+    repo: &git2::Repository,
+    name: &str,
+    target: &git2::Object<'_>,
+    tagger: &git2::Signature<'_>,
+    message: &str,
+) -> Result<git2::Oid, GitError> {
+    let config = repo.config()?.snapshot()?;
+    let signs = ["tag.gpgSign", "tag.forceSignAnnotated"]
+        .iter()
+        .any(|key| config.get_bool(key).unwrap_or(false));
+    if !signs {
+        return Ok(repo.tag(name, target, tagger, message, false)?);
+    }
+    let target = target.id().to_string();
+    run_git(repo, &["tag", "--sign", "--cleanup=verbatim", "--file=-", name, &target], &[], message.as_bytes())
+        .map_err(|printed| GitError::OperationFailed(format!("Git refused the tag: {printed}")))?;
+    Ok(repo.refname_to_id(&format!("refs/tags/{name}"))?)
+}
+
 /// Create a new tag.
 #[tauri::command]
 pub async fn create_tag(
@@ -163,7 +185,7 @@ pub async fn create_tag(
                     e.message()
                 ))
             })?;
-            let tag_oid = repo.tag(&name, target_obj, &sig, msg, false)?;
+            let tag_oid = create_annotated_tag(&repo, &name, target_obj, &sig, msg)?;
             let tagger_info = format!(
                 "{} <{}>",
                 sig.name().unwrap_or(""),
@@ -223,7 +245,7 @@ pub async fn delete_tag(name: String, state: State<'_, RepositoryState>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitflow::test_support::{init_repo};
+    use crate::gitflow::test_support::init_repo;
 
     #[test]
     fn tag_on_a_tree_does_not_hide_the_others() {
@@ -248,5 +270,28 @@ mod tests {
         assert!(validate_tag_name("v1.0").is_ok());
         let err = validate_tag_name("my tag").unwrap_err();
         assert!(err.to_string().contains("not a valid tag name"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn annotated_tags_are_signed_when_configured() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = init_repo();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let gpg = dir.path().join(".git/fake-gpg");
+        let script = "#!/bin/sh\ncat > /dev/null; echo '[GNUPG:] SIG_CREATED ' >&2; echo SIGNED\n";
+        std::fs::write(&gpg, script).unwrap();
+        std::fs::set_permissions(&gpg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut config = repo.config().unwrap();
+        config.set_bool("tag.gpgSign", true).unwrap();
+        config.set_str("gpg.program", gpg.to_str().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+
+        let oid = create_annotated_tag(&repo, "v1", head.as_object(), &sig, "# one").unwrap();
+
+        let tag = repo.find_tag(oid).unwrap();
+        assert_eq!(tag.target_id(), head.id());
+        let message = tag.message().unwrap().unwrap();
+        assert!(message.starts_with("# one") && message.contains("SIGNED"), "{message}");
     }
 }

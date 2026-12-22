@@ -65,7 +65,7 @@ pub fn is_change_event(kind: &EventKind) -> bool {
 /// reflogs, objects, lock files) and would emit spurious `repository-changed`
 /// events, so they are dropped. The exceptions are the files that carry a
 /// branch switch, creation or deletion — `HEAD`, `packed-refs` and anything
-/// under `refs/` — which the UI must pick up even when the change happened
+/// under `refs/` — and `config`, which the UI must pick up even when the change happened
 /// outside the app (e.g. `git checkout` from a terminal).
 pub fn is_relevant_path(path: &Path) -> bool {
     let components: Vec<&std::ffi::OsStr> = path.components().map(|c| c.as_os_str()).collect();
@@ -95,7 +95,8 @@ fn is_relevant_git_file(inside_git: &[&std::ffi::OsStr]) -> bool {
     }
 
     match first.to_str() {
-        Some("HEAD") | Some("packed-refs") => inside_git.len() == 1,
+        // `config` names the remotes and the upstream of each branch.
+        Some("HEAD" | "packed-refs" | "config") => inside_git.len() == 1,
         Some("refs") => true,
         _ => false,
     }
@@ -310,6 +311,7 @@ mod tests {
         assert!(is_relevant_path(&p("/repo/.git/refs/stash")));
         // `git pack-refs` / gc rewrite packed-refs
         assert!(is_relevant_path(&p("/repo/.git/packed-refs")));
+        assert!(is_relevant_path(&p("/repo/.git/config")));
     }
 
     #[test]
@@ -321,7 +323,7 @@ mod tests {
         assert!(!is_relevant_path(&p("/repo/.git/objects/ab/cdef")));
         assert!(!is_relevant_path(&p("/repo/.git/ORIG_HEAD")));
         assert!(!is_relevant_path(&p("/repo/.git/FETCH_HEAD")));
-        assert!(!is_relevant_path(&p("/repo/.git/config")));
+        assert!(!is_relevant_path(&p("/repo/.git/modules/sub/config")));
     }
 
     #[test]

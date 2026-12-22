@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
+use crate::git::branch::changed_paths;
+use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -46,7 +48,7 @@ pub async fn list_stashes(state: State<'_, RepositoryState>) -> Result<Vec<Stash
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
-fn save_stash(
+pub(crate) fn save_stash(
     repo: &mut git2::Repository,
     message: Option<&str>,
     include_untracked: bool,
@@ -58,6 +60,21 @@ fn save_stash(
         ))
     })?;
 
+    // Git has nothing to say about this one with --quiet.
+    crate::git::branch::head_commit(repo)?;
+    let message = message.unwrap_or("WIP");
+    if git_available() {
+        let last = |repo: &git2::Repository| repo.refname_to_id("refs/stash").ok();
+        let before = last(repo);
+        let mut args = vec!["stash", "push", "--quiet", "-m", message];
+        args.extend(include_untracked.then_some("--include-untracked"));
+        run_git(repo, &args, &[], &[]).map_err(GitError::OperationFailed)?;
+        return last(repo)
+            .filter(|oid| Some(*oid) != before)
+            .map(|oid| oid.to_string())
+            .ok_or(GitError::NothingToStash);
+    }
+
     let flags = if include_untracked {
         StashFlags::INCLUDE_UNTRACKED
     } else {
@@ -65,7 +82,7 @@ fn save_stash(
     };
 
     let oid = repo
-        .stash_save(&signature, message.unwrap_or("WIP"), Some(flags))
+        .stash_save(&signature, message, Some(flags))
         .map_err(|e| {
             if e.code() == git2::ErrorCode::NotFound {
                 GitError::NothingToStash
@@ -104,17 +121,53 @@ fn stash_index(repo: &mut git2::Repository, oid: &str) -> Result<usize, GitError
     found.ok_or_else(|| GitError::NotFound("This stash no longer exists".to_string()))
 }
 
-/// Apply the stash `oid` and, for a pop, drop it afterwards.
-///
-/// When applying leaves conflicts the stash is always kept: it is the only
-/// clean copy of the work until the user has resolved them. libgit2's own
-/// `stash_pop` drops it regardless, unlike `git stash pop`.
-fn restore_stash(
-    repo: &mut git2::Repository,
-    oid: &str,
-    drop_after: bool,
-) -> Result<(), GitError> {
-    let index = stash_index(repo, oid)?;
+fn also_changed(files: &str) -> GitError {
+    GitError::OperationFailed(format!(
+        "The stash changes files that you also changed: {files}. Commit or stash them first."
+    ))
+}
+
+/// `git stash apply`. Succeeds with conflicts in the index when there are some.
+fn apply_with_git(repo: &git2::Repository, oid: &str) -> Result<(), GitError> {
+    // Git finds out about these once the rest of the stash is applied.
+    let stash = repo.find_commit(git2::Oid::from_str(oid)?)?;
+    let workdir = repo.workdir().unwrap_or(repo.path());
+    let mut untracked_files = Vec::new();
+    if let Ok(untracked) = stash.parent(2) {
+        let diff = repo.diff_tree_to_tree(None, Some(&untracked.tree()?), None)?;
+        let tracked = stash.tree()?;
+        untracked_files.extend(changed_paths(&diff));
+        untracked_files.retain(|path| tracked.get_path(path).is_err());
+        let in_the_way: Vec<String> = untracked_files
+            .iter()
+            .filter(|path| workdir.join(path).symlink_metadata().is_ok())
+            .map(|path| path.display().to_string())
+            .collect();
+        if !in_the_way.is_empty() {
+            return Err(also_changed(&in_the_way.join(", ")));
+        }
+    }
+    let Err(printed) = run_git(repo, &["stash", "apply", "--quiet", oid], &[], &[]) else {
+        return Ok(());
+    };
+    if repo.index()?.has_conflicts() && !printed.contains("needs merge") {
+        return Ok(());
+    }
+    // Git restores these even when it refuses the rest. They would be in the
+    // way of the next attempt.
+    for path in &untracked_files {
+        let _ = std::fs::remove_file(workdir.join(path));
+    }
+    // The files are listed on lines of their own.
+    let files: Vec<&str> = printed.lines().filter_map(|line| line.strip_prefix('\t')).collect();
+    Err(if files.is_empty() {
+        GitError::OperationFailed(printed)
+    } else {
+        also_changed(&files.join(", "))
+    })
+}
+
+fn apply_with_libgit2(repo: &mut git2::Repository, index: usize) -> Result<(), GitError> {
     let mut in_the_way = std::collections::BTreeSet::new();
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout
@@ -127,15 +180,30 @@ fn restore_stash(
     opts.checkout_options(checkout);
     let applied = repo.stash_apply(index, Some(&mut opts));
     drop(opts);
-    if let Err(e) = applied {
-        return Err(if in_the_way.is_empty() {
+    applied.map_err(|e| {
+        if in_the_way.is_empty() {
             e.into()
         } else {
-            GitError::OperationFailed(format!(
-                "The stash changes files that you also changed: {}. Commit or stash them first.",
-                Vec::from_iter(in_the_way).join(", ")
-            ))
-        });
+            also_changed(&Vec::from_iter(in_the_way).join(", "))
+        }
+    })
+}
+
+/// Apply the stash `oid` and, for a pop, drop it afterwards.
+///
+/// When applying leaves conflicts the stash is always kept: it is the only
+/// clean copy of the work until the user has resolved them. libgit2's own
+/// `stash_pop` drops it regardless, unlike `git stash pop`.
+pub(crate) fn restore_stash(
+    repo: &mut git2::Repository,
+    oid: &str,
+    drop_after: bool,
+) -> Result<(), GitError> {
+    let index = stash_index(repo, oid)?;
+    if git_available() {
+        apply_with_git(repo, oid)?;
+    } else {
+        apply_with_libgit2(repo, index)?;
     }
 
     let conflicts = crate::git::commit::conflicted_paths(&repo.index()?)?;
@@ -186,7 +254,9 @@ pub async fn stash_drop(oid: String, state: State<'_, RepositoryState>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitflow::test_support::{commit_file, init_repo, read_file, write_file};
+    use crate::gitflow::test_support::{
+        commit_file, commit_filter, git, init_repo, read_file, write_file,
+    };
 
     #[test]
     fn pop_with_conflicts_keeps_the_stash() {
@@ -271,6 +341,67 @@ mod tests {
                 std::fs::remove_file(repo.workdir().unwrap().join(file)).unwrap();
             }
         }
+        restore_stash(&mut repo, &stash, true).unwrap();
+        assert_eq!(read_file(&repo, "new.txt"), "stashed\n");
+    }
+
+    #[test]
+    fn stashing_runs_the_filters_of_the_repository() {
+        let (_dir, mut repo) = init_repo();
+        commit_filter(&repo);
+        commit_file(&repo, "a.up", "one\n", "add a");
+        write_file(&repo, "a.up", "TWO\n");
+
+        let stash = save_stash(&mut repo, None, false).unwrap();
+
+        assert_eq!(git(&repo, &["show", "stash@{0}:a.up"]), "two");
+        assert_eq!(read_file(&repo, "a.up"), "ONE\n");
+        assert_eq!(git(&repo, &["status", "--short"]), "");
+        restore_stash(&mut repo, &stash, true).unwrap();
+        assert_eq!(read_file(&repo, "a.up"), "TWO\n");
+    }
+
+    #[test]
+    fn a_file_in_the_way_of_an_untracked_one_leaves_everything_alone() {
+        let (_dir, mut repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        write_file(&repo, "a.txt", "stashed\n");
+        write_file(&repo, "new.txt", "stashed\n");
+        let stash = save_stash(&mut repo, None, true).unwrap();
+        write_file(&repo, "new.txt", "mine\n");
+
+        let err = restore_stash(&mut repo, &stash, true).unwrap_err();
+
+        assert!(err.to_string().contains("new.txt"), "got: {err}");
+        assert_eq!(read_file(&repo, "a.txt"), "base\n");
+        assert_eq!(read_file(&repo, "new.txt"), "mine\n");
+    }
+
+    #[test]
+    fn stashing_before_the_first_commit_says_why_not() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut repo = git2::Repository::init(dir.path()).unwrap();
+        repo.config().unwrap().set_str("user.name", "Test").unwrap();
+        repo.config().unwrap().set_str("user.email", "test@example.com").unwrap();
+        write_file(&repo, "a.txt", "a\n");
+        let err = save_stash(&mut repo, None, true).unwrap_err();
+        assert!(matches!(err, GitError::EmptyRepository), "{err:?}");
+    }
+
+    #[test]
+    fn a_refused_stash_restores_nothing() {
+        let (dir, mut repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        write_file(&repo, "a.txt", "stashed\n");
+        write_file(&repo, "new.txt", "stashed\n");
+        let stash = save_stash(&mut repo, None, true).unwrap();
+        write_file(&repo, "a.txt", "mine\n");
+
+        let err = restore_stash(&mut repo, &stash, true).unwrap_err();
+        assert!(err.to_string().contains("a.txt"), "got: {err}");
+        assert!(!dir.path().join("new.txt").exists());
+
+        write_file(&repo, "a.txt", "base\n");
         restore_stash(&mut repo, &stash, true).unwrap();
         assert_eq!(read_file(&repo, "new.txt"), "stashed\n");
     }
