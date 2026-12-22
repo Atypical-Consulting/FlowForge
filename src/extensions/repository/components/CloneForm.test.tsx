@@ -29,4 +29,14 @@ describe("CloneForm", () => {
       await screen.findByDisplayValue("/home/me/repo/app"),
     ).toBeInTheDocument();
   });
+
+  it("clones into a new folder inside the one that was picked", async () => {
+    vi.mocked(open).mockResolvedValue("/work");
+    render(<CloneForm />);
+    fireEvent.click(screen.getAllByRole("button")[0]);
+    expect(await screen.findByDisplayValue("/work")).toBeInTheDocument();
+
+    typeUrl("https://example.test/team/app.git");
+    expect(await screen.findByDisplayValue("/work/app")).toBeInTheDocument();
+  });
 });

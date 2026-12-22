@@ -52,9 +52,8 @@ interface CloneFormProps {
 
 export function CloneForm({ onCancel }: CloneFormProps) {
   const [url, setUrl] = useState("");
-  const [destination, setDestination] = useState("");
   const [defaultParent, setDefaultParent] = useState("");
-  const [userOverrodeDestination, setUserOverrodeDestination] = useState(false);
+  const [pickedParent, setPickedParent] = useState<string | null>(null);
   const {
     cloneIsCloning: isCloning,
     cloneProgress: progress,
@@ -73,15 +72,10 @@ export function CloneForm({ onCancel }: CloneFormProps) {
       .catch((e) => console.error("Failed to find the home folder:", e));
   }, []);
 
-  // Auto-set destination based on URL (unless user manually chose a folder)
-  useEffect(() => {
-    if (userOverrodeDestination) return;
-
-    const repoName = extractRepoName(url);
-    setDestination(
-      repoName && defaultParent ? joinPath(defaultParent, repoName) : "",
-    );
-  }, [url, userOverrodeDestination, defaultParent]);
+  // The clone gets its own folder inside the chosen (or default) one
+  const repoName = extractRepoName(url);
+  const parent = pickedParent ?? (repoName ? defaultParent : "");
+  const destination = parent && repoName ? joinPath(parent, repoName) : parent;
 
   const cloneMutation = useMutation({
     mutationFn: async () => {
@@ -129,8 +123,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
       });
 
       if (selected && typeof selected === "string") {
-        setDestination(selected);
-        setUserOverrodeDestination(true);
+        setPickedParent(selected);
       }
     } catch (e) {
       console.error("Failed to open folder picker:", e);
@@ -151,7 +144,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
     (url.startsWith("http://") ||
       url.startsWith("https://") ||
       url.startsWith("git@"));
-  const canClone = isValidUrl && destination.trim().length > 0 && !isCloning;
+  const canClone = isValidUrl && !!repoName && !!parent && !isCloning;
 
   // Show progress view only while actively cloning (not after finished)
   if (isCloning) {
@@ -173,6 +166,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
           <button
             type="button"
             onClick={handleCancel}
+            aria-label="Close"
             className="p-1 hover:bg-ctp-surface0 rounded"
           >
             <X className="w-4 h-4 text-ctp-overlay1" />
@@ -216,7 +210,11 @@ export function CloneForm({ onCancel }: CloneFormProps) {
               "rounded focus:outline-none text-ctp-text placeholder:text-ctp-overlay0",
             )}
           />
-          <Button variant="outline" onClick={handleBrowse}>
+          <Button
+            variant="outline"
+            onClick={handleBrowse}
+            aria-label="Choose folder"
+          >
             <FolderOpen className="w-4 h-4" />
           </Button>
         </div>
