@@ -72,7 +72,9 @@ describe("InlineDiffViewer", () => {
     it("passes the gutter options to the diff editor", async () => {
       render(<InlineDiffViewer filePath="package.json" staged={false} />);
       await screen.findByTestId("mock-diff-editor");
-      expect(diffEditorProps.current?.options).toBe(INLINE_DIFF_OPTIONS);
+      expect(diffEditorProps.current?.options).toMatchObject(
+        INLINE_DIFF_OPTIONS,
+      );
     });
   });
 

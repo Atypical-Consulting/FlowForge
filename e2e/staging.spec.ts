@@ -22,3 +22,10 @@ test("leaves the diff views without an editor error", async ({
   await expect(page.locator(".monaco-diff-editor")).toHaveCount(0);
   // `app` fails the test if anything was logged as an error.
 });
+
+test("shows a change of indentation", async ({ app, page, repo }) => {
+  repo.write("src/app.ts", "  export const a = 1;\nexport const b = 2;\n");
+  await app.open(repo);
+  await page.getByText("app.ts").first().click();
+  await expect(page.locator(".line-insert").first()).toBeVisible();
+});
