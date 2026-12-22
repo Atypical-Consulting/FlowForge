@@ -113,4 +113,31 @@ describe("InitRepoForm", () => {
       ".gitignore",
     ]);
   });
+
+  it("loads a template that the preview has not loaded yet", async () => {
+    useInitRepoStore.setState({ templateContents: {}, readmeEnabled: false });
+    mockCommands.getGitignoreTemplate.mockResolvedValue(
+      ok({ name: "Node", content: "node_modules/", source: "bundled" }),
+    );
+    render(<InitRepoForm onComplete={vi.fn()} />);
+    initialize();
+
+    await waitFor(() => expect(mockCommands.writeInitFiles).toHaveBeenCalled());
+    expect(mockCommands.writeInitFiles.mock.calls[0][1][0].content).toContain(
+      "node_modules/",
+    );
+  });
+
+  it("does not initialize without a template it cannot load", async () => {
+    useInitRepoStore.setState({ templateContents: {} });
+    mockCommands.getGitignoreTemplate.mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "Template not found" },
+    });
+    render(<InitRepoForm onComplete={vi.fn()} />);
+    initialize();
+
+    expect(await screen.findByText(/Template not found/)).toBeInTheDocument();
+    expect(mockCommands.gitInit).not.toHaveBeenCalled();
+  });
 });

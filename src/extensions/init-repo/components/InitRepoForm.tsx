@@ -13,7 +13,10 @@ import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
 import { getErrorMessage } from "../../../core/lib/errors";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
-import { composeGitignore } from "../lib/gitignoreComposer";
+import {
+  composeGitignore,
+  type TemplateSection,
+} from "../lib/gitignoreComposer";
 import { useInitRepoStore } from "../store";
 import { ProjectDetectionBanner } from "./ProjectDetectionBanner";
 import { TemplateChips } from "./TemplateChips";
@@ -48,6 +51,23 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
     store.setInitError(null);
 
     try {
+      // The preview may still be loading a template, or have failed to
+      const templates: TemplateSection[] = [];
+      for (const name of store.selectedTemplates) {
+        let content = store.templateContents[name];
+        if (!content) {
+          const result = await commands.getGitignoreTemplate(name);
+          if (result.status === "error") {
+            store.setInitError(
+              `Could not load the ${name} template: ${getErrorMessage(result.error)}`,
+            );
+            return;
+          }
+          content = result.data.content;
+        }
+        templates.push({ name, content });
+      }
+
       // Step 1: git init
       const initResult = await commands.gitInit(
         store.directoryPath,
@@ -61,14 +81,11 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
       // Step 2: Compose the files to write
       const files: Array<{ filename: string; content: string }> = [];
 
-      if (store.selectedTemplates.length > 0) {
-        const composed = composeGitignore(
-          store.selectedTemplates.map((name) => ({
-            name,
-            content: store.templateContents[name] || "",
-          })),
-        );
-        files.push({ filename: ".gitignore", content: composed });
+      if (templates.length > 0) {
+        files.push({
+          filename: ".gitignore",
+          content: composeGitignore(templates),
+        });
       }
 
       if (store.readmeEnabled) {
