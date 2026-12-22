@@ -1,5 +1,12 @@
 import { expect, test } from "./fixtures";
 
+/**
+ * The app reads the platform from the user agent, which is Windows in the
+ * chromium project whatever the host: "ControlOrMeta" follows the host.
+ */
+const mod = () =>
+  test.info().project.use.userAgent?.includes("Mac") ? "Meta" : "Control";
+
 test("a status refresh does not restart the repository's extensions", async ({
   app,
   repo,
@@ -42,14 +49,14 @@ test("Open and Clone Repository work while a repository is open", async ({
   other.commit("feat: other", { "a.txt": "a\n" });
   await app.open(repo);
 
-  await page.keyboard.press("ControlOrMeta+Shift+o");
+  await page.keyboard.press(`${mod()}+Shift+o`);
   const clone = page.getByRole("dialog", { name: "Clone Repository" });
   await expect(clone.getByLabel("Repository URL")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(clone).toBeHidden();
 
   app.dialogAnswers.push(app.home);
-  await page.keyboard.press("ControlOrMeta+o");
+  await page.keyboard.press(`${mod()}+o`);
   await expect(page.getByText(/is not a Git repository/)).toBeVisible();
 
   app.dialogAnswers.push(other.path);
@@ -64,10 +71,10 @@ test("Open Repository works from a blade shown over the welcome page", async ({
   page,
 }) => {
   await app.launch();
-  await page.keyboard.press("ControlOrMeta+,");
+  await page.keyboard.press(`${mod()}+,`);
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
   app.dialogAnswers.push(repo.path);
-  await page.keyboard.press("ControlOrMeta+o");
+  await page.keyboard.press(`${mod()}+o`);
   await expect(page.getByLabel("Repository: repo")).toBeVisible();
   await expect(page.getByRole("tab", { name: "General" })).toBeHidden();
 });
@@ -102,7 +109,7 @@ test("the layout survives a restart, a drag and focus mode", async ({
   await page.mouse.move(2, 400, { steps: 5 });
   await page.mouse.up();
   await expect.poll(width).toBe(0);
-  await page.keyboard.press("ControlOrMeta+\\");
+  await page.keyboard.press(`${mod()}+\\`);
   await expect.poll(width).toBe(compose);
 
   await layout("Focus");
@@ -142,13 +149,13 @@ test("switching repository keeps the branch that is checked out there", async ({
   await app.open(repo);
 
   app.dialogAnswers.push(other.path);
-  await page.keyboard.press("ControlOrMeta+o");
+  await page.keyboard.press(`${mod()}+o`);
   await expect(page.getByLabel("Repository: other")).toBeVisible();
 
   // Another branch was checked out in the meantime, outside the app.
   repo.git("checkout", "-q", "-b", "side");
   app.dialogAnswers.push(repo.path);
-  await page.keyboard.press("ControlOrMeta+o");
+  await page.keyboard.press(`${mod()}+o`);
   await expect(page.getByText("Switched to repo")).toBeVisible();
   await expect(page.getByLabel("Branch: side")).toBeVisible();
   expect(repo.git("branch", "--show-current").trim()).toBe("side");
@@ -160,7 +167,7 @@ test("navigation survives closing a repository with a commit message in progress
   page,
 }) => {
   await app.open(repo);
-  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.press(`${mod()}+k`);
   await page.getByPlaceholder(/command/i).fill("Conventional Commit");
   await page.keyboard.press("Enter");
   await page
@@ -170,7 +177,7 @@ test("navigation survives closing a repository with a commit message in progress
   await page.getByRole("menuitem", { name: "File" }).click();
   await page.getByRole("menuitem", { name: "Close Repository" }).click();
   await expect(page.getByText("Welcome to FlowForge")).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+,");
+  await page.keyboard.press(`${mod()}+,`);
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
 });
 
@@ -189,9 +196,9 @@ test("a repository opens in the default view, every time", async ({
   await expect(history).toBeVisible();
 
   app.dialogAnswers.push(other.path);
-  await page.keyboard.press("ControlOrMeta+1");
+  await page.keyboard.press(`${mod()}+1`);
   await expect(history).toBeHidden();
-  await page.keyboard.press("ControlOrMeta+o");
+  await page.keyboard.press(`${mod()}+o`);
   await expect(page.getByLabel("Repository: other")).toBeVisible();
   await expect(history).toBeVisible();
 });
