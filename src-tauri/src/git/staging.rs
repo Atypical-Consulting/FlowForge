@@ -542,7 +542,7 @@ fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
 }
 
 /// Stage `paths` with a single write of the index.
-fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
+pub(crate) fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
     let mut index = repo.index()?;
     let mut filtered = Vec::new();
     for path in paths.iter().map(AsRef::as_ref) {
@@ -574,7 +574,7 @@ pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Resu
 ///
 /// Not `reset_default`, which reads its paths as glob patterns: `[id].tsx`
 /// would leave that very file alone and reset `i.tsx` instead.
-fn unstage_paths<P: AsRef<str>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
+pub(crate) fn unstage_paths<P: AsRef<str>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
     let head_tree = head_tree(repo)?;
     let mut index = repo.index()?;
     for path in paths {
@@ -634,7 +634,7 @@ pub async fn unstage_files(
         .await
 }
 
-fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+pub(crate) fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
     use git2::Status;
     let in_workdir = Status::WT_NEW
         | Status::WT_MODIFIED
@@ -663,7 +663,7 @@ pub async fn stage_all(state: State<'_, RepositoryState>) -> Result<(), GitError
 
 /// Reset the index to HEAD and touch nothing else. `Repository::reset` would
 /// also drop MERGE_HEAD, turning the merge in progress into an ordinary commit.
-fn unstage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+pub(crate) fn unstage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
     let head_tree = head_tree(repo)?;
     if let Some(tree) = &head_tree
         && git_available()

@@ -48,7 +48,7 @@ pub async fn list_stashes(state: State<'_, RepositoryState>) -> Result<Vec<Stash
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
-fn save_stash(
+pub(crate) fn save_stash(
     repo: &mut git2::Repository,
     message: Option<&str>,
     include_untracked: bool,
@@ -194,7 +194,7 @@ fn apply_with_libgit2(repo: &mut git2::Repository, index: usize) -> Result<(), G
 /// When applying leaves conflicts the stash is always kept: it is the only
 /// clean copy of the work until the user has resolved them. libgit2's own
 /// `stash_pop` drops it regardless, unlike `git stash pop`.
-fn restore_stash(
+pub(crate) fn restore_stash(
     repo: &mut git2::Repository,
     oid: &str,
     drop_after: bool,

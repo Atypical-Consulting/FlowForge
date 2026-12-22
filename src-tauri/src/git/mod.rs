@@ -29,3 +29,5 @@ pub mod worktree;
 
 pub use repository::RepositoryState;
 pub use watcher::WatcherState;
+#[cfg(test)]
+mod random_tests;
