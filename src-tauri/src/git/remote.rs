@@ -169,6 +169,21 @@ fn count_new_commits(
     Ok(walk.count() as u32)
 }
 
+/// Ask the server whether `branch_name` exists there.
+fn remote_has_branch(
+    remote: &mut git2::Remote<'_>,
+    branch_name: &str,
+) -> Result<bool, GitError> {
+    let mut callbacks = git2::RemoteCallbacks::new();
+    callbacks.credentials(create_credentials_callback());
+    let connection = remote
+        .connect_auth(git2::Direction::Fetch, Some(callbacks), None)
+        .map_err(map_transport_error)?;
+    let refname = format!("refs/heads/{}", branch_name);
+    let heads = connection.list().map_err(map_transport_error)?;
+    Ok(heads.iter().any(|head| head.name() == refname))
+}
+
 /// Push the current branch to `remote_name`.
 ///
 /// Reports the number of commits sent (ahead count before the push), sets the
@@ -216,7 +231,12 @@ pub fn push_branch(
         )?,
     };
 
-    if has_upstream && remote_oid == Some(local_oid) {
+    // The tracking ref may be stale: a branch deleted on the server (typically
+    // after its pull request was merged) has to be pushed again.
+    if has_upstream
+        && remote_oid == Some(local_oid)
+        && remote_has_branch(&mut remote_obj, &branch_name)?
+    {
         return Ok(SyncResult {
             success: true,
             message: format!(
@@ -914,5 +934,20 @@ mod tests {
 
         assert_eq!(result.commits_transferred, 1);
         assert_eq!(work_file(&fx, "a.txt"), "remote");
+    }
+
+    #[test]
+    fn push_recreates_a_branch_deleted_on_the_server() {
+        let fx = fixture();
+        let server = git2::Repository::open(&fx.bare).unwrap();
+        server.find_reference("refs/heads/main").unwrap().delete().unwrap();
+
+        let result = push_branch(&fx.work, "origin", noop_sink()).unwrap();
+
+        assert!(!result.up_to_date);
+        assert_eq!(
+            server.refname_to_id("refs/heads/main").ok(),
+            fx.work.head().unwrap().target()
+        );
     }
 }
