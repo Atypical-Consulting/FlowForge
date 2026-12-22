@@ -4,6 +4,7 @@ import type { BranchInfo, GitError } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 // Merge workflow moved to src/machines/merge/
@@ -79,7 +80,9 @@ export const createBranchSlice: StateCreator<
         undefined,
         "gitOps:branch/load",
       );
+      const isSameRepository = trackRepository(get);
       const result = await commands.listBranches();
+      if (!isSameRepository()) return;
       if (result.status === "ok") {
         set(
           { branchList: result.data, branchIsLoading: false },
@@ -100,7 +103,9 @@ export const createBranchSlice: StateCreator<
         undefined,
         "gitOps:branch/loadAll",
       );
+      const isSameRepository = trackRepository(get);
       const result = await commands.listAllBranches(includeRemote);
+      if (!isSameRepository()) return;
       if (result.status === "ok") {
         set(
           { branchAllList: result.data, branchIsLoading: false },

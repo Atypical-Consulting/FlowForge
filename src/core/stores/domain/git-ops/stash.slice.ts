@@ -3,6 +3,7 @@ import type { StashEntry } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface StashSlice {
@@ -56,7 +57,9 @@ export const createStashSlice: StateCreator<
         undefined,
         "gitOps:stash/load",
       );
+      const isSameRepository = trackRepository(get);
       const result = await commands.listStashes();
+      if (!isSameRepository()) return;
       if (result.status === "ok") {
         set(
           { stashList: result.data, stashIsLoading: false },

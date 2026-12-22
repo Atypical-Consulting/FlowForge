@@ -95,3 +95,51 @@ it("forgets cached history when a repository is opened after closing another", a
   await store().openRepository("/b");
   expect(queryClient.getQueryData(["commitHistory"])).toBeUndefined();
 });
+
+/** Answers of the backend that arrive only when `release` is called. */
+function holdBack() {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  return { gate, release };
+}
+
+it("ignores lists of the old repository that arrive after the switch", async () => {
+  backendHolds("a");
+  await store().openRepository("/a");
+  const { gate, release } = holdBack();
+  for (const name of [
+    "listBranches",
+    "listAllBranches",
+    "listTags",
+    "listStashes",
+    "listWorktrees",
+  ] as const) {
+    const late = mockCommands[name]();
+    mockCommands[name].mockImplementationOnce(() => gate.then(() => late));
+  }
+  const loading = loadAll();
+
+  backendHolds("b");
+  await store().openRepository("/b");
+  await vi.waitFor(() => expect(shown()).toEqual(Array(5).fill("b")));
+  release();
+  await loading;
+
+  expect(shown()).toEqual(Array(5).fill("b"));
+});
+
+it("does not reopen a closed repository when its status arrives late", async () => {
+  await store().openRepository("/a");
+  const { gate, release } = holdBack();
+  mockCommands.getRepositoryStatus.mockImplementation(async () => {
+    await gate;
+    return ok(createRepoStatus({ repoPath: "/a", isDirty: true }));
+  });
+  const refreshing = store().refreshRepoStatus();
+  await store().closeRepository();
+  release();
+  await refreshing;
+  expect(store().repoStatus).toBeNull();
+});

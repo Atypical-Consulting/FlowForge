@@ -120,6 +120,7 @@ export const createRepositorySlice: StateCreator<
 
     try {
       const result = await commands.getRepositoryStatus();
+      if (get().repoStatus?.repoPath !== repoStatus.repoPath) return;
       // Refreshed on every file change: keep the object when nothing moved, so
       // its many subscribers do not re-run for nothing.
       if (

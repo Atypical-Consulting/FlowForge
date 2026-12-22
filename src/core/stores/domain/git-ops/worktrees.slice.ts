@@ -4,6 +4,7 @@ import type { CreateWorktreeOptions, WorktreeInfo } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface WorktreeSlice {
@@ -44,7 +45,9 @@ export const createWorktreeSlice: StateCreator<
       undefined,
       "gitOps:worktree/load",
     );
+    const isSameRepository = trackRepository(get);
     const result = await commands.listWorktrees();
+    if (!isSameRepository()) return;
     if (result.status === "ok") {
       set(
         { worktreeList: result.data, worktreeIsLoading: false },
