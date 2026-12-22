@@ -71,6 +71,16 @@ describe("CommitActivityChart", () => {
     expect(screen.getByText("Sep 2")).toBeInTheDocument();
   });
 
+  it("keeps the place of the days without commits", () => {
+    const data = [
+      { date: "2026-09-02", count: 14 },
+      { date: "2026-09-05", count: 1 },
+    ];
+    render(<CommitActivityChart data={data} />);
+
+    expect(screen.getByText("Sep 3")).toBeInTheDocument();
+  });
+
   it("does not render the empty state when data is present", () => {
     render(<CommitActivityChart data={today} />);
 
