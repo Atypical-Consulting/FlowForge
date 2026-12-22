@@ -126,6 +126,34 @@ pub async fn get_conflict_content(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result<(), GitError> {
+    // The index is what tells whether there is a conflict, whichever command
+    // caused it: merge, any kind of rebase, cherry-pick, revert, stash pop...
+    let index = repo.index()?;
+    index
+        .conflict_get(Path::new(path))
+        .map_err(|_| GitError::FileNotConflicted(path.to_string()))?;
+    drop(index);
+
+    // Write resolved content to the working directory file
+    let file_path = repo.workdir().unwrap_or(repo.path()).join(path);
+    if let Some(parent) = file_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            GitError::OperationFailed(format!("Failed to create directories: {}", e))
+        })?;
+    }
+    std::fs::write(&file_path, content).map_err(|e| {
+        GitError::OperationFailed(format!("Failed to write resolved file: {}", e))
+    })?;
+
+    // Stage the file — this clears the conflict entry from the index
+    let mut index = repo.index()?;
+    index.add_path(Path::new(path))?;
+    index.write()?;
+
+    Ok(())
+}
+
 /// Write resolved content to a conflicted file, stage it, and clear the conflict.
 ///
 /// Writes the resolved content to the working directory file, then stages it
@@ -137,46 +165,32 @@ pub async fn resolve_conflict_file(
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
     state
-        .with_index(move |repo| {
-            // Verify the repo is in a conflict-bearing state. git produces conflicted
-            // index entries not only during a merge but also during rebase, cherry-pick,
-            // and revert — all of these are valid contexts in which to resolve a file.
-            if !matches!(
-                repo.state(),
-                git2::RepositoryState::Merge
-                    | git2::RepositoryState::RebaseMerge
-                    | git2::RepositoryState::CherryPick
-                    | git2::RepositoryState::CherryPickSequence
-                    | git2::RepositoryState::Revert
-                    | git2::RepositoryState::RevertSequence
-            ) {
-                return Err(GitError::NoMergeInProgress);
-            }
-
-            // Verify the file is actually conflicted
-            let index = repo.index()?;
-            index
-                .conflict_get(Path::new(&path))
-                .map_err(|_| GitError::FileNotConflicted(path.clone()))?;
-            drop(index);
-
-            // Write resolved content to the working directory file
-            let file_path = repo.workdir().unwrap_or(repo.path()).join(&path);
-            if let Some(parent) = file_path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    GitError::OperationFailed(format!("Failed to create directories: {}", e))
-                })?;
-            }
-            std::fs::write(&file_path, &content).map_err(|e| {
-                GitError::OperationFailed(format!("Failed to write resolved file: {}", e))
-            })?;
-
-            // Stage the file — this clears the conflict entry from the index
-            let mut index = repo.index()?;
-            index.add_path(Path::new(&path))?;
-            index.write()?;
-
-            Ok(())
-        })
+        .with_index(move |repo| resolve_in_repo(repo, &path, &content))
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gitflow::test_support::{
+        commit_file, init_repo, read_file, write_file,
+    };
+
+    #[test]
+    fn a_conflict_left_by_stash_pop_can_be_resolved() {
+        let (_dir, mut repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        write_file(&repo, "a.txt", "stashed\n");
+        let sig = repo.signature().unwrap();
+        repo.stash_save(&sig, "wip", None).unwrap();
+        commit_file(&repo, "a.txt", "ours\n", "ours");
+        repo.stash_apply(0, None).unwrap();
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
+
+        resolve_in_repo(&repo, "a.txt", "resolved\n").unwrap();
+        assert!(!repo.index().unwrap().has_conflicts());
+        assert_eq!(read_file(&repo, "a.txt"), "resolved\n");
+        let err = resolve_in_repo(&repo, "a.txt", "again\n").unwrap_err();
+        assert!(matches!(err, GitError::FileNotConflicted(_)), "got {err:?}");
+    }
 }
