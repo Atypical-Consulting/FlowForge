@@ -70,3 +70,20 @@ it("is where it was once shown again, though the browser forgot", async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+it("lets the age of a commit grow while the table stays open", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+  const commit = createCommitSummary({ oid: "a", timestampMs: Date.now() });
+  mockCommands.getCommitGraph.mockResolvedValue(
+    ok(createCommitGraph({ commits: [commit], total: 1, version: "2" })),
+  );
+  useGitOpsStore.setState({ repoStatus: createRepoStatus() });
+  render(<HistoryTable />);
+  expect(await screen.findByText("just now")).toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+  expect(screen.getByText("5m ago")).toBeInTheDocument();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});

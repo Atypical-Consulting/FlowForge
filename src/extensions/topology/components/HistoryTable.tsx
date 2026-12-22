@@ -27,6 +27,7 @@ import { BladeContentError } from "../../../core/blades/_shared/BladeContentErro
 import { EmptyState } from "../../../core/components/ui/EmptyState";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useCommitGraph } from "../../../core/hooks/useCommitGraph";
+import { useMinute } from "../../../core/hooks/useMinute";
 import { classifyBranch } from "../../../core/lib/branchClassifier";
 import { getErrorMessage } from "../../../core/lib/errors";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
@@ -49,6 +50,7 @@ import {
   ROW_HEIGHT,
   usualLaneCount,
 } from "../lib/columns";
+import { shortDate } from "../lib/commitDate";
 import {
   DEVELOP_COLOR,
   type GraphLayout,
@@ -90,6 +92,7 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
   );
   const updateSetting = usePreferencesStore((s) => s.updateSetting);
   useCommitGraph(scope);
+  useMinute();
 
   const loaded = useGitOpsStore((s) => s.graphCommits);
   const heads = useGitOpsStore((s) => s.graphHeads);
@@ -650,6 +653,7 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
                     <CommitRow
                       key={commit.oid}
                       commit={commit}
+                      date={shortDate(commit.timestampMs)}
                       index={at + lead}
                       graphRow={hasGraph ? layout.rows[at] : undefined}
                       graphColors={layout.colors}

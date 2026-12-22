@@ -1,5 +1,6 @@
 import { Folder, Pin, Terminal, X } from "lucide-react";
 import { Button } from "../../../core/components/ui/button";
+import { useMinute } from "../../../core/hooks/useMinute";
 import type { RecentRepo } from "../../../core/hooks/useRecentRepos";
 import type { RepoHealthStatus } from "../hooks/useRepoHealth";
 import { HealthDot } from "./HealthDot";
@@ -41,6 +42,7 @@ export function RepoCard({
   onTogglePin,
   onOpenInTerminal,
 }: RepoCardProps) {
+  useMinute();
   return (
     <div
       className={`group flex items-center pr-3 rounded-lg hover:bg-ctp-surface0/50 transition-colors ${
