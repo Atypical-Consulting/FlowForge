@@ -1,11 +1,13 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
+import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { useGitOpsStore } from "../../core/stores/domain/git-ops";
 
 const mockCommands = vi.hoisted(() => ({
   isGitRepository: vi.fn(),
   openRepository: vi.fn(),
+  getRepositoryStatus: vi.fn(),
 }));
 
 vi.mock("../../bindings", () => ({ commands: mockCommands }));
@@ -49,5 +51,18 @@ describe("repository extension, with a repository open", () => {
     expect(
       getNavigationActor().getSnapshot().context.bladeStack.at(-1)?.title,
     ).toBe("Clone Repository");
+  });
+
+  it("refreshes the status and header from the Refresh All button", async () => {
+    mockCommands.getRepositoryStatus.mockResolvedValue({
+      status: "ok",
+      data: { repoPath: "/a", branchName: "moved" },
+    });
+    await useToolbarRegistry
+      .getState()
+      .get("ext:repository:refresh-all")
+      ?.execute();
+
+    expect(useGitOpsStore.getState().repoStatus?.branchName).toBe("moved");
   });
 });
