@@ -42,7 +42,6 @@ export function BranchList({
     setScope,
     scopes,
     repoPath,
-    isLoading,
     error,
   } = useBranchScopes();
 
@@ -303,7 +302,6 @@ export function BranchList({
                   onDelete={() => handleDelete(branch.name)}
                   onMerge={() => handleMerge(branch.name)}
                   onTogglePin={() => handleTogglePin(branch.name)}
-                  disabled={isLoading}
                 />
               ))}
             </div>
@@ -339,7 +337,6 @@ export function BranchList({
                 onDelete={() => handleDelete(branch.name)}
                 onMerge={() => handleMerge(branch.name)}
                 onTogglePin={() => handleTogglePin(branch.name)}
-                disabled={isLoading}
               />
             </div>
           </div>

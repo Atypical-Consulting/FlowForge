@@ -236,7 +236,7 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowStartDialog("feature")}
-          disabled={!status.canStartFeature || isLoading}
+          disabled={!status.canStartFeature || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={
             !status.canStartFeature
@@ -251,7 +251,7 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowStartDialog("release")}
-          disabled={!status.canStartRelease || isLoading}
+          disabled={!status.canStartRelease || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={
             !status.canStartRelease
@@ -266,7 +266,7 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowStartDialog("hotfix")}
-          disabled={!status.canStartHotfix || isLoading}
+          disabled={!status.canStartHotfix || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={
             !status.canStartHotfix
@@ -288,7 +288,7 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowFinishDialog("feature")}
-          disabled={!status.canFinishFeature || isLoading}
+          disabled={!status.canFinishFeature || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           <Square className="w-3.5 h-3.5 text-ctp-green" />
@@ -298,7 +298,7 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowFinishDialog("release")}
-          disabled={!status.canFinishRelease || isLoading}
+          disabled={!status.canFinishRelease || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           <Square className="w-3.5 h-3.5 text-ctp-blue" />
@@ -308,7 +308,7 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowFinishDialog("hotfix")}
-          disabled={!status.canFinishHotfix || isLoading}
+          disabled={!status.canFinishHotfix || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           <Square className="w-3.5 h-3.5 text-ctp-peach" />

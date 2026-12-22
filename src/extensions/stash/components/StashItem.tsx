@@ -9,16 +9,9 @@ interface StashItemProps {
   onApply: () => Promise<unknown> | undefined;
   onPop: () => Promise<unknown> | undefined;
   onDrop: () => Promise<unknown> | undefined;
-  disabled?: boolean;
 }
 
-export function StashItem({
-  stash,
-  onApply,
-  onPop,
-  onDrop,
-  disabled,
-}: StashItemProps) {
+export function StashItem({ stash, onApply, onPop, onDrop }: StashItemProps) {
   const [loadingAction, setLoadingAction] = useState<
     "apply" | "pop" | "drop" | null
   >(null);
@@ -75,7 +68,7 @@ export function StashItem({
         <button
           type="button"
           onClick={() => handleAction("apply", onApply)}
-          disabled={disabled || isAnyLoading}
+          disabled={isAnyLoading}
           className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-text"
           title="Apply (keep stash)"
         >
@@ -88,7 +81,7 @@ export function StashItem({
         <button
           type="button"
           onClick={() => handleAction("pop", onPop)}
-          disabled={disabled || isAnyLoading}
+          disabled={isAnyLoading}
           className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-green"
           title="Pop (apply and remove)"
         >
@@ -101,7 +94,7 @@ export function StashItem({
         <button
           type="button"
           onClick={() => handleAction("drop", onDrop)}
-          disabled={disabled || isAnyLoading}
+          disabled={isAnyLoading}
           className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-red"
           title="Drop (discard)"
         >
