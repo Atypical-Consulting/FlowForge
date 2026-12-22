@@ -25,6 +25,8 @@ export interface BranchSlice {
   syncOperation: SyncOperation | null;
   /** How far it is, once it takes some time: "Receiving 42%". */
   syncProgress: string | null;
+  /** It takes long enough to offer to cancel it. */
+  syncIsLong: boolean;
   /**
    * Last error of any branch operation, shown as the branch panel banner.
    * Reset whenever a list reload starts.
@@ -102,6 +104,7 @@ export const createBranchSlice: StateCreator<
     branchSyncs: {},
     syncOperation: null,
     syncProgress: null,
+    syncIsLong: false,
     branchError: null,
     branchMutationError: null,
 

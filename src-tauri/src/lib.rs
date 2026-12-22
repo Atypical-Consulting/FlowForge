@@ -40,7 +40,7 @@ use git::{
     history::get_commit_details,
     merge::{abort_merge, get_merge_status, merge_branch},
     conflict::{get_conflict_content, list_conflict_files, resolve_conflict_file, resolve_conflict_with_side},
-    remote::{fetch_from_remote, get_remotes, pull_from_remote, push_to_remote},
+    remote::{cancel_sync, fetch_from_remote, get_remotes, pull_from_remote, push_to_remote},
     staging::{
         get_staging_status, stage_all, stage_file, stage_files, stage_hunks, stage_lines,
         unstage_all, unstage_file, unstage_files, unstage_hunks, unstage_lines,
@@ -115,6 +115,7 @@ fn command_builder<R: tauri::Runtime>() -> Builder<R> {
         fetch_from_remote,
         push_to_remote,
         pull_from_remote,
+        cancel_sync,
         // Branch commands
         list_branches,
         create_branch,

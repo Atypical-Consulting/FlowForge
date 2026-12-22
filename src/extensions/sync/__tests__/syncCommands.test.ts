@@ -11,6 +11,7 @@ const mockCommands = vi.hoisted(() => ({
   pullFromRemote: vi.fn(),
   fetchFromRemote: vi.fn(),
   getRemotes: vi.fn(),
+  cancelSync: vi.fn(),
   stageAll: vi.fn(),
   listConflictFiles: vi.fn(async () => ({ status: "ok", data: [] })),
 }));
@@ -106,6 +107,32 @@ it("does not start a second sync while one is running", async () => {
   expect(mockCommands.pullFromRemote).not.toHaveBeenCalled();
   expect(toasts()).toContain("info: Wait for the running push to finish");
   expect(pushButton?.isLoading?.()).toBe(false);
+});
+
+it("offers to cancel a sync that takes long", async () => {
+  vi.useFakeTimers();
+  mockCommands.cancelSync.mockResolvedValue(ok(null));
+  mockCommands.fetchFromRemote.mockReturnValue(
+    new Promise((resolve) => {
+      mockCommands.cancelSync.mockImplementation(async () =>
+        resolve(err({ type: "OperationFailed", message: "Cancelled" })),
+      );
+    }),
+  );
+  const { items } = useToolbarRegistry.getState();
+  const cancel = items.get("ext:sync:cancel");
+
+  const fetching = run("fetch");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(cancel?.when?.()).toBe(false);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(cancel?.when?.()).toBe(true);
+  await cancel?.execute();
+  await fetching;
+  vi.useRealTimers();
+
+  expect(toasts()).toEqual(["info: Cancelled the fetch"]);
+  expect(cancel?.when?.()).toBe(false);
 });
 
 it.each([

@@ -5,7 +5,7 @@ use tauri::State;
 use crate::git::branch::{checkout_tree_safe, switch_to_local_branch};
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 
 /// Information about what can be undone
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -136,7 +136,7 @@ fn undo_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
                 .filter(|oid| repo.find_commit(*oid).is_ok())
                 .ok_or(GitError::BranchNotFound(from))?;
             checkout_tree_safe(repo, repo.find_commit(oid)?.as_object())?;
-            repo.set_head_detached(oid)?;
+            patiently(|| repo.set_head_detached(oid))?;
         }
         UndoStep::Move { target, files } => {
             let commit = repo.find_commit(target)?;

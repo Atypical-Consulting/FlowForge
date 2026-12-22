@@ -152,6 +152,14 @@ pub(crate) fn refuse_untested_formats() {
 /// What to do about the repository formats that this app cannot handle, where
 /// libgit2 just names what it does not know.
 pub(crate) fn explain(message: &str) -> String {
+    if let Some((folder, _)) = message.split_once("' is not owned by current user") {
+        let folder = folder.trim_start_matches("repository path '");
+        let folder = folder.strip_suffix("/.git").unwrap_or(folder);
+        return format!(
+            "The folder {folder} belongs to another user, whose settings Git would run. If you \
+             trust it, run `git config --global --add safe.directory '{folder}'` to open it."
+        );
+    }
     let (what, instead) = if message.contains("extension: 'sdir'") {
         ("a sparse index", "Run `git sparse-checkout reapply --no-sparse-index` in it to open it.")
     } else if message.contains("extension: 'link'") {
@@ -189,6 +197,15 @@ mod tests {
         assert_eq!(err.code(), git2::ErrorCode::InvalidSpec);
         let err = GitError::from(err);
         assert!(matches!(err, GitError::OperationFailed(_)), "got {err:?}");
+    }
+
+    /// Only root could make the real thing here.
+    #[test]
+    fn a_repository_of_another_user_is_explained() {
+        for path in ["/srv/x", "/srv/x/.git"] {
+            let explained = explain(&format!("repository path '{path}' is not owned by current user"));
+            assert!(explained.contains("--add safe.directory '/srv/x'`"), "{explained}");
+        }
     }
 
     #[test]

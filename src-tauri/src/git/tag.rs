@@ -6,7 +6,7 @@ use tauri::State;
 use crate::git::cli::run_git;
 use crate::git::error::GitError;
 use crate::git::history::decode;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 
 /// Information about a git tag.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -30,15 +30,18 @@ pub struct TagInfo {
 }
 
 fn collect_tags(repo: &git2::Repository) -> Result<Vec<TagInfo>, GitError> {
-    let tag_names = repo.tag_names(None)?;
     let mut tags = Vec::new();
 
-    for name in tag_names.iter().filter_map(Result::ok) {
+    // Not `tag_names`, which stops at an alias of a tag that was deleted.
+    for reference in repo.references_glob("refs/tags/*")?.flatten() {
         // A tag may legally name a tree, a file or a missing commit. Such a tag
         // has nothing to show here and must not hide all the others.
-        let ref_name = format!("refs/tags/{}", name);
-        let reference = repo.find_reference(&ref_name)?;
-        let resolved = reference.resolve()?;
+        let Some(name) = reference.name().ok().and_then(|name| name.strip_prefix("refs/tags/")) else {
+            continue;
+        };
+        let Ok(resolved) = reference.resolve() else {
+            continue;
+        };
         let oid = resolved
             .target()
             .ok_or_else(|| GitError::Internal(format!("Tag {} has no target", name)))?;
@@ -134,7 +137,7 @@ pub(crate) fn create_annotated_tag(
         .iter()
         .any(|key| config.get_bool(key).unwrap_or(false));
     if !signs {
-        return Ok(repo.tag(name, target, tagger, message, false)?);
+        return Ok(patiently(|| repo.tag(name, target, tagger, message, false))?);
     }
     let target = target.id().to_string();
     run_git(repo, &["tag", "--sign", "--cleanup=verbatim", "--file=-", name, &target], &[], message.as_bytes())
@@ -202,7 +205,7 @@ pub async fn create_tag(
             })
         } else {
             // Lightweight tag
-            repo.tag_lightweight(&name, target_obj, false)?;
+            patiently(|| repo.tag_lightweight(&name, target_obj, false))?;
             Ok(TagInfo {
                 name: name.clone(),
                 oid: target_commit.id().to_string(),
@@ -234,7 +237,7 @@ pub async fn delete_tag(name: String, state: State<'_, RepositoryState>) -> Resu
             .find_reference(&ref_name)
             .map_err(|_| GitError::TagNotFound(name.clone()))?;
 
-        reference.delete()?;
+        patiently(|| reference.delete())?;
 
         Ok(())
     })
@@ -248,7 +251,7 @@ mod tests {
     use crate::gitflow::test_support::init_repo;
 
     #[test]
-    fn tag_on_a_tree_does_not_hide_the_others() {
+    fn a_tag_without_commit_does_not_hide_the_others() {
         let (_dir, repo) = init_repo();
         let head = repo.head().unwrap().peel_to_commit().unwrap();
         let sig = repo.signature().unwrap();
@@ -257,6 +260,7 @@ mod tests {
         repo.tag_lightweight("raw-tree", head.tree().unwrap().as_object(), false)
             .unwrap();
         repo.tag("v1", head.as_object(), &sig, "one", false).unwrap();
+        repo.reference_symbolic("refs/tags/latest", "refs/tags/v2", false, "").unwrap();
 
         let tags = collect_tags(&repo).unwrap();
 

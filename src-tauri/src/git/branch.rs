@@ -9,7 +9,7 @@ use tauri::State;
 use crate::git::cli::{git_available, run_git, run_hook};
 use crate::git::error::GitError;
 use crate::git::history::decode;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 
 /// How many commits a local branch is ahead/behind its upstream.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -349,12 +349,11 @@ pub(crate) fn switch_to_local_branch(
         Some(target) => target.trim_start_matches("refs/heads/").to_string(),
         None => head.target().map(|oid| oid.to_string()).unwrap_or_default(),
     };
-    repo.reference_symbolic(
-        "HEAD",
-        &format!("refs/heads/{}", branch_name),
-        true,
-        &format!("checkout: moving from {} to {}", from, branch_name),
-    )?;
+    let (to, log) = (
+        format!("refs/heads/{branch_name}"),
+        format!("checkout: moving from {from} to {branch_name}"),
+    );
+    patiently(|| repo.reference_symbolic("HEAD", &to, true, &log))?;
     run_hook(repo, "post-checkout", &[&before.to_string(), &commit.id().to_string(), "1"]);
     Ok(())
 }
@@ -429,7 +428,7 @@ pub async fn create_branch(
             };
 
             // Create branch
-            let mut branch = repo.branch(&name, &target, false)?;
+            let mut branch = patiently(|| repo.branch(&name, &target, false))?;
 
             // Optionally checkout the new branch
             if checkout {
@@ -487,7 +486,7 @@ fn delete_local_branch(
         ensure_merged(repo, &branch, name)?;
     }
 
-    branch.delete()?;
+    patiently(|| branch.delete())?;
     Ok(())
 }
 
@@ -664,10 +663,10 @@ fn checkout_remote_in_repo(repo: &git2::Repository, remote_branch: &str) -> Resu
     let commit = remote_ref.get().peel_to_commit()?;
 
     // Create a local branch from that commit
-    let mut local_branch = repo.branch(&local_name, &commit, false)?;
+    let mut local_branch = patiently(|| repo.branch(&local_name, &commit, false))?;
 
     // Set the upstream tracking
-    local_branch.set_upstream(Some(remote_branch))?;
+    patiently(|| local_branch.set_upstream(Some(remote_branch)))?;
 
     // Checkout the new local branch
     switch_or_delete_new_branch(repo, &local_name, &mut local_branch)

@@ -72,6 +72,7 @@ it("lists every action", () => {
       "ext:repository:refresh-all",
       "ext:repository:reveal",
       "ext:stash:save",
+      "ext:sync:cancel",
       "ext:sync:fetch",
       "ext:sync:pull",
       "ext:sync:push",

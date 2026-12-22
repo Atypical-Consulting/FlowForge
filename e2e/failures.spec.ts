@@ -661,6 +661,7 @@ test("covers every command", () => {
     "get_commit_file_base64",
     "fetch_nuget_info",
     "cancel_clone",
+    "cancel_sync",
     "git_init",
     "list_gitignore_templates",
     "get_gitignore_template",

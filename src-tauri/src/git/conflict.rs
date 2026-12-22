@@ -5,7 +5,7 @@ use tauri::State;
 
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{IndexVersion, RepositoryState, fresh_index, patiently, write_paths};
 use crate::git::staging::index_entry;
 
 /// Content from all three sides of a merge conflict.
@@ -157,7 +157,7 @@ pub enum ConflictSide {
 /// Stage one side exactly as committed, or the deletion when that side has no
 /// file. Unlike [`resolve_in_repo`] this never goes through text.
 fn take_side(repo: &git2::Repository, path: &str, side: ConflictSide) -> Result<(), GitError> {
-    let mut index = repo.index()?;
+    let (mut index, version) = fresh_index(repo)?;
     let conflict = index
         .conflict_get(Path::new(path))
         .map_err(|_| GitError::FileNotConflicted(path.to_string()))?;
@@ -169,9 +169,9 @@ fn take_side(repo: &git2::Repository, path: &str, side: ConflictSide) -> Result<
         Some(entry) => {
             index.remove_path(Path::new(path))?; // the conflict entries
             index.add(&index_entry(path, entry.id, entry.mode))?;
-            write_resolved(repo, index, path)
+            write_resolved(repo, index, version, path)
         }
-        None => delete_conflicted(repo, index, path),
+        None => delete_conflicted(repo, index, version, path),
     }
 }
 
@@ -180,9 +180,10 @@ fn take_side(repo: &git2::Repository, path: &str, side: ConflictSide) -> Result<
 fn write_resolved(
     repo: &git2::Repository,
     mut index: git2::Index,
+    version: IndexVersion,
     path: &str,
 ) -> Result<(), GitError> {
-    index.write()?;
+    write_paths(&mut index, version, &[path])?;
     if git_available() {
         return run_git(repo, &["checkout-index", "--force", "--index", "--", path], &[], &[])
             .map(drop)
@@ -191,13 +192,14 @@ fn write_resolved(
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true).path(path)?;
     repo.checkout_index(Some(&mut index), Some(&mut checkout))?;
-    index.write()?;
+    patiently(|| index.write())?;
     Ok(())
 }
 
 fn delete_conflicted(
     repo: &git2::Repository,
     mut index: git2::Index,
+    version: IndexVersion,
     path: &str,
 ) -> Result<(), GitError> {
     let on_disk = repo.workdir().unwrap_or(repo.path()).join(path);
@@ -212,14 +214,14 @@ fn delete_conflicted(
         _ => {}
     }
     index.remove_path(Path::new(path))?;
-    index.write()?;
+    write_paths(&mut index, version, &[path])?;
     Ok(())
 }
 
 fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result<(), GitError> {
     // The index is what tells whether there is a conflict, whichever command
     // caused it: merge, any kind of rebase, cherry-pick, revert, stash pop...
-    let mut index = repo.index()?;
+    let (mut index, version) = fresh_index(repo)?;
     let conflict = index
         .conflict_get(Path::new(path))
         .map_err(|_| GitError::FileNotConflicted(path.to_string()))?;
@@ -229,7 +231,7 @@ fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result
         && let (Some(kept), None) | (None, Some(kept)) = (&conflict.our, &conflict.their)
         && !side_content(repo, kept)?.is_empty()
     {
-        return delete_conflicted(repo, index, path);
+        return delete_conflicted(repo, index, version, path);
     }
 
     // The editor got a lossy UTF-8 view of each side. When one was picked as it
@@ -257,7 +259,7 @@ fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result
         let entry = index_entry(path, git2::Oid::ZERO_SHA1, mode.unwrap_or(0o100644));
         index.add_frombuffer(&entry, content.as_bytes())?;
     }
-    write_resolved(repo, index, path)
+    write_resolved(repo, index, version, path)
 }
 
 /// Resolve a conflict with one side as it is, whatever it contains: binary

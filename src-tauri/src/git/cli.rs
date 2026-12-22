@@ -57,7 +57,16 @@ pub(crate) fn end(child: &mut Child) {
     // SAFETY: a plain system call. The child leads its own group, see above, and
     // its number is not given to another process before `wait`.
     unsafe {
+        const SIGTERM: i32 = 15;
         const SIGKILL: i32 = 9;
+        // Asked nicely, git removes its lock files, which would block the next one.
+        killpg(child.id() as i32, SIGTERM);
+        for _ in 0..100 {
+            if !matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         killpg(child.id() as i32, SIGKILL);
     }
     #[cfg(windows)]
@@ -108,6 +117,36 @@ fn parse_environment(output: &[u8]) -> Vec<(String, String)> {
         })
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect()
+}
+
+/// For what is asked to a server without git, through the same proxy.
+pub(crate) fn http_client() -> reqwest::Client {
+    let builder = reqwest::Client::builder();
+    #[cfg(target_os = "macos")]
+    let builder = with_proxies(builder, shell_environment());
+    builder.build().unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn with_proxies(
+    mut builder: reqwest::ClientBuilder,
+    environment: &[(String, String)],
+) -> reqwest::ClientBuilder {
+    use reqwest::{NoProxy, Proxy};
+    let get = |name: &str| {
+        let found = environment.iter().find(|(n, _)| n.eq_ignore_ascii_case(name));
+        // reqwest is built without SOCKS: better none, as before, than one that fails.
+        found.map(|(_, value)| value.as_str()).filter(|v| !v.is_empty() && !v.starts_with("socks"))
+    };
+    let exceptions = get("no_proxy").and_then(NoProxy::from_string);
+    let https = get("https_proxy").map(Proxy::https);
+    let http = get("http_proxy").map(Proxy::http);
+    let all = get("all_proxy").map(Proxy::all);
+    // The first that applies is used.
+    for proxy in [https, http, all].into_iter().flatten().flatten() {
+        builder = builder.proxy(proxy.no_proxy(exceptions.clone()));
+    }
+    builder
 }
 
 #[cfg(target_os = "macos")]
@@ -263,6 +302,56 @@ pub(crate) fn commit_with_git(
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn what_is_asked_without_git_goes_through_the_proxy_of_the_shell() {
+        use std::io::{BufRead, BufReader};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            line
+        });
+        let environment = [
+            ("http_proxy".to_string(), address),
+            ("NO_PROXY".to_string(), "other.invalid".to_string()),
+        ];
+
+        let client = with_proxies(reqwest::Client::builder(), &environment).build().unwrap();
+        client.get("http://api.invalid/user").send().await.unwrap();
+
+        assert_eq!(asked.join().unwrap(), "GET http://api.invalid/user HTTP/1.1\r\n");
+        assert!(client.get("http://other.invalid/").send().await.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_git_that_is_ended_leaves_no_lock() {
+        use crate::gitflow::test_support::{commit_file, init_repo, write_file};
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "a", "1", "a");
+        write_file(&repo, "a", "2");
+        let hook = repo.path().join("hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\ntouch started\nsleep 60\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child =
+            git_command().args(["commit", "-qam", "b"]).current_dir(dir.path()).spawn().unwrap();
+        while !dir.path().join("started").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let lock = repo.path().join("index.lock");
+        assert!(lock.exists());
+
+        end(&mut child);
+
+        assert!(!lock.exists());
+    }
 
     #[test]
     fn the_proxy_and_the_ssh_agent_of_the_shell_are_used() {
