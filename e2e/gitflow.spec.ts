@@ -71,4 +71,24 @@ test.describe("gitflow commands", () => {
       ok: "fix/y",
     });
   });
+
+  test("recognise a repository initialised by the git-flow CLI", async ({
+    app,
+    repo,
+  }) => {
+    repo.git("branch", "develop");
+    repo.git("config", "gitflow.branch.master", "main");
+    repo.git("config", "gitflow.branch.develop", "develop");
+    repo.git("config", "gitflow.prefix.versiontag", "");
+    await call(app, "open_repository", { path: repo.path });
+    const status = (await call(app, "get_gitflow_status")).ok as {
+      context: { isInitialized: boolean };
+    };
+    expect(status.context.isInitialized).toBe(true);
+  });
+
+  test("write the key the git-flow CLI reads", async ({ app, repo }) => {
+    await openAndInit(app, repo);
+    expect(repo.git("config", "gitflow.branch.master")).toBe("main");
+  });
 });

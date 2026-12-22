@@ -60,8 +60,12 @@ pub struct GitflowInitResult {
 pub fn get_gitflow_config(repo: &Repository) -> Option<GitflowConfig> {
     let config = repo.config().ok()?;
 
-    // Check if gitflow.branch.main exists - if not, Gitflow is not configured
-    let main_branch = config.get_string("gitflow.branch.main").ok()?;
+    // The git-flow CLI stores the production branch under `master`, whatever
+    // its name is. Neither key means Gitflow is not configured.
+    let main_branch = config
+        .get_string("gitflow.branch.main")
+        .or_else(|_| config.get_string("gitflow.branch.master"))
+        .ok()?;
 
     // Read all config values, using defaults for missing optional values
     Some(GitflowConfig {
@@ -174,6 +178,7 @@ fn store_gitflow_config(repo: &Repository, config: &GitflowConfig) -> Result<(),
 
     // Store branch names
     git_config.set_str("gitflow.branch.main", &config.main_branch)?;
+    git_config.set_str("gitflow.branch.master", &config.main_branch)?;
     git_config.set_str("gitflow.branch.develop", &config.develop_branch)?;
 
     // Store prefixes
