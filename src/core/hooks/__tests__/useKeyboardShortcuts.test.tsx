@@ -192,3 +192,28 @@ it("syncs with the default remote chosen in the settings", async () => {
     expect(push).toHaveBeenCalledWith("upstream", expect.anything()),
   );
 });
+
+it("goes back with Escape once menus are closed, not to close one", () => {
+  const { getByRole, rerender } = render(
+    <>
+      <Harness />
+      <button type="button" role="menuitem">
+        File
+      </button>
+      <div role="menu" />
+    </>,
+  );
+  press(",", "Comma");
+  press("Escape", "Escape", {});
+  expect(topBlade()).toBe("settings");
+  rerender(
+    <>
+      <Harness />
+      <button type="button" role="menuitem">
+        File
+      </button>
+    </>,
+  );
+  press("Escape", "Escape", {}, getByRole("menuitem"));
+  expect(topBlade()).not.toBe("settings");
+});

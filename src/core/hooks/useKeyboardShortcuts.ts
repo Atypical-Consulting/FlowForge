@@ -55,8 +55,9 @@ function useShortcut(
     enabled,
     preventDefault: hasModifier,
     // Bare keys belong to the focused field; combinations never type anything.
-    // (The library also counts a focused menu item as a form field.)
-    enableOnFormTags: hasModifier,
+    // The library also counts a menu item as one: after a menu is closed the
+    // focus is back on the menu bar, where only an open menu needs the keys.
+    enableOnFormTags: hasModifier || ["menuitem"],
     enableOnContentEditable: hasModifier,
     useKey: true,
     // The default delimiter would split "mod+," in two.
@@ -65,6 +66,7 @@ function useShortcut(
       (/^[a-z]$/.test(key) &&
         ASCII.test(e.key) &&
         e.key.toLowerCase() !== key) ||
+      (!hasModifier && !!document.querySelector('[role="menu"]')) ||
       isBehindOverlay(keys),
   });
 }
