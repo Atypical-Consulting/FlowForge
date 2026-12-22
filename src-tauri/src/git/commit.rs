@@ -151,6 +151,8 @@ enum PendingOperation {
     /// A revert (single or one step of a sequence): single parent; REVERT_HEAD
     /// is removed once committed.
     Revert,
+    /// A rebase stopped on a conflict in REBASE_HEAD, continued with git.
+    RebaseStep,
 }
 
 fn pending_operation(repo: &git2::Repository) -> Result<PendingOperation, GitError> {
@@ -164,8 +166,14 @@ fn pending_operation(repo: &git2::Repository) -> Result<PendingOperation, GitErr
         git2::RepositoryState::Revert | git2::RepositoryState::RevertSequence => {
             PendingOperation::Revert
         }
-        // Rebases keep their own state directory and are driven by git
-        // itself, so a commit made during one is a plain commit.
+        // Rebases keep their own state directory and are driven by git itself.
+        // Only a stop on a conflict leaves a message for the commit to make.
+        state
+            if state != git2::RepositoryState::Clean
+                && ["REBASE_HEAD", "MERGE_MSG"].iter().all(|f| repo.path().join(f).exists()) =>
+        {
+            PendingOperation::RebaseStep
+        }
         _ => PendingOperation::None,
     })
 }
@@ -253,7 +261,7 @@ pub(crate) fn create_commit_in_repo(
     if amend && pending != PendingOperation::None {
         // Would fold the picked changes into the previous commit; git refuses.
         return Err(GitError::OperationFailed(
-            "Cannot amend while a cherry-pick or revert is in progress; commit it first".to_string(),
+            "Cannot amend while a cherry-pick, revert or rebase is in progress; commit it first".to_string(),
         ));
     }
 
@@ -341,6 +349,9 @@ pub(crate) fn create_commit_in_repo(
                     PendingOperation::CherryPick => {
                         Some(repo.revparse_single("CHERRY_PICK_HEAD")?.peel_to_commit()?)
                     }
+                    PendingOperation::RebaseStep => {
+                        Some(repo.revparse_single("REBASE_HEAD")?.peel_to_commit()?)
+                    }
                     _ => None,
                 };
                 let author = picked.as_ref().map_or_else(|| sig.clone(), |c| c.author().to_owned());
@@ -363,6 +374,7 @@ pub(crate) fn create_commit_in_repo(
         PendingOperation::Merge(_) => repo.cleanup_state()?,
         PendingOperation::CherryPick => finish_sequencer_step(repo, "CHERRY_PICK_HEAD")?,
         PendingOperation::Revert => finish_sequencer_step(repo, "REVERT_HEAD")?,
+        PendingOperation::RebaseStep => remove_state_file(repo, "MERGE_MSG")?,
     }
 
     Ok(CommitInfo {
@@ -755,6 +767,42 @@ mod tests {
         assert_eq!(commit.author().name().unwrap(), "Bob");
         assert_eq!(commit.author().when().seconds(), 1_000_000);
         assert_eq!(commit.committer().name().unwrap(), "Test");
+    }
+
+    #[test]
+    fn commit_during_a_rebase_keeps_the_original_author() {
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "shared.txt", "base\n", "base");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "shared.txt", "topic\n", "topic");
+        let bob = git2::Signature::new("Bob", "bob@x.y", &git2::Time::new(1_000_000, 60)).unwrap();
+        let tip = repo.head().unwrap().peel_to_commit().unwrap();
+        tip.amend(Some("HEAD"), Some(&bob), None, None, None, None).unwrap();
+        commit_file(&repo, "two.txt", "two\n", "second");
+        checkout(&repo, "main");
+        commit_file(&repo, "shared.txt", "main\n", "main edit");
+        checkout(&repo, "topic");
+        if real_git(&repo, &["rebase", "main"]).is_none() {
+            eprintln!("git not installed, skipping");
+            return;
+        }
+        let repo = git2::Repository::open(repo.path()).unwrap();
+        write_file(&repo, "shared.txt", "resolved\n");
+        stage_file(&repo, "shared.txt");
+
+        let info = create_commit_in_repo(&repo, "topic", false).unwrap();
+
+        assert_eq!(find_commit(&repo, &info).author().name().unwrap(), "Bob");
+        // Another commit before continuing is one's own.
+        write_file(&repo, "mine.txt", "mine\n");
+        stage_file(&repo, "mine.txt");
+        let info = create_commit_in_repo(&repo, "mine", false).unwrap();
+        assert_eq!(find_commit(&repo, &info).author().name().unwrap(), "Test");
+        let cont = real_git(&repo, &["rebase", "--continue"]).unwrap();
+        assert!(cont.status.success(), "{cont:?}");
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!((head.message().unwrap().trim(), head.parent_id(0).unwrap()), ("second", find_commit(&repo, &info).id()));
     }
 
     #[test]
