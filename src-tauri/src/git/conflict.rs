@@ -135,6 +135,25 @@ fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result
         .conflict_get(Path::new(path))
         .map_err(|_| GitError::FileNotConflicted(path.to_string()))?;
 
+    // Taking the side that deleted the file arrives as empty content.
+    if content.is_empty()
+        && let (Some(kept), None) | (None, Some(kept)) = (&conflict.our, &conflict.their)
+        && repo.find_blob(kept.id)?.size() > 0
+    {
+        let file = repo.workdir().unwrap_or(repo.path()).join(path);
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(GitError::OperationFailed(format!(
+                    "Failed to remove {path}: {e}"
+                )));
+            }
+            _ => {}
+        }
+        index.remove_path(Path::new(path))?;
+        index.write()?;
+        return Ok(());
+    }
+
     // The editor got a lossy UTF-8 view of each side. When one was picked as it
     // is, stage that side's own blob rather than the text shown on screen.
     let mut picked = None;
@@ -281,5 +300,21 @@ mod tests {
             Path::new("theirs")
         );
         assert_eq!(read_file(&repo, "ours"), "a real file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn picking_the_deletion_deletes_the_file() {
+        let (dir, repo) = conflicting(
+            &[("a", None, Some(b"theirs\n")), ("b", Some(b"ours\n"), None)],
+            false,
+        );
+        for name in ["a", "b"] {
+            resolve_in_repo(&repo, name, "").unwrap();
+            assert!(!dir.path().join(name).exists());
+        }
+        let index = repo.index().unwrap();
+        assert!(!index.has_conflicts());
+        assert!(index.get_path(Path::new("a"), 0).is_none());
     }
 }
