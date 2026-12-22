@@ -251,15 +251,23 @@ pub async fn open_in_terminal(path: String, terminal: String) -> Result<(), GitE
                 "hyper" => "Hyper",
                 other => other,
             };
-            std::process::Command::new("open")
+            // `open` returns at once and is what knows whether the app exists.
+            let output = std::process::Command::new("open")
                 .args(["-a", app_name, &path_str])
-                .spawn()
+                .output()
                 .map_err(|e| {
                     GitError::OperationFailed(format!(
                         "Failed to open terminal '{}': {}",
                         app_name, e
                     ))
                 })?;
+            if !output.status.success() {
+                return Err(GitError::OperationFailed(format!(
+                    "Failed to open terminal '{}': {}",
+                    app_name,
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )));
+            }
         }
 
         #[cfg(target_os = "windows")]
@@ -412,5 +420,16 @@ mod tests {
             follow_current(&state, &watcher, dir.path(), |_| started.push(dir.path()));
         }
         assert_eq!(started, [second.path()]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_terminal_that_is_not_installed_is_an_error() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().display().to_string();
+        let err = open_in_terminal(path, "FlowForge No Such Terminal".to_string())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("No Such Terminal"), "{err}");
     }
 }
