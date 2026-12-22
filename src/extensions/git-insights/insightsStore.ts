@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { registerStoreForReset } from "@/framework/stores/registry";
 import { commands } from "../../bindings";
 import type { BranchHealthInfo, RepoInsights, TimeRange } from "./types";
 
@@ -112,3 +113,7 @@ export const useInsightsStore = create<InsightsState>()(
     { name: "git-insights", enabled: import.meta.env.DEV },
   ),
 );
+
+// The selected contributor also filters the commit history: it must not leak
+// into the next repository.
+registerStoreForReset(useInsightsStore);
