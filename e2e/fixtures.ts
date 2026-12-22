@@ -129,7 +129,10 @@ export class App {
   /** Uncaught errors, `console.error` output and CSP violations. */
   problems: string[] = [];
   /** Replace a command's reply, e.g. to simulate GitHub or a failure. */
-  stubs = new Map<string, (args: Record<string, unknown>) => Reply>();
+  stubs = new Map<
+    string,
+    (args: Record<string, unknown>) => Reply | Promise<Reply>
+  >();
 
   constructor(
     readonly page: Page,
@@ -256,6 +259,13 @@ export const test = base.extend<Fixtures>({
     page.on("console", (m) => {
       if (m.type() === "error") app.problems.push(`console: ${m.text()}`);
     });
+    // Avatars come from the network, which tests do not use.
+    await page.route("https://gravatar.com/**", (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#7287fd"/><circle cx="4" cy="4" r="2" fill="#fff"/></svg>',
+      }),
+    );
     // Same policy as the shipped app, so a blocked worker or style shows up.
     await page.route("/", async (route) => {
       const response = await route.fetch();

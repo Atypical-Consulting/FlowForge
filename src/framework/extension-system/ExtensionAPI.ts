@@ -93,7 +93,7 @@ export interface ExtensionToolbarConfig {
 
 export interface ExtensionContextMenuConfig {
   id: string;
-  label: string;
+  label: string | ((context: ContextMenuContext) => string);
   icon?: LucideIcon;
   location: ContextMenuLocation;
   group?: string;

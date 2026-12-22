@@ -1,0 +1,72 @@
+import {
+  act,
+  createCommitGraph,
+  createCommitSummary,
+  createRepoStatus,
+  fireEvent,
+  ok,
+  render,
+  screen,
+} from "@/core/test-utils";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
+import { HistoryTable } from "../components/HistoryTable";
+import { ROW_HEIGHT } from "../lib/columns";
+
+const mockCommands = vi.hoisted(() => ({ getCommitGraph: vi.fn() }));
+vi.mock("../../../bindings", () => ({ commands: mockCommands }));
+
+const commits = Array.from({ length: 400 }, (_, i) =>
+  createCommitSummary({ oid: `c${i}`, messageSubject: `commit ${i}` }),
+);
+
+it("is where it was once shown again, though the browser forgot", async () => {
+  let height = 600;
+  let resized = () => {};
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(
+    () => height,
+  );
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    () => height,
+  );
+  mockCommands.getCommitGraph.mockResolvedValue(
+    ok(createCommitGraph({ commits, total: 400, version: "1" })),
+  );
+  useGitOpsStore.setState({ repoStatus: createRepoStatus() });
+  render(<HistoryTable />);
+  const grid = await screen.findByRole("grid");
+  const scroll = (top: number) => {
+    grid.scrollTop = top;
+    fireEvent.scroll(grid);
+  };
+  scroll(200 * ROW_HEIGHT);
+  expect(screen.getByText("commit 205")).toBeInTheDocument();
+
+  // Hidden, and a commit arrives
+  height = 0;
+  act(() => resized());
+  scroll(0);
+  act(() =>
+    useGitOpsStore.setState({
+      graphCommits: [createCommitSummary({ oid: "new" }), ...commits],
+    }),
+  );
+
+  // Shown: the browser starts from the top, and says so first
+  height = 600;
+  scroll(0);
+  act(() => resized());
+  expect(grid.scrollTop).toBe(201 * ROW_HEIGHT);
+  expect(screen.getByText("commit 205")).toBeInTheDocument();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});

@@ -74,7 +74,7 @@ describe("Preferences store", () => {
       expect(usePreferencesStore.getState().settingsActiveCategory).toBe("git");
     });
 
-    it("initSettings loads and merges saved settings", async () => {
+    it("initSettings loads and merges saved settings, the former graph view included", async () => {
       mockStoreData.set("settings", {
         general: { defaultTab: "topology" },
       });
@@ -82,7 +82,11 @@ describe("Preferences store", () => {
       await usePreferencesStore.getState().initSettings();
 
       const state = usePreferencesStore.getState();
-      expect(state.settingsData.general.defaultTab).toBe("topology");
+      expect(state.settingsData.general.defaultTab).toBe("history");
+      expect(state.settingsData.history).toEqual({
+        scope: "all",
+        columnWidths: {},
+      });
       expect(state.settingsData.git.defaultRemote).toBe("origin");
     });
 
@@ -215,7 +219,7 @@ describe("Preferences store", () => {
       };
 
       // The unrelated previously-saved settings must survive.
-      expect(persisted.general.defaultTab).toBe("topology");
+      expect(persisted.general.defaultTab).toBe("history");
       expect(persisted.integrations.editor).toBe("code");
       expect(persisted.integrations.terminal).toBe("iterm");
       // And the changed value is applied.

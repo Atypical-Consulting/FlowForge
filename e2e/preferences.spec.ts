@@ -58,7 +58,10 @@ for (const [what, value] of broken)
     await page.keyboard.press(mac ? "Meta+," : "Control+,");
     for (const tab of ["Git", "Integrations", "Review", "Toolbar", "General"])
       await page.getByRole("tab", { name: tab }).click();
-    await page.getByRole("button", { name: "History: list" }).click();
+    await page
+      .getByLabel("Default view")
+      .getByRole("button", { name: "History" })
+      .click();
     await expect
       .poll(() => (app.settings.settings as never)?.["general"])
       .toEqual({ defaultTab: "history" });

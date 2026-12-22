@@ -23,17 +23,6 @@ vi.mock("../../core/machines/navigation/context", () => ({
   })),
 }));
 
-// Mock git-ops store
-vi.mock("../../core/stores/domain/git-ops", () => ({
-  useGitOpsStore: {
-    getState: () => ({
-      repoStatus: null,
-      nodes: [],
-      loadGraph: vi.fn(),
-    }),
-  },
-}));
-
 import {
   getCommandById,
   getCommands,

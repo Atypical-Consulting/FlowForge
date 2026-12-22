@@ -205,7 +205,7 @@ test("a repository opens in the default view, every time", async ({
   const other = createRepo("other");
   other.commit("feat: other", { "a.txt": "a\n" });
   app.settings.settings = { general: { defaultTab: "history" } };
-  const history = page.getByRole("button", { name: "List", pressed: true });
+  const history = page.getByRole("grid", { name: "Commits" });
 
   await app.open(repo);
   await expect(history).toBeVisible();

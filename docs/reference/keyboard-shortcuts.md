@@ -49,4 +49,9 @@ FlowForge supports keyboard shortcuts for common operations. On macOS, **Cmd** i
 
 | Shortcut | Action |
 | --- | --- |
+| `↓` / `↑` | Next or previous commit |
+| `Page Down` / `Page Up` | One page down or up |
+| `Home` / `End` | First or last commit |
 | `Enter` | Open details for selected commit |
+
+While the details of a commit are open beside the list, they follow the selection.

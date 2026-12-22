@@ -1,19 +1,6 @@
-import { useBladeNavigation } from "@/core/hooks/useBladeNavigation";
-import { CommitHistory } from "@/extensions/commits/components/CommitHistory";
-import { useOpenChildProps } from "@/framework/layout/bladeContext";
+import { HistoryTable } from "@/extensions/topology/components/HistoryTable";
 
+/** The history without its graph, which is what the extension adds. */
 export function CommitListFallbackBlade() {
-  const { openBlade } = useBladeNavigation();
-  const openOid = useOpenChildProps("commit-details")?.oid as
-    | string
-    | undefined;
-
-  return (
-    <div className="flex flex-col h-full">
-      <CommitHistory
-        onCommitSelect={(oid) => openBlade("commit-details", { oid })}
-        selectedOid={openOid}
-      />
-    </div>
-  );
+  return <HistoryTable showGraph={false} />;
 }

@@ -171,32 +171,12 @@ export const commands = {
 	 * Returns the HEAD commit's message parsed into subject and body components.
 	 */
 	getLastCommitMessage: (options?: InvokeOptions) => typedError<LastCommitMessage, GitError>(__TAURI_INVOKE("get_last_commit_message", undefined, options)),
-	/**
-	 * Get paginated commit history.
-	 * 
-	 * Returns commits reachable from HEAD in `git log` order (children before
-	 * parents, newest first). Use skip and limit for pagination.
-	 */
-	getCommitHistory: (skip: number, limit: number, options?: InvokeOptions) => typedError<CommitSummary[], GitError>(__TAURI_INVOKE("get_commit_history", { skip, limit }, options)),
 	/** Get full details of a specific commit. */
 	getCommitDetails: (oid: string, options?: InvokeOptions) => typedError<CommitDetails, GitError>(__TAURI_INVOKE("get_commit_details", { oid }, options)),
-	/**
-	 * Search commits by message text.
-	 * Returns up to `limit` commits whose message contains `query` (case-insensitive).
-	 */
-	searchCommits: (query: string, limit: number, options?: InvokeOptions) => typedError<CommitSummary[], GitError>(__TAURI_INVOKE("search_commits", { query, limit }, options)),
-	/**
-	 * IPC command to get the commit graph for visualization.
-	 * 
-	 * # Arguments
-	 * * `limit` - Maximum number of commits to return (default: 100, max: 500)
-	 * * `offset` - Number of commits to skip (default: 0)
-	 * * `state` - Repository state containing the current repo path
-	 * 
-	 * # Returns
-	 * A CommitGraph containing nodes and edges for visualization.
-	 */
-	getCommitGraph: (limit: number | null, offset: number | null, options?: InvokeOptions) => typedError<CommitGraph, GitError>(__TAURI_INVOKE("get_commit_graph", { limit, offset }, options)),
+	/** Search the history by message or SHA, by author, or both. */
+	searchCommits: (query: string, author: string | null, scope: GraphScope, limit: number, options?: InvokeOptions) => typedError<CommitSummary[], GitError>(__TAURI_INVOKE("search_commits", { query, author, scope, limit }, options)),
+	/** A page of the history, in the order of `git log --graph --date-order`. */
+	getCommitGraph: (limit: number, offset: number, scope: GraphScope, options?: InvokeOptions) => typedError<CommitGraph, GitError>(__TAURI_INVOKE("get_commit_graph", { limit, offset, scope }, options)),
 	/** List all configured remotes for the current repository. */
 	getRemotes: (options?: InvokeOptions) => typedError<RemoteInfo[], GitError>(__TAURI_INVOKE("get_remotes", undefined, options)),
 	/**
@@ -221,8 +201,8 @@ export const commands = {
 	pullFromRemote: (remote: string, onProgress: Channel<SyncProgress>, options?: InvokeOptions) => typedError<SyncResult, GitError>(__TAURI_INVOKE("pull_from_remote", { remote, onProgress }, options)),
 	/** List all local branches in the repository. */
 	listBranches: (options?: InvokeOptions) => typedError<BranchInfo[], GitError>(__TAURI_INVOKE("list_branches", undefined, options)),
-	/** Create a new branch from HEAD. */
-	createBranch: (name: string, checkout: boolean, options?: InvokeOptions) => typedError<BranchInfo, GitError>(__TAURI_INVOKE("create_branch", { name, checkout }, options)),
+	/** Create a new branch from `target_oid`, or from HEAD. */
+	createBranch: (name: string, checkout: boolean, targetOid: string | null, options?: InvokeOptions) => typedError<BranchInfo, GitError>(__TAURI_INVOKE("create_branch", { name, checkout, targetOid }, options)),
 	/** Switch to an existing branch. */
 	checkoutBranch: (branchName: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("checkout_branch", { branchName }, options)),
 	/** Delete a local branch. */
@@ -746,21 +726,6 @@ export type BranchInfoForPr = {
 	commitMessages: string[],
 };
 
-/**  Branch type classification for Gitflow-based coloring. */
-export type BranchType = 
-/**  Main/master branch - stable production code */
-"main" | 
-/**  Develop branch - integration branch for features */
-"develop" | 
-/**  Feature branches - new features in development */
-"feature" | 
-/**  Release branches - preparing for production release */
-"release" | 
-/**  Hotfix branches - urgent production fixes */
-"hotfix" | 
-/**  Other branches that don't follow Gitflow naming */
-"other";
-
 /**  A commit entry for the changelog. */
 export type ChangelogCommit = {
 	/**  Short commit hash. */
@@ -847,12 +812,25 @@ export type CommitDetails = {
 	filesChanged: FileChanged[],
 };
 
-/**  Complete commit graph with nodes and edges for visualization. */
+/**  One page of the history. */
 export type CommitGraph = {
-	/**  All commit nodes in topological order */
-	nodes: GraphNode[],
-	/**  Edges representing parent-child relationships */
-	edges: GraphEdge[],
+	/**  Changes whenever a ref does. Pages only belong together when it is equal. */
+	version: string,
+	/**  SHA of the commit HEAD is at; none before the first commit */
+	head?: string | null,
+	/**  Branch HEAD is on; none when it is detached */
+	headBranch?: string | null,
+	/**
+	 *  SHA where the line that runs straight down through HEAD starts: HEAD, or
+	 *  the newest commit that continues it (a remote branch that is ahead)
+	 */
+	trunk?: string | null,
+	/**  All refs, sent with the first page only */
+	refs: GraphRef[],
+	/**  Children before their parents, otherwise newest first */
+	commits: CommitSummary[],
+	/**  Number of commits in all the pages together */
+	total: number,
 };
 
 /**  A group of commits by type. */
@@ -886,6 +864,8 @@ export type CommitInfo = {
 export type CommitSummary = {
 	oid: string,
 	shortOid: string,
+	/**  First parent first */
+	parentOids: string[],
 	messageSubject: string,
 	authorName: string,
 	authorEmail: string,
@@ -1322,37 +1302,25 @@ export type GitignoreTemplateName = {
 	category: string,
 };
 
-/**  An edge in the commit graph connecting parent and child commits. */
-export type GraphEdge = {
-	/**  SHA of the child commit (the commit that has this parent) */
-	from: string,
-	/**  SHA of the parent commit */
-	to: string,
+/**  A branch, remote branch or tag, and the commit it points at. */
+export type GraphRef = {
+	/**  Short name, e.g. `main`, `origin/main` or `v1.0.0` */
+	name: string,
+	kind: GraphRefKind,
+	/**  The remote's own name, for a remote branch */
+	remote?: string | null,
+	/**  SHA of the commit */
+	oid: string,
 };
 
-/**  A node in the commit graph representing a single commit. */
-export type GraphNode = {
-	/**  Full SHA-1 hash of the commit (40 chars) */
-	oid: string,
-	/**  Short SHA-1 hash of the commit (7 chars) */
-	shortOid: string,
-	/**  First line of the commit message */
-	message: string,
-	/**  Author name */
-	author: string,
-	/**  Unix timestamp in milliseconds (safe for JS Number up to year 275760) */
-	timestampMs: number,
-	/**  Parent commit SHAs */
-	parents: string[],
-	/**  Classification of the branch type for coloring */
-	branchType: BranchType,
-	/**  Branch names pointing to this commit */
-	branchNames: string[],
-	/**  Whether this commit is a first-parent ancestor of HEAD */
-	isHeadAncestor: boolean,
-	/**  The "ideological branch" name that owns this commit for coloring */
-	ideologicalBranch: string,
-};
+export type GraphRefKind = "branch" | "remote" | "tag";
+
+/**  Which commits the history shows. */
+export type GraphScope = 
+/**  Reachable from any branch, remote branch, tag or HEAD */
+"all" | 
+/**  Reachable from HEAD */
+"head";
 
 export type InitFile = {
 	filename: string,

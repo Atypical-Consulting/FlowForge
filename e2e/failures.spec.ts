@@ -192,7 +192,6 @@ const finishFlow = (kind: string) => async (app: App) => {
 };
 const history = async (app: App) => {
   await press(app, "History");
-  await press(app, "List");
 };
 const browse = async (app: App) => {
   await app.page.setViewportSize({ width: 1700, height: 900 });
@@ -262,7 +261,6 @@ const table: Record<string, Row> = {
   infer_scope_from_staged: { quiet: "only a suggestion" },
 
   // Commits
-  get_commit_history: { act: history },
   search_commits: {
     act: async (app) => {
       await history(app);
@@ -285,7 +283,7 @@ const table: Record<string, Row> = {
       await app.page.getByText("util.ts").first().click();
     },
   },
-  get_commit_graph: { act: (app) => press(app, "History") },
+  get_commit_graph: { act: history },
   get_undo_info: { quiet: "Undo is not offered" },
   undo_last_operation: {
     act: async (app) => {

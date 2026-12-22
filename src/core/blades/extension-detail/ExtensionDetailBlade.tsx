@@ -264,7 +264,11 @@ export function ExtensionDetailBlade({
               <ContributionGroup
                 icon={Layers}
                 label="Context Menu Items"
-                items={registeredContextMenu.map((i) => i.label)}
+                items={registeredContextMenu.map((i) =>
+                  typeof i.label === "function"
+                    ? i.label({ location: i.location })
+                    : i.label,
+                )}
               />
             )}
             {registeredSidebar.length > 0 && (

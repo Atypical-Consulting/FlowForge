@@ -1,26 +1,53 @@
-import { act, renderHook } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { useGitOpsStore } from "../../stores/domain/git-ops";
-import { createRepoStatus, ok } from "../../test-utils/mocks/tauri-commands";
+import {
+  createCommitGraph,
+  createCommitSummary,
+  createRepoStatus,
+  ok,
+} from "../../test-utils/mocks/tauri-commands";
 import { useCommitGraph } from "../useCommitGraph";
 
 const mockCommands = vi.hoisted(() => ({ getCommitGraph: vi.fn() }));
 vi.mock("../../../bindings", () => ({ commands: mockCommands }));
 
-it("keeps the graph and the selection when the repository status is refreshed", async () => {
+const serve = (oid: string, version: string) =>
   mockCommands.getCommitGraph.mockResolvedValue(
-    ok({ nodes: [{ oid: "a" }], edges: [] }),
+    ok(
+      createCommitGraph({
+        commits: [createCommitSummary({ oid })],
+        total: 1,
+        version,
+      }),
+    ),
   );
-  useGitOpsStore.setState({ repoStatus: createRepoStatus() });
-  const { result } = renderHook(() => useCommitGraph());
-  await act(async () => {});
-  act(() => result.current.selectCommit("a"));
+const firstOid = () => useGitOpsStore.getState().graphCommits[0]?.oid;
 
+it("follows commitHistory, and keeps the selection", async () => {
+  serve("a", "1");
+  useGitOpsStore.setState({ repoStatus: createRepoStatus() });
+  const queryClient = new QueryClient();
+  renderHook(() => useCommitGraph("all"), {
+    wrapper: ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
+  });
+  await waitFor(() => expect(firstOid()).toBe("a"));
+  act(() => useGitOpsStore.getState().selectCommit("a"));
+
+  // The status alone changes nothing
   act(() =>
     useGitOpsStore.setState({
       repoStatus: createRepoStatus({ isDirty: true }),
     }),
   );
+  expect(mockCommands.getCommitGraph).toHaveBeenCalledTimes(1);
 
-  expect(result.current.nodes).toHaveLength(1);
-  expect(result.current.selectedCommit).toBe("a");
+  serve("b", "2");
+  await act(() =>
+    queryClient.invalidateQueries({ queryKey: ["commitHistory"] }),
+  );
+  await waitFor(() => expect(firstOid()).toBe("b"));
+  expect(useGitOpsStore.getState().topologySelectedCommit).toBe("a");
 });

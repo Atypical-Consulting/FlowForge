@@ -28,7 +28,7 @@ export default defineConfig({
     sourcemap: !!process.env.TAURI_DEBUG,
   },
   optimizeDeps: {
-    include: ["dagre-d3-es", "monaco-editor"],
+    include: ["monaco-editor"],
   },
   resolve: {
     alias: {

@@ -2,7 +2,7 @@
   "id": "topology",
   "name": "Topology Graph",
   "version": "1.0.0",
-  "description": "Visualize commit history as an interactive lane-based graph with branch classification and commit type icons.",
+  "description": "Shows the commit history in one table: the graph of the branches, their labels, the subject, author, date and hash of each commit.",
   "apiVersion": "1",
   "main": "index.ts",
   "contributes": {

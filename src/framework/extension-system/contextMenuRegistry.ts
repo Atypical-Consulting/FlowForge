@@ -38,7 +38,8 @@ export interface ContextMenuContext {
 
 export interface ContextMenuItem {
   id: string;
-  label: string;
+  /** May name what it acts on, e.g. the branch. */
+  label: string | ((ctx: ContextMenuContext) => string);
   icon?: LucideIcon;
   location: ContextMenuLocation;
   group?: string;

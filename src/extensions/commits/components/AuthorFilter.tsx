@@ -44,14 +44,14 @@ export function AuthorFilter({
         value={selected?.key ?? value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
-          "w-full py-1.5 pl-1 pr-6 text-sm appearance-none",
+          "h-8.5 w-full min-w-0 px-2 text-sm",
           "bg-ctp-surface0 border border-ctp-surface1 rounded",
           "text-ctp-text",
           "focus:outline-none focus:border-ctp-blue focus:ring-1 focus:ring-ctp-blue/50",
           "cursor-pointer",
         )}
       >
-        <option value="">All Authors ({authors.length} contributors)</option>
+        <option value="">All authors</option>
         {value && !selected && <option value={value}>{value}</option>}
         {authors.map((author) => (
           <option key={author.key} value={author.key}>

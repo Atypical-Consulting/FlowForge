@@ -168,7 +168,11 @@ export function ContextMenuPortal() {
                 {item.icon && (
                   <item.icon className="w-4 h-4 text-ctp-overlay1" />
                 )}
-                <span className="whitespace-nowrap">{item.label}</span>
+                <span className="whitespace-nowrap">
+                  {typeof item.label === "function"
+                    ? item.label(activeMenu.context)
+                    : item.label}
+                </span>
               </button>
             ))}
           </div>

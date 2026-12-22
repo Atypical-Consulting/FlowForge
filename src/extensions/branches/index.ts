@@ -94,6 +94,29 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     execute: (ctx) => ctx.actions?.checkout?.(),
   });
 
+  // The same on a commit of the history
+  api.contributeContextMenu({
+    id: "checkout-commit-branch",
+    label: (ctx) => `Switch to ${ctx.branchName ?? "branch"}`,
+    icon: Check,
+    location: "commit-list",
+    group: "2-branch",
+    priority: 100,
+    when: (ctx) => !ctx.isHead && !!ctx.actions?.checkout,
+    execute: (ctx) => ctx.actions?.checkout?.(),
+  });
+
+  api.contributeContextMenu({
+    id: "create-at-commit",
+    label: "Create branch here…",
+    icon: GitBranch,
+    location: "commit-list",
+    group: "3-create",
+    priority: 100,
+    when: (ctx) => !!ctx.actions?.createBranch,
+    execute: (ctx) => ctx.actions?.createBranch?.(),
+  });
+
   api.contributeContextMenu({
     id: "merge",
     label: "Merge into current branch",

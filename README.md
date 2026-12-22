@@ -49,7 +49,7 @@ Most Git GUIs treat Gitflow as an afterthought -- buried in menus or requiring m
 ## Features
 
 - **Gitflow-First Design** - Start features, releases, and hotfixes with a single click. FlowForge understands your branching strategy.
-- **Visual Topology** - See your commit history as an interactive graph with branch relationships clearly displayed.
+- **Commit Graph** - Read your history in one table, beside the graph of its branches and merges.
 - **Staging Area** - Stage individual files or hunks with a clean, intuitive interface.
 - **Conventional Commits** - Built-in support for conventional commit format with validation and type selection.
 - **Branch Management** - Create, switch, merge, and delete branches without leaving the app.

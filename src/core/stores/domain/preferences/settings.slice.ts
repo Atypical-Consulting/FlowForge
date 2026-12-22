@@ -1,11 +1,14 @@
 import type { StateCreator } from "zustand";
 import {
+  isNumber,
   isString,
   listOf,
+  recordOf,
   withDefaults,
 } from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import { toast } from "@/framework/stores/toast";
+import type { GraphScope } from "../../../../bindings";
 import {
   applyWindowDecorations,
   type WindowDecorationsMode,
@@ -22,7 +25,7 @@ export type SettingsCategory =
   | "toolbar";
 
 export interface GeneralSettings {
-  defaultTab: "changes" | "history" | "topology";
+  defaultTab: "changes" | "history";
 }
 
 export interface GitSettings {
@@ -48,12 +51,22 @@ export interface WindowSettings {
   decorations: WindowDecorationsMode;
 }
 
+/** How the history table is set up. */
+export interface HistorySettings {
+  scope: GraphScope;
+  /** Widths the user chose, by column. */
+  columnWidths: Partial<Record<HistoryColumn, number>>;
+}
+
+export type HistoryColumn = "graph" | "author" | "date" | "hash";
+
 export interface Settings {
   general: GeneralSettings;
   git: GitSettings;
   integrations: IntegrationsSettings;
   toolbar: ToolbarSettings;
   window: WindowSettings;
+  history: HistorySettings;
 }
 
 const defaultSettings: Settings = {
@@ -74,6 +87,10 @@ const defaultSettings: Settings = {
   window: {
     decorations: "auto",
   },
+  history: {
+    scope: "all",
+    columnWidths: {},
+  },
 };
 
 function mergeSettings(saved: Partial<Settings>): Settings {
@@ -81,9 +98,13 @@ function mergeSettings(saved: Partial<Settings>): Settings {
   const git = withDefaults(saved.git, defaultSettings.git);
   const window = withDefaults(saved.window, defaultSettings.window);
   return {
-    general: ["changes", "history", "topology"].includes(general.defaultTab)
-      ? general
-      : defaultSettings.general,
+    // Once "history" (a list) and "topology" (a graph) were two views.
+    general: {
+      ...general,
+      defaultTab: ["history", "topology"].includes(general.defaultTab)
+        ? "history"
+        : "changes",
+    },
     git,
     integrations: withDefaults(
       saved.integrations,
@@ -91,6 +112,10 @@ function mergeSettings(saved: Partial<Settings>): Settings {
     ),
     toolbar: { hiddenActions: listOf(saved.toolbar?.hiddenActions, isString) },
     window,
+    history: {
+      scope: saved.history?.scope === "head" ? "head" : "all",
+      columnWidths: recordOf(saved.history?.columnWidths, isNumber),
+    },
   };
 }
 
