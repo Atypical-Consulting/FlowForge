@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { isString, listOf } from "../stores/persistence/shape";
 import { getStore } from "../stores/persistence/tauri";
 import { toast } from "../stores/toast";
 import { ExtensionAPI } from "./ExtensionAPI";
@@ -112,8 +113,7 @@ function persistDisabled(id: string, disabled: boolean): Promise<void> {
 async function loadDisabledExtensions(): Promise<string[]> {
   try {
     const store = await getStore();
-    const disabledIds = await store.get<string[]>("disabledExtensions");
-    return disabledIds ?? [];
+    return listOf(await store.get("disabledExtensions"), isString);
   } catch {
     return [];
   }

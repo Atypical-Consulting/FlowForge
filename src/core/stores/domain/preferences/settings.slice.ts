@@ -1,4 +1,9 @@
 import type { StateCreator } from "zustand";
+import {
+  isString,
+  listOf,
+  withDefaults,
+} from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import { toast } from "@/framework/stores/toast";
 import {
@@ -72,12 +77,20 @@ const defaultSettings: Settings = {
 };
 
 function mergeSettings(saved: Partial<Settings>): Settings {
+  const general = withDefaults(saved.general, defaultSettings.general);
+  const git = withDefaults(saved.git, defaultSettings.git);
+  const window = withDefaults(saved.window, defaultSettings.window);
   return {
-    general: { ...defaultSettings.general, ...saved.general },
-    git: { ...defaultSettings.git, ...saved.git },
-    integrations: { ...defaultSettings.integrations, ...saved.integrations },
-    toolbar: { ...defaultSettings.toolbar, ...saved.toolbar },
-    window: { ...defaultSettings.window, ...saved.window },
+    general: ["changes", "history", "topology"].includes(general.defaultTab)
+      ? general
+      : defaultSettings.general,
+    git,
+    integrations: withDefaults(
+      saved.integrations,
+      defaultSettings.integrations,
+    ),
+    toolbar: { hiddenActions: listOf(saved.toolbar?.hiddenActions, isString) },
+    window,
   };
 }
 

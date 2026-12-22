@@ -1,4 +1,9 @@
 import type { StateCreator } from "zustand";
+import {
+  isString,
+  listsOf,
+  recordOf,
+} from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import { toast } from "@/framework/stores/toast";
 import type { PreferencesStore } from "./index";
@@ -26,6 +31,9 @@ export interface BranchMetadataSlice {
   getMetaScopePreference: (repoPath: string) => string;
   initMetadata: () => Promise<void>;
 }
+
+const isRecentBranch = (v: unknown): v is RecentBranchEntry =>
+  isString((v as RecentBranchEntry | null)?.name);
 
 export const createBranchMetadataSlice: StateCreator<
   PreferencesStore,
@@ -133,14 +141,18 @@ export const createBranchMetadataSlice: StateCreator<
   initMetadata: async () => {
     try {
       const store = await getStore();
-      const metaPinnedBranches =
-        (await store.get<Record<string, string[]>>("branch-pinned")) ?? {};
-      const metaRecentBranches =
-        (await store.get<Record<string, RecentBranchEntry[]>>(
-          "branch-recent",
-        )) ?? {};
-      const metaScopePreference =
-        (await store.get<Record<string, string>>("branch-scope")) ?? {};
+      const metaPinnedBranches = listsOf(
+        await store.get("branch-pinned"),
+        isString,
+      );
+      const metaRecentBranches = listsOf(
+        await store.get("branch-recent"),
+        isRecentBranch,
+      );
+      const metaScopePreference = recordOf(
+        await store.get("branch-scope"),
+        isString,
+      );
       set(
         { metaPinnedBranches, metaRecentBranches, metaScopePreference },
         false,

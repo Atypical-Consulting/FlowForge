@@ -4,6 +4,14 @@ import {
   getPresetById,
   type PresetId,
 } from "@/framework/layout/layoutPresets";
+import {
+  isBoolean,
+  isNumber,
+  isString,
+  listOf,
+  recordOf,
+  withDefaults,
+} from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
@@ -27,11 +35,15 @@ const defaultLayoutState: LayoutState = {
 
 function mergeLayoutState(saved: Partial<LayoutState>): LayoutState {
   return {
-    ...defaultLayoutState,
-    ...saved,
+    ...withDefaults(saved, defaultLayoutState),
+    panelSizes: {
+      ...defaultLayoutState.panelSizes,
+      ...recordOf(saved.panelSizes, isNumber),
+    },
+    hiddenPanels: listOf(saved.hiddenPanels, isString),
     // Focus mode is a momentary state, not a layout to restart in.
     focusedPanel: null,
-    sidebarSections: { ...(saved.sidebarSections ?? {}) },
+    sidebarSections: recordOf(saved.sidebarSections, isBoolean),
   };
 }
 
