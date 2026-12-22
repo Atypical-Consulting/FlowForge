@@ -21,7 +21,6 @@ export function ScopeAutocomplete({
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const isMouseDownRef = useRef(false);
 
   // Suggestions are already filtered by the parent hook, use directly
   const filteredSuggestions = suggestions;
@@ -79,34 +78,11 @@ export function ScopeAutocomplete({
     setIsOpen(true);
   }, []);
 
-  // Handle input blur - delay to allow click on dropdown items
-  const handleBlur = useCallback(() => {
-    // Don't close if mouse is down on the dropdown
-    if (isMouseDownRef.current) return;
-    // Small delay to allow click events to fire first
-    setTimeout(() => {
-      if (!isMouseDownRef.current) {
-        setIsOpen(false);
-      }
-    }, 150);
-  }, []);
-
-  // Handle mouse down on dropdown items
-  const handleListMouseDown = useCallback(() => {
-    isMouseDownRef.current = true;
-  }, []);
-
-  // Handle mouse up on dropdown items
-  const handleListMouseUp = useCallback(() => {
-    isMouseDownRef.current = false;
-  }, []);
-
   // Handle item click
   const handleItemClick = useCallback(
     (scope: string) => {
       onApplySuggestion(scope);
       setIsOpen(false);
-      isMouseDownRef.current = false;
     },
     [onApplySuggestion],
   );
@@ -161,7 +137,7 @@ export function ScopeAutocomplete({
         value={value}
         onChange={handleInputChange}
         onFocus={handleFocus}
-        onBlur={handleBlur}
+        onBlur={() => setIsOpen(false)}
         onKeyDown={handleKeyDown}
         placeholder="e.g., auth, api, ui"
         className={cn(
@@ -175,9 +151,8 @@ export function ScopeAutocomplete({
       {isOpen && filteredSuggestions.length > 0 && (
         <ul
           ref={listRef}
-          onMouseDown={handleListMouseDown}
-          onMouseUp={handleListMouseUp}
-          onMouseLeave={handleListMouseUp}
+          // Keep the focus in the field, so that blur always means "leaving".
+          onMouseDown={(e) => e.preventDefault()}
           className="absolute z-10 w-full mt-1 bg-ctp-surface0 border border-ctp-surface1 rounded shadow-lg max-h-48 overflow-y-auto"
         >
           {filteredSuggestions.map((s, i) => (

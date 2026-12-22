@@ -41,3 +41,17 @@ it("does not swallow Enter or keep a stale highlight once the text changes", () 
   expect(fireEvent.keyDown(input(), { key: "Enter" })).toBe(true);
   expect(input()).toHaveValue("a");
 });
+
+it("closes on Tab after a scope was picked with the mouse", async () => {
+  render(<Harness onSubmit={vi.fn()} />);
+  fireEvent.focus(input());
+  // As a browser does: mousedown on the list blurs the field unless prevented.
+  if (fireEvent.mouseDown(screen.getByText("ui"))) fireEvent.blur(input());
+  fireEvent.change(input(), { target: { value: "" } });
+  expect(screen.getByText("api")).toBeInTheDocument();
+
+  fireEvent.blur(input());
+  await waitFor(() =>
+    expect(screen.queryByText("api")).not.toBeInTheDocument(),
+  );
+});
