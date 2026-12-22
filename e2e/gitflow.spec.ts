@@ -151,6 +151,24 @@ test.describe("gitflow commands", () => {
     expect(repo.git("status", "--porcelain")).toBe("");
   });
 
+  test("leave no half-done merge when git has no identity", async ({
+    app,
+    repo,
+  }) => {
+    await openAndInit(app, repo);
+    await call(app, "start_feature", { name: "x" });
+    repo.commit("feat: x", { "x.txt": "x" });
+    repo.git("config", "--global", "--unset-all", "user.name");
+    repo.git("config", "--global", "--unset-all", "user.email");
+    const before = state(repo);
+    const reply = await call(app, "finish_feature");
+    expect(reply.err).toBeDefined();
+    expect(state(repo)).toBe(before);
+    expect(branch(repo)).toBe("feature/x");
+    expect(repo.git("status", "--porcelain")).toBe("");
+    expect(repo.git("status")).not.toContain("merg");
+  });
+
   test("add no empty merge commit when there is nothing to merge", async ({
     app,
     repo,

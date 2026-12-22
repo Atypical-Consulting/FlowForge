@@ -56,7 +56,13 @@ pub fn merge_no_ff(
         return Err(GitflowError::UnbornHead);
     }
 
-    // 6. Perform merge (this stages changes into index)
+    // 6. Perform merge (this stages changes into index). Get the signature
+    //    first: without an identity the merge could not be committed.
+    let sig = repo.signature().map_err(|_| {
+        GitflowError::Git(
+            "Git does not know who you are: set user.name and user.email first".to_string(),
+        )
+    })?;
     repo.merge(&[&annotated], None, None)?;
 
     // 7. Check for conflicts
@@ -75,7 +81,6 @@ pub fn merge_no_ff(
     let mut index = repo.index()?;
     let tree_oid = index.write_tree()?;
     let tree = repo.find_tree(tree_oid)?;
-    let sig = repo.signature()?;
 
     let commit_oid = repo.commit(
         Some("HEAD"),
