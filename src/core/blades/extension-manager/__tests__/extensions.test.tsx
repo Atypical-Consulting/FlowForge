@@ -55,7 +55,7 @@ it.each([
       "error",
     ),
   );
-  await waitFor(() => expect(screen.getByText(/Demo/)).toBeInTheDocument());
+  await waitFor(() => expect(useToastStore.getState().toasts).not.toEqual([]));
   const messages = useToastStore.getState().toasts.map((t) => t.message);
   expect(messages.join()).toContain("failed to activate");
   expect(messages.join()).not.toContain("enabled");

@@ -146,3 +146,32 @@ test("the header menu keeps the unfinished message when leaving is refused", asy
     "add a thing",
   );
 });
+
+test("a failed 'Stash and Switch' says why and where the changes are", async ({
+  app,
+  repo,
+  page,
+}) => {
+  repo.git("branch", "develop");
+  repo.write("README.md", "# Changed\n");
+  await app.open(repo);
+  const stashAndSwitch = async () => {
+    await page.getByLabel("Branch: main").click();
+    await page.getByRole("option", { name: /develop/ }).click();
+    await page.getByRole("button", { name: "Stash and Switch" }).click();
+  };
+
+  app.stubs.set("stash_save", () => ({
+    err: { type: "OperationFailed", message: "index is locked" },
+  }));
+  await stashAndSwitch();
+  await expect(page.getByText(/not stash.*index is locked/)).toBeVisible();
+
+  app.stubs.delete("stash_save");
+  app.stubs.set("checkout_branch", () => ({
+    err: { type: "OperationFailed", message: "no" },
+  }));
+  await stashAndSwitch();
+  await expect(page.getByText(/kept in the latest stash/)).toBeVisible();
+  expect(repo.git("stash", "list")).toContain("before switching to develop");
+});
