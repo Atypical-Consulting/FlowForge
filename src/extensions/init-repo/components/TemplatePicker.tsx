@@ -141,7 +141,7 @@ export function TemplatePicker() {
             {Array.from({ length: 8 }).map((_, i) => (
               <div
                 key={i}
-                className="animate-pulse bg-ctp-surface0 rounded h-8"
+                className="motion-safe:animate-pulse bg-ctp-surface0 rounded h-8"
               />
             ))}
           </div>

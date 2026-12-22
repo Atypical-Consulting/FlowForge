@@ -11,7 +11,7 @@ export function ValidationErrors({
 }: ValidationErrorsProps) {
   if (isValidating) {
     return (
-      <div className="text-sm text-ctp-overlay1 animate-pulse">
+      <div className="text-sm text-ctp-overlay1 motion-safe:animate-pulse">
         Validating...
       </div>
     );

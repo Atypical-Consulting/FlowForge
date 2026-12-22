@@ -469,9 +469,9 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
         {/* Loading overlay (pulsing animation — GLTFLoader.parse doesn't report progress for in-memory data) */}
         {!modelReady && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-ctp-mantle z-10">
-            <Box className="w-8 h-8 text-ctp-overlay0 animate-pulse" />
+            <Box className="w-8 h-8 text-ctp-overlay0 motion-safe:animate-pulse" />
             <div className="w-48 h-1.5 bg-ctp-surface0 rounded-full overflow-hidden">
-              <div className="h-full bg-ctp-blue rounded-full w-full animate-pulse" />
+              <div className="h-full bg-ctp-blue rounded-full w-full motion-safe:animate-pulse" />
             </div>
             <p className="text-xs text-ctp-overlay0">Loading model...</p>
           </div>

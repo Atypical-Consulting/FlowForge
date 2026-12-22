@@ -33,12 +33,12 @@ export function ScopeFrequencyChart({
   if (loading) {
     return (
       <div className="space-y-2">
-        <div className="h-4 w-24 bg-ctp-surface1 rounded animate-pulse" />
+        <div className="h-4 w-24 bg-ctp-surface1 rounded motion-safe:animate-pulse" />
         <div className="space-y-1.5">
           {[...Array(5)].map((_, i) => (
             <div
               key={i}
-              className="h-6 bg-ctp-surface1 rounded animate-pulse"
+              className="h-6 bg-ctp-surface1 rounded motion-safe:animate-pulse"
               style={{ width: `${100 - i * 15}%` }}
             />
           ))}
