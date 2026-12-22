@@ -258,7 +258,7 @@ export const test = base.extend<Fixtures>({
       const response = await route.fetch();
       // tauri-build hashes the inline scripts of index.html the same way.
       const hashes = [
-        ...(await response.text()).matchAll(/<script>([\s\S]*?)<\/script>/g),
+        ...(await response.text()).matchAll(/<script>([\s\S]*?)<\/script>/gi),
       ].map(
         ([, code]) =>
           `'sha256-${createHash("sha256").update(code).digest("base64")}'`,
