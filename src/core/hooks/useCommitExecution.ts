@@ -5,6 +5,8 @@ import { toast } from "@/framework/stores/toast";
 import { commands, type GitError } from "../../bindings";
 import { getErrorMessage } from "../lib/errors";
 import { runSync } from "../lib/syncRemote";
+import { useGitOpsStore } from "../stores/domain/git-ops";
+import { trackRepository } from "../stores/domain/git-ops/trackRepository";
 
 function commitErrorMessage(error: GitError): string {
   // The backend only sends the paths for this one.
@@ -95,7 +97,8 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
   };
 
   const commitAndPush = async (message: string, amend = false) => {
-    if (await commit(message, amend)) await push();
+    const isSameRepository = trackRepository(useGitOpsStore.getState);
+    if ((await commit(message, amend)) && isSameRepository()) await push();
   };
 
   return {

@@ -1,5 +1,6 @@
 import { useToastStore } from "@/framework/stores/toast";
 import { gitHookBus } from "../services/gitHookBus";
+import { useGitOpsStore } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
 import { ok } from "../test-utils/mocks/tauri-commands";
 import { getSyncRemote, runSync } from "./syncRemote";
@@ -70,4 +71,16 @@ it("runs one sync at a time and tells the panels when it is done", async () => {
   expect(await push).toBe(true);
   await vi.waitFor(() => expect(onPush).toHaveBeenCalled());
   unsubscribe();
+});
+
+it("does not push another repository opened while reading the remotes", async () => {
+  mocks.pushToRemote.mockClear();
+  useGitOpsStore.setState({ repoStatus: { repoPath: "/a" } as never });
+  mocks.getRemotes.mockImplementation(async () => {
+    useGitOpsStore.setState({ repoStatus: { repoPath: "/b" } as never });
+    return ok([]);
+  });
+
+  expect(await runSync("push")).toBe(false);
+  expect(mocks.pushToRemote).not.toHaveBeenCalled();
 });

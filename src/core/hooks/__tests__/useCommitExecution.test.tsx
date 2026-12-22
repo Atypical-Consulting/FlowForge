@@ -12,6 +12,7 @@ vi.mock("../../../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 
 import { useToastStore } from "@/framework/stores/toast";
+import { useGitOpsStore } from "../../stores/domain/git-ops";
 import { useCommitExecution } from "../useCommitExecution";
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -66,6 +67,20 @@ describe("useCommitExecution", () => {
       expect.anything(),
     );
     expect(result.current.isPushing).toBe(false);
+  });
+
+  it("does not push another repository opened while committing", async () => {
+    useGitOpsStore.setState({ repoStatus: { repoPath: "/a" } as never });
+    mocks.createCommit.mockImplementation(async () => {
+      useGitOpsStore.setState({ repoStatus: { repoPath: "/b" } as never });
+      return { status: "ok", data: {} };
+    });
+    const { result } = renderHook(() => useCommitExecution(), { wrapper });
+
+    await act(() => result.current.commitAndPush("feat: x"));
+
+    expect(mocks.createCommit).toHaveBeenCalled();
+    expect(mocks.pushToRemote).not.toHaveBeenCalled();
   });
 
   it("creates one commit when submitted twice in a row", async () => {

@@ -7,6 +7,8 @@ import {
   formatSyncException,
   type SyncOperation,
 } from "../../extensions/sync/lib/syncMessages";
+import { useGitOpsStore } from "../stores/domain/git-ops";
+import { trackRepository } from "../stores/domain/git-ops/trackRepository";
 import { usePreferencesStore } from "../stores/domain/preferences";
 import { queryClient } from "./queryClient";
 
@@ -45,6 +47,7 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     return false;
   }
   running = operation;
+  const isSameRepository = trackRepository(useGitOpsStore.getState);
   try {
     const run = {
       push: commands.pushToRemote,
@@ -52,6 +55,8 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
       fetch: commands.fetchFromRemote,
     }[operation];
     const remote = await getSyncRemote();
+    // The backend acts on the repository open now, not on the one asked for.
+    if (!isSameRepository()) return false;
     const result = await run(remote, new Channel<SyncProgress>());
     const outcome = describeSyncResult(operation, result, remote);
     if (!outcome.ok) {
