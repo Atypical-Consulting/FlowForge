@@ -67,6 +67,28 @@ fn last_operation(repo: &git2::Repository) -> Result<Option<LastOperation>, GitE
             let step = UndoStep::Checkout(from.to_string());
             return Ok(Some(LastOperation { step, message: msg, before }));
         }
+        // A rebase leaves one entry per step, the last of which changes nothing:
+        // the branch's own reflog has the whole operation as a single move.
+        if msg.contains("(finish)") {
+            let moved = repo.reflog(head.name()?)?;
+            let Some(entry) = moved.get(0).filter(|e| Some(e.id_new()) == head.target()) else {
+                return Ok(None);
+            };
+            if entry.id_old() == entry.id_new() || entry.id_old().is_zero() {
+                return Ok(None);
+            }
+            let before = entry.id_old();
+            let step = UndoStep::Move { target: before };
+            return Ok(Some(LastOperation { step, message: msg, before }));
+        }
+        // An aborted one put everything back: look past all of its steps.
+        if msg.contains("(abort)") {
+            while i < reflog.len() && !message(i).contains("(start)") {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
         // `git stash` logs "reset: moving to HEAD": nothing to undo there.
         if entry.id_old() == entry.id_new() {
             i += 1;
@@ -150,7 +172,7 @@ fn parse_undo_description(msg: &str) -> String {
         "Undo merge".to_string()
     } else if msg.starts_with("rebase") {
         "Undo rebase".to_string()
-    } else if msg.starts_with("pull:") {
+    } else if msg.starts_with("pull") {
         "Undo pull".to_string()
     } else {
         format!("Undo: {}", msg)
@@ -228,5 +250,33 @@ mod tests {
         );
         undo_in_repo(&repo).unwrap();
         assert_eq!(tip(&repo, "main"), before);
+    }
+
+    #[test]
+    fn undoing_a_rebase_restores_the_branch() {
+        let (_dir, repo) = init_repo();
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "a.txt", "one\n", "one");
+        let topic = commit_file(&repo, "b.txt", "two\n", "two");
+        checkout(&repo, "main");
+        commit_file(&repo, "c.txt", "three\n", "three");
+        checkout(&repo, "topic");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(repo.workdir().unwrap())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+        };
+        if git(&["rebase", "main"]).is_err() {
+            eprintln!("git not installed, skipping");
+            return;
+        }
+        assert_ne!(tip(&repo, "topic"), topic);
+
+        undo_in_repo(&repo).unwrap();
+        assert_eq!(tip(&repo, "topic"), topic);
+        assert_eq!(current_branch(&repo), "topic");
     }
 }
