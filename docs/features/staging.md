@@ -4,31 +4,35 @@ FlowForge gives you fine-grained control over what goes into each commit, with a
 
 ## Viewing Changes
 
-The Changes panel lists all modified, added, and deleted files in your working directory. Each file shows its status icon and relative path. Click a file to view its diff in the editor pane.
+The Changes view lists the files with changes: staged, changed and untracked. The diff of the selected file is beside the list, and the commit message below it.
 
 ## Staging Files
 
-- **Stage a single file** with the **Stage** button that appears when you hover it, or select it and press **Space**.
-- **Stage all files** with **Stage All** or the **Cmd/Ctrl+Shift+A** shortcut.
-- **Unstage a file** with the **Unstage** button on a staged file.
+- **Stage a file** with the **+** button on its row, **Stage file** above its diff, or **Space**. **Unstage file** takes it back.
+- **Stage a folder** with its **Stage folder** button, in the tree view.
+- **Stage a section** with **Stage all changed** or **Stage all untracked**; **Unstage all** empties the staged section. While a filter hides some files, the buttons read **Stage listed** and **Unstage listed**, and leave the hidden ones alone.
+- **Stage all files**, changed and untracked, with **Cmd/Ctrl+Shift+A**, whatever is listed.
 
-Staged files appear in the upper section of the Changes panel, while unstaged files remain below.
+Staging a file in conflict marks it as resolved. FlowForge asks first while conflict markers remain in it, and offers the conflict resolver.
 
 ## Writing Commits
 
-Enter your commit message in the text area at the bottom of the sidebar. The first line is treated as the commit summary. Press **Commit** to create the commit.
+Enter the message under the files. The first line is the summary, and the counter shows its length. **Commit** commits what is staged; without anything staged, the form says so. An unfinished message is kept for each repository while FlowForge is open.
+
+**Write Commit Message** in the command palette opens Changes and puts the cursor in the message, from any view.
 
 ### Amend Mode
 
-Toggle amend mode with **Cmd/Ctrl+Shift+M** to modify the most recent commit. The previous commit message is loaded into the text area, and any staged changes are folded into the amended commit.
+Toggle amend mode with **Cmd/Ctrl+Shift+M** to modify the most recent commit; it opens Changes if needed. The previous commit message is loaded into the text area, and any staged changes are folded into the amended commit.
 
 ## Diff Viewer
 
-The built-in diff viewer highlights added and removed lines with Catppuccin-themed colors. It supports:
+The diff beside the list is where you review and stage:
 
-- **Inline and side-by-side** layouts.
-- **Syntax highlighting** for common file types.
-- **Large file handling** with virtualized scrolling.
+- **Stage hunk** above each hunk stages it. Tick lines in the margin to stage only those: the button then reads **Stage 2 lines**.
+- **Previous file** and **Next file** move through the list.
+- **Side-by-side** and **Inline** switch the layout; **Show all** shows the unchanged lines and **Collapse** folds them.
+- **Expand diff** gives it the whole view, at the same place and with the same lines ticked. **Escape** or **Restore diff** brings the list back.
 
 ## Undo Last Commit
 

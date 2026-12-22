@@ -11,7 +11,7 @@ FlowForge supports keyboard shortcuts for common operations. On macOS, **Cmd** i
 | `Cmd/Ctrl + Shift + O` | Clone repository |
 | `Cmd/Ctrl + N` | Initialize a new repository |
 | `Cmd/Ctrl + ,` | Open settings |
-| `Escape` | Restore an expanded blade, or close the current blade |
+| `Escape` | Restore an expanded diff or blade, or close the current blade |
 | `Backspace` | Close the current blade |
 | `Alt + ←` / `Alt + →` | Move to the previous or next blade |
 
@@ -32,7 +32,7 @@ FlowForge supports keyboard shortcuts for common operations. On macOS, **Cmd** i
 | `Cmd/Ctrl + Shift + U` | Push to remote (Upload) |
 | `Cmd/Ctrl + Shift + L` | Pull from remote (Latest) |
 | `Cmd/Ctrl + Shift + F` | Fetch from remote |
-| `Cmd/Ctrl + Shift + M` | Toggle amend commit mode |
+| `Cmd/Ctrl + Shift + M` | Toggle amend commit mode, in Changes |
 | `Cmd/Ctrl + Shift + N` | Create a branch |
 
 ## Changes View
@@ -42,8 +42,8 @@ FlowForge supports keyboard shortcuts for common operations. On macOS, **Cmd** i
 | `↓` / `J` | Select the next file |
 | `↑` / `K` | Select the previous file |
 | `Space` | Stage or unstage the selected file |
-| `Enter` | Expand the diff of the selected file |
-| `Alt + ↓` / `Alt + ↑` | Next or previous file in the expanded diff |
+| `Enter` | Expand the diff of the selected file, or restore it |
+| `Alt + ↓` / `Alt + ↑` | Next or previous file, from the diff too |
 
 ## History View
 
