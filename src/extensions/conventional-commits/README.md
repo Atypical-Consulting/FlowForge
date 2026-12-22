@@ -19,7 +19,6 @@ conventional-commits/
 │   │   └── index.ts
 │   └── conventional-commit/
 │       ├── ConventionalCommitBlade.tsx  # Commit composer blade
-│       ├── hooks/                      # Blade-local hooks (useBladeFormGuard)
 │       └── index.ts
 ├── components/
 │   ├── BreakingChangeSection.tsx
