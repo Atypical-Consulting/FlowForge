@@ -654,12 +654,9 @@ pub fn pull_branch(
     }
 
     if analysis.is_normal() {
-        // Normal merge required. Try it in memory first: a conflicting pull is
-        // refused, and undoing one in the working tree would take the user's
-        // uncommitted changes with it.
-        let ours = repo.find_commit(local_oid)?;
-        let theirs = repo.find_commit(fetch_commit.id())?;
-        if repo.merge_commits(&ours, &theirs, None)?.has_conflicts() {
+        if !crate::git::merge::merge_into_working_tree(repo, &fetch_commit, None)? {
+            // Edits the merge did not touch stay.
+            crate::git::merge::abort_merge_in_repo(repo)?;
             return Ok(base(
                 false,
                 "Merge conflicts detected. Pull aborted; resolve manually or use a merge tool."
@@ -668,8 +665,6 @@ pub fn pull_branch(
                 false,
             ));
         }
-
-        crate::git::merge::merge_into_working_tree(repo, &fetch_commit)?;
 
         // No conflicts - but we don't auto-commit
         // User should review and commit the merge

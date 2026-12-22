@@ -2,8 +2,7 @@
 
 use git2::{BranchType, Oid, Repository};
 
-use crate::git::cli::{commit_with_git, signs_commits};
-use crate::git::merge::merge_into_working_tree;
+use crate::git::merge::{abort_merge_in_repo, merge_into_working_tree};
 use crate::gitflow::checkout::{checkout_branch_safe, ensure_clean_working_tree};
 use crate::gitflow::error::GitflowError;
 
@@ -31,10 +30,7 @@ pub fn merge_no_ff(
     ensure_clean_working_tree(repo)?;
 
     // 1. Get source commit
-    let source = repo
-        .find_branch(source_branch, BranchType::Local)?
-        .get()
-        .peel_to_commit()?;
+    let source = repo.find_branch(source_branch, BranchType::Local)?;
 
     // 2. Checkout target branch (safe: never overwrites local changes; no-op if
     //    already on it)
@@ -44,7 +40,7 @@ pub fn merge_no_ff(
     let target = repo.head()?.peel_to_commit()?;
 
     // 4. Get annotated commit for merge analysis
-    let annotated = repo.find_annotated_commit(source.id())?;
+    let annotated = repo.reference_to_annotated_commit(source.get())?;
 
     // 5. Run merge analysis
     let (analysis, _) = repo.merge_analysis(&[&annotated])?;
@@ -58,53 +54,21 @@ pub fn merge_no_ff(
         return Err(GitflowError::UnbornHead);
     }
 
-    // 6. Perform merge (this stages changes into index). Get the signature
-    //    first: without an identity the merge could not be committed.
-    let sig = repo.signature().map_err(|_| {
+    // 6. Merge and commit. Get the signature first: without an identity the
+    //    merge could not be committed.
+    repo.signature().map_err(|_| {
         GitflowError::Git(
             "Git does not know who you are: set user.name and user.email first".to_string(),
         )
     })?;
-    merge_into_working_tree(repo, &annotated)?;
-
-    // 7. Check for conflicts
-    let index = repo.index()?;
-    if index.has_conflicts() {
-        // Clean up merge state so repo isn't left in MERGING state
-        repo.cleanup_state()?;
-        // Restore index and working tree to the target commit, discarding only
-        // what the merge itself produced (the tree was verified clean above).
-        // A forced checkout alone would leave conflict entries in the index.
-        repo.reset(target.as_object(), git2::ResetType::Hard, None)?;
+    if !merge_into_working_tree(repo, &annotated, Some(message))? {
+        // Back to the target commit, which only discards what the merge itself
+        // produced: the tree was verified clean above.
+        abort_merge_in_repo(repo)?;
         return Err(GitflowError::MergeConflict);
     }
 
-    // 8. Create merge commit with two parents (--no-ff behavior)
-    let mut index = repo.index()?;
-    let tree_oid = index.write_tree()?;
-    let tree = repo.find_tree(tree_oid)?;
-
-    let commit_oid = if signs_commits(repo) {
-        commit_with_git(repo, message, None, &["--no-verify"]).inspect_err(|_| {
-            // As for a conflict: the tree was clean before the merge.
-            let _ = repo.cleanup_state();
-            let _ = repo.reset(target.as_object(), git2::ResetType::Hard, None);
-        })?
-    } else {
-        repo.commit(
-            Some("HEAD"),
-            &sig,
-            &sig,
-            message,
-            &tree,
-            &[&target, &source],
-        )?
-    };
-
-    // 9. Clean up merge state
-    repo.cleanup_state()?;
-
-    Ok(commit_oid)
+    Ok(repo.head()?.peel_to_commit()?.id())
 }
 
 #[cfg(test)]

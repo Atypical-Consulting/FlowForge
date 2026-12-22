@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use tauri::State;
 
 use crate::git::branch::{changed_paths, checkout_tree_safe, ensure_no_operation_in_progress};
-use crate::git::cli::{commit_with_git, signs_commits};
+use crate::git::cli::{git_available, run_git};
 use crate::git::commit::conflicted_paths;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
@@ -107,21 +107,74 @@ fn find_source_branch<'r>(
         .map_err(|_| GitError::BranchNotFound(name.to_string()))
 }
 
-/// `git merge --no-commit`, naming the files that stand in the way where
-/// libgit2 only counts them.
+/// `git merge --no-ff`, committing with `message` unless there is none. Returns
+/// whether it went through: `false` leaves the merge and its conflicts pending.
 pub(crate) fn merge_into_working_tree(
     repo: &git2::Repository,
     source: &git2::AnnotatedCommit<'_>,
-) -> Result<(), GitError> {
-    let Err(e) = repo.merge(&[source], None, None) else {
-        return Ok(());
-    };
-    match overwritten_by_merge(repo, source.id()) {
-        Ok(files) if !files.is_empty() => {
-            Err(GitError::CheckoutWouldOverwrite(files.join(", ")))
-        }
-        _ => Err(e.into()),
+    message: Option<&str>,
+) -> Result<bool, GitError> {
+    if !git_available() {
+        return merge_with_libgit2(repo, source, message);
     }
+    let oid = source.id().to_string();
+    // The name ends up in the conflict markers. A tag of that name comes first.
+    let refname = source.refname().unwrap_or(&oid);
+    let short = refname.trim_start_matches("refs/heads/").trim_start_matches("refs/remotes/");
+    let same = repo.revparse_single(short).is_ok_and(|object| object.id() == source.id());
+    let name = if same { short } else { refname };
+
+    let mut args = vec!["-c", "merge.autoStash=false", "merge", "--quiet", "--no-ff", "--no-squash"];
+    args.push("--allow-unrelated-histories");
+    match message {
+        Some(message) => args.extend(["--commit", "--no-edit", "-m", message]),
+        None => args.push("--no-commit"),
+    }
+    args.push(name);
+    let Err(printed) = run_git(repo, &args, &[], &[]) else {
+        return Ok(true);
+    };
+    if repo.state() == git2::RepositoryState::Merge {
+        // Without conflicts left when git remembered how to resolve them.
+        if repo.index()?.has_conflicts() || printed.contains("Automatic merge failed") {
+            return Ok(false);
+        }
+        let _ = abort_merge_in_repo(repo);
+        return Err(GitError::OperationFailed(format!("Git refused the merge: {printed}")));
+    }
+    match overwritten_by_merge(repo, source.id()) {
+        Ok(files) if !files.is_empty() => Err(GitError::CheckoutWouldOverwrite(files.join(", "))),
+        _ => Err(GitError::OperationFailed(printed)),
+    }
+}
+
+/// [`merge_into_working_tree`] without git.
+fn merge_with_libgit2(
+    repo: &git2::Repository,
+    source: &git2::AnnotatedCommit<'_>,
+    message: Option<&str>,
+) -> Result<bool, GitError> {
+    let head = repo.head()?.peel_to_commit()?;
+    if let Err(e) = repo.merge(&[source], None, None) {
+        return match overwritten_by_merge(repo, source.id()) {
+            Ok(files) if !files.is_empty() => {
+                Err(GitError::CheckoutWouldOverwrite(files.join(", ")))
+            }
+            _ => Err(e.into()),
+        };
+    }
+    let mut index = repo.index()?;
+    if index.has_conflicts() {
+        return Ok(false);
+    }
+    if let Some(message) = message {
+        let tree = repo.find_tree(index.write_tree()?)?;
+        let author = repo.signature()?;
+        let source = repo.find_commit(source.id())?;
+        repo.commit(Some("HEAD"), &author, &author, message, &tree, &[&head, &source])?;
+        repo.cleanup_state()?;
+    }
+    Ok(true)
 }
 
 /// Everything staged, and what the merge changes that was edited on disk.
@@ -228,20 +281,15 @@ pub(crate) fn merge_branch_in_repo(
     }
 
     // Before touching anything: without an identity the merge would stop halfway.
-    let sig = repo.signature().map_err(|e| {
+    repo.signature().map_err(|e| {
         GitError::SignatureError(format!(
             "Could not determine commit author. Please configure git: {}",
             e.message()
         ))
     })?;
 
-    // Normal merge
-    merge_into_working_tree(repo, &annotated)?;
-
-    // Check for conflicts
-    let index = repo.index()?;
-    if index.has_conflicts() {
-        let conflicted_files = conflicted_paths(&index)?;
+    if !merge_into_working_tree(repo, &annotated, Some(&subject))? {
+        let conflicted_files = conflicted_paths(&repo.index()?)?;
 
         // libgit2 writes MERGE_MSG as "Merge branch 'x'" without git's
         // " into <target>" part; rewrite it the way git does so the commit
@@ -262,35 +310,10 @@ pub(crate) fn merge_branch_in_repo(
         });
     }
 
-    // No conflicts - create merge commit
-    let head_commit = head.peel_to_commit()?;
-    let mut index = repo.index()?;
-    let tree_oid = index.write_tree()?;
-    let tree = repo.find_tree(tree_oid)?;
-
-    let merge_commit_oid = if signs_commits(repo) {
-        // The hooks of `git commit` are not for a merge without conflicts.
-        commit_with_git(repo, &subject, None, &["--no-verify"]).inspect_err(|_| {
-            let _ = abort_merge_in_repo(repo);
-        })?
-    } else {
-        repo.commit(
-            Some("HEAD"),
-            &sig,
-            &sig,
-            &subject,
-            &tree,
-            &[&head_commit, &source_commit],
-        )?
-    };
-
-    // Clean up merge state
-    repo.cleanup_state()?;
-
     Ok(MergeResult {
         success: true,
         analysis: MergeAnalysisResult::Normal,
-        commit_oid: Some(merge_commit_oid.to_string()),
+        commit_oid: Some(repo.head()?.peel_to_commit()?.id().to_string()),
         fast_forwarded: false,
         has_conflicts: false,
         conflicted_files: vec![],
@@ -346,9 +369,13 @@ pub async fn get_merge_status(state: State<'_, RepositoryState>) -> Result<Merge
 ///
 /// Only what the merge touched goes back to HEAD. A merge may start with
 /// uncommitted edits in unrelated files, so a hard reset would destroy them.
-fn abort_merge_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+pub(crate) fn abort_merge_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
     if repo.state() != git2::RepositoryState::Merge {
         return Err(GitError::NoMergeInProgress);
+    }
+    // Git refuses when a file is both staged and edited since.
+    if git_available() && run_git(repo, &["merge", "--abort"], &[], &[]).is_ok() {
+        return Ok(());
     }
     let workdir = repo
         .workdir()
@@ -418,7 +445,8 @@ pub async fn abort_merge(state: State<'_, RepositoryState>) -> Result<(), GitErr
 mod tests {
     use super::*;
     use crate::gitflow::test_support::{
-        checkout, commit_file, create_and_checkout, init_repo, read_file, write_file,
+        checkout, commit_file, commit_filter, create_and_checkout, git, init_repo, read_file,
+        write_file,
     };
 
     /// `main` and `topic` both edit `shared.txt` (conflict) on top of a shared base.
@@ -477,7 +505,7 @@ mod tests {
         assert!(result.success);
         assert!(!result.fast_forwarded);
         let commit = merge_commit(&repo, &result);
-        assert_eq!(commit.message().unwrap(), "Merge branch 'topic' into main");
+        assert_eq!(commit.message().unwrap().trim_end(), "Merge branch 'topic' into main");
         assert_eq!(commit.parent_count(), 2);
         assert_eq!(repo.state(), git2::RepositoryState::Clean);
         assert!(!repo.path().join("MERGE_MSG").exists());
@@ -495,7 +523,7 @@ mod tests {
         let result = merge_branch_in_repo(&repo, "topic").unwrap();
 
         assert_eq!(
-            merge_commit(&repo, &result).message().unwrap(),
+            merge_commit(&repo, &result).message().unwrap().trim_end(),
             "Merge branch 'topic'"
         );
     }
@@ -516,7 +544,7 @@ mod tests {
         let result = merge_branch_in_repo(&repo, "origin/topic").unwrap();
 
         assert_eq!(
-            merge_commit(&repo, &result).message().unwrap(),
+            merge_commit(&repo, &result).message().unwrap().trim_end(),
             "Merge remote-tracking branch 'origin/topic' into main"
         );
     }
@@ -703,5 +731,42 @@ mod tests {
         merge_branch_in_repo(&repo, "other").unwrap_err();
         assert_eq!(repo.head().unwrap().target(), Some(before));
         assert_eq!(repo.state(), git2::RepositoryState::Clean);
+    }
+
+    #[test]
+    fn a_merge_runs_the_filters_and_merge_drivers_of_the_repository() {
+        let (_dir, repo) = init_repo();
+        commit_filter(&repo);
+        git(&repo, &["config", "merge.keep.driver", "true"]);
+        commit_file(&repo, ".gitattributes", "*.up filter=up\nshared.txt merge=keep\n", "keep");
+        diverge_with_conflict(&repo);
+        checkout(&repo, "topic");
+        commit_file(&repo, "a.up", "text\n", "add a");
+        checkout(&repo, "main");
+
+        assert!(merge_branch_in_repo(&repo, "topic").unwrap().success);
+
+        assert_eq!(read_file(&repo, "a.up"), "TEXT\n");
+        assert_eq!(read_file(&repo, "shared.txt"), "main\n");
+        assert_eq!(git(&repo, &["status", "--short"]), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hook_can_refuse_a_merge() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = init_repo();
+        diverge_cleanly(&repo);
+        let before = repo.head().unwrap().target();
+        let hook = dir.path().join(".git/hooks/pre-merge-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\necho not on Fridays >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let refused = merge_branch_in_repo(&repo, "topic").unwrap_err().to_string();
+
+        assert!(refused.contains("not on Fridays"), "{refused}");
+        assert_eq!((repo.head().unwrap().target(), repo.state()), (before, git2::RepositoryState::Clean));
+        assert!(!dir.path().join("topic.txt").exists());
     }
 }
