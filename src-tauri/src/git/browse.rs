@@ -55,7 +55,8 @@ fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>,
                     known_names.insert(name.clone());
 
                     match entry.kind() {
-                        Some(git2::ObjectType::Tree) => {
+                        // A submodule (a commit entry) is browsed like a folder.
+                        Some(git2::ObjectType::Tree | git2::ObjectType::Commit) => {
                             dirs.push(RepoFileEntry {
                                 name,
                                 path: entry_path,
@@ -346,5 +347,22 @@ mod tests {
             let err = list_files(&repo, path).unwrap_err();
             assert!(matches!(err, GitError::InvalidPath(_)), "{path}: {err:?}");
         }
+    }
+
+    #[test]
+    fn submodule_is_listed_as_a_folder() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut builder = repo.treebuilder(None).unwrap();
+        builder.insert("lib", head.id(), 0o160000).unwrap();
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "sub", &tree, &[&head]).unwrap();
+        fs::create_dir(dir.path().join("lib")).unwrap();
+        fs::write(dir.path().join("lib/x.txt"), "x").unwrap();
+
+        let root = list_files(&repo, "").unwrap();
+        assert_eq!((root[0].name.as_str(), root[0].is_dir), ("lib", true));
+        assert_eq!(list_files(&repo, "lib").unwrap()[0].path, "lib/x.txt");
     }
 }
