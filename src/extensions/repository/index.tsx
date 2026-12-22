@@ -1,9 +1,11 @@
+import { listen } from "@tauri-apps/api/event";
 import { FolderOpen, FolderTree, GitFork, RefreshCw, X } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { openBlade } from "@/framework/layout/bladeOpener";
 import { toast } from "@/framework/stores/toast";
 import { BladeBreadcrumb } from "../../core/blades/_shared/BladeBreadcrumb";
+import { queryClient } from "../../core/lib/queryClient";
 import { refreshRepositoryState } from "../../core/lib/repositoryRefresh";
 import {
   isRepositoryOpen,
@@ -34,6 +36,15 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
       <BladeBreadcrumb path={props.path || ""} />
     ),
   });
+
+  // ── File viewers and browser ────────────────────────────────────────
+  // They show HEAD (or the working tree): re-read what is on screen when a
+  // commit, a checkout or another program changes it.
+  const unlisten = await listen("repository-changed", () => {
+    queryClient.invalidateQueries({ queryKey: ["repoFile"] });
+    queryClient.invalidateQueries({ queryKey: ["repoFiles"] });
+  });
+  api.onDispose(() => unlisten());
 
   // ── Commands ────────────────────────────────────────────────────────
   api.registerCommand({

@@ -38,3 +38,27 @@ it("lets the keyboard reach and open a commit", async () => {
   fireEvent.click(badge); // what Enter does on a button
   expect(onSelect).toHaveBeenCalledWith("aaaa");
 });
+
+it("colours the branches by the repository's own Gitflow names", async () => {
+  await renderPanel();
+  const { gitflowStatus } = useGitOpsStore.getState();
+  act(() =>
+    useGitOpsStore.setState({
+      gitflowStatus: {
+        context: {
+          config: {
+            mainBranch: "trunk",
+            developBranch: "main",
+            featurePrefix: "",
+            releasePrefix: "",
+            hotfixPrefix: "",
+          },
+        },
+      } as unknown as typeof gitflowStatus,
+    }),
+  );
+  expect(screen.getByText("main", { selector: ".rounded-full" })).toHaveClass(
+    "border-ctp-green",
+  );
+  useGitOpsStore.setState({ gitflowStatus });
+});

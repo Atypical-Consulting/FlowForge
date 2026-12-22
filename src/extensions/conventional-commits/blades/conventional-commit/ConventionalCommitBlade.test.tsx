@@ -74,4 +74,28 @@ describe("ConventionalCommitBlade", () => {
       body: "my body",
     });
   });
+
+  it("does not bring back a scope removed from a message in progress", async () => {
+    mocks.inferScopeFromStaged.mockResolvedValue(ok("api"));
+    useConventionalStore.setState({ commitType: "feat", description: "x" });
+    renderBlade();
+    await screen.findByText("Inferred from files:", { exact: false });
+    expect(useConventionalStore.getState().scope).toBe("");
+  });
+
+  it("names its fields after their labels", () => {
+    useConventionalStore.setState({ commitType: "feat", isBreaking: true });
+    renderBlade();
+    for (const label of [
+      "Scope (optional)",
+      "Description *",
+      "Body (optional)",
+      "Describe the breaking change *",
+    ])
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "feat" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
 });

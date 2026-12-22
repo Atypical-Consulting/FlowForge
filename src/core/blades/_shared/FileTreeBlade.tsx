@@ -227,7 +227,7 @@ export function FileTreeBlade({
       {/* Summary */}
       <div className="flex items-center justify-between px-3">
         <span className="text-xs text-ctp-subtext0">
-          {files.length} files changed{" "}
+          {files.length} {files.length === 1 ? "file" : "files"} changed{" "}
           <span className="text-ctp-green">+{totalAdditions}</span>{" "}
           <span className="text-ctp-red">-{totalDeletions}</span>
         </span>

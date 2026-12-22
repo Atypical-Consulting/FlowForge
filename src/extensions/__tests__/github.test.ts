@@ -64,7 +64,10 @@ vi.mock("../../core/lib/bladeOpener", () => ({
   openBlade: vi.fn(),
 }));
 vi.mock("../../core/lib/queryClient", () => ({
-  queryClient: { removeQueries: vi.fn() },
+  queryClient: {
+    removeQueries: vi.fn(),
+    getQueryCache: () => ({ subscribe: () => vi.fn() }),
+  },
 }));
 
 describe("github extension", () => {

@@ -182,7 +182,7 @@ export function CreateWorktreeDialog({
                 onChange={(e) => setSelectedBranch(e.target.value)}
                 className="w-full px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded text-sm focus:outline-none focus:border-ctp-blue"
               >
-                <option value="">Use current HEAD</option>
+                <option value="">New branch named after the worktree</option>
                 {branches.map((branch) => (
                   <option key={branch.name} value={branch.name}>
                     {branch.name}

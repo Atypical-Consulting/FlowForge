@@ -123,6 +123,8 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
       switch (e.key) {
         case "Escape":
           e.preventDefault();
+          // Or the global shortcut closes the blade beneath as well.
+          e.stopPropagation();
           closePanels();
           triggerRef.current?.focus();
           break;

@@ -1,5 +1,9 @@
 # Extension Trust Levels
 
+::: warning Not available yet
+FlowForge only runs its built-in extensions for now. The two other levels are a design: the code of an extension found in a repository is never loaded.
+:::
+
 FlowForge uses a three-tier trust model to control extension API access and execution isolation.
 
 Source: `src/framework/extension-system/types.ts`, `src/extensions/sandbox/sandbox-api-surface.ts`
@@ -9,8 +13,8 @@ Source: `src/framework/extension-system/types.ts`, `src/extensions/sandbox/sandb
 | Level | Label | API Access | Execution Environment | Examples |
 |-------|-------|-----------|----------------------|----------|
 | `built-in` | Built-in | Full ExtensionAPI | Main thread | GitHub, Content Viewers, Conventional Commits, Gitflow |
-| `user-trusted` | Trusted | Full ExtensionAPI | Main thread | User-installed extensions |
-| `sandboxed` | Sandboxed | sandbox-safe methods only | Worker (future) | Third-party extensions (v1.7.0+) |
+| `user-trusted` | Trusted | Full ExtensionAPI | Main thread | User-installed extensions (planned) |
+| `sandboxed` | Sandboxed | sandbox-safe methods only | Worker (future) | Third-party extensions (planned) |
 
 ## How Trust Level is Determined
 
@@ -20,7 +24,7 @@ Set automatically by `registerBuiltIn()` in `ExtensionHost.ts`. Built-in extensi
 
 ### User-trusted
 
-Applied to extensions installed by the user and loaded from disk via the Tauri asset protocol (`convertFileSrc`). These extensions have full API access since the user explicitly chose to install them.
+Planned for extensions the user installed and trusts, with full API access.
 
 ### Sandboxed
 

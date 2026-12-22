@@ -1,4 +1,3 @@
-import { Channel } from "@tauri-apps/api/core";
 import {
   ArrowDown,
   ArrowUp,
@@ -7,75 +6,28 @@ import {
   RotateCcw,
   Undo2,
 } from "lucide-react";
-import { gitHookBus } from "@/core/services/gitHookBus";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
 import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
-import type { SyncProgress } from "../../bindings";
 import { commands as tauriCommands } from "../../bindings";
 import { getErrorMessage } from "../../core/lib/errors";
 import { queryClient } from "../../core/lib/queryClient";
+import { getRunningSync, runSync } from "../../core/lib/syncRemote";
 import {
   isRepositoryOpen,
   useGitOpsStore as useRepositoryStore,
 } from "../../core/stores/domain/git-ops";
-import {
-  describeSyncResult,
-  formatSyncException,
-  type SyncOperation,
-} from "./lib/syncMessages";
-
-/** The sync operation in progress. They share refs, so only one runs at a time. */
-let running: SyncOperation | null = null;
+import type { SyncOperation } from "./lib/syncMessages";
 
 const whenRepoOpen = isRepositoryOpen;
 
-const SYNC_COMMANDS = {
-  push: tauriCommands.pushToRemote,
-  pull: tauriCommands.pullFromRemote,
-  fetch: tauriCommands.fetchFromRemote,
-} as const;
-
-/** `origin` when it exists, like git; otherwise the first configured remote. */
-async function getDefaultRemote(): Promise<string> {
-  const remotes = await tauriCommands.getRemotes();
-  if (remotes.status === "error") return "origin";
-  const names = remotes.data.map((r) => r.name);
-  return names.includes("origin") ? "origin" : (names[0] ?? "origin");
-}
-
-/**
- * Run a sync operation against the default remote and toast its outcome.
- *
- * The toast text comes from the backend result (branch, remote, counts), so
- * it stays correct even when the toolbar's branch display is stale.
- * On success the matching hook is emitted so the panels refresh.
- */
-async function runSync(operation: SyncOperation): Promise<void> {
-  if (running) {
-    toast.info(`Wait for the running ${running} to finish`);
-    return;
-  }
-  running = operation;
+/** Run a sync operation, with the toolbar showing it while it lasts. */
+async function sync(operation: SyncOperation): Promise<void> {
+  const done = runSync(operation);
   useToolbarRegistry.getState().refreshVisibility();
-  try {
-    const remote = await getDefaultRemote();
-    const channel = new Channel<SyncProgress>();
-    const result = await SYNC_COMMANDS[operation](remote, channel);
-    const outcome = describeSyncResult(operation, result, remote);
-    if (outcome.ok) {
-      toast.success(outcome.message);
-      gitHookBus.emitDid(operation);
-    } else {
-      toast.error(outcome.message);
-    }
-  } catch (error) {
-    toast.error(formatSyncException(operation, error));
-  } finally {
-    running = null;
-    useToolbarRegistry.getState().refreshVisibility();
-  }
+  await done;
+  useToolbarRegistry.getState().refreshVisibility();
 }
 
 const canUndo = () =>
@@ -112,7 +64,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+u",
     icon: ArrowUp,
-    action: () => runSync("push"),
+    action: () => sync("push"),
     enabled: whenRepoOpen,
   });
 
@@ -123,7 +75,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+l",
     icon: ArrowDown,
-    action: () => runSync("pull"),
+    action: () => sync("pull"),
     enabled: whenRepoOpen,
   });
 
@@ -134,7 +86,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+f",
     icon: CloudDownload,
-    action: () => runSync("fetch"),
+    action: () => sync("fetch"),
     enabled: whenRepoOpen,
   });
 
@@ -193,8 +145,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     priority: 40,
     commandId: "ext:sync:push",
     when: whenRepoOpen,
-    isLoading: () => running === "push",
-    execute: () => runSync("push"),
+    isLoading: () => getRunningSync() === "push",
+    execute: () => sync("push"),
   });
 
   api.contributeToolbar({
@@ -205,8 +157,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     priority: 50,
     commandId: "ext:sync:pull",
     when: whenRepoOpen,
-    isLoading: () => running === "pull",
-    execute: () => runSync("pull"),
+    isLoading: () => getRunningSync() === "pull",
+    execute: () => sync("pull"),
   });
 
   api.contributeToolbar({
@@ -217,8 +169,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     priority: 60,
     commandId: "ext:sync:fetch",
     when: whenRepoOpen,
-    isLoading: () => running === "fetch",
-    execute: () => runSync("fetch"),
+    isLoading: () => getRunningSync() === "fetch",
+    execute: () => sync("fetch"),
   });
 
   api.contributeToolbar({

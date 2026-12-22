@@ -2,7 +2,10 @@ import { Box, Info, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  GLTFLoader,
+  type GLTFParser,
+} from "three/examples/jsm/loaders/GLTFLoader.js";
 import { commands } from "../../../bindings";
 import { BladeContentEmpty } from "../../../core/blades/_shared/BladeContentEmpty";
 import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
@@ -11,6 +14,8 @@ import { getErrorMessage } from "../../../core/lib/errors";
 
 interface Viewer3dBladeProps {
   filePath: string;
+  /** If provided, the model as of this commit; otherwise at HEAD */
+  oid?: string;
 }
 
 interface SceneRefs {
@@ -22,7 +27,7 @@ interface SceneRefs {
   resizeObserver: ResizeObserver;
 }
 
-export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
+export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [modelReady, setModelReady] = useState(false);
@@ -67,7 +72,9 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
     }
 
     try {
-      const result = await commands.readRepoFile(filePath);
+      const result = oid
+        ? await readAtCommit(oid, filePath)
+        : await commands.readRepoFile(filePath);
       // Stale check: a newer loadModel call has started, discard this result
       if (myVersion !== loadVersionRef.current) return;
 
@@ -91,12 +98,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       if (isBinary) {
         // Binary (.glb) — decode base64 via atob + Uint8Array
         try {
-          const binaryString = atob(content);
-          const bytes = new Uint8Array(binaryString.length);
-          for (let i = 0; i < binaryString.length; i++) {
-            bytes[i] = binaryString.charCodeAt(i);
-          }
-          arrayBuffer = bytes.buffer as ArrayBuffer;
+          arrayBuffer = decodeBase64(content);
           console.log(
             "[Viewer3dBlade] Base64 decode OK, arrayBuffer byteLength:",
             arrayBuffer.byteLength,
@@ -128,7 +130,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       );
       setLoading(false);
     }
-  }, [filePath]);
+  }, [filePath, oid]);
 
   // Initial load
   useEffect(() => {
@@ -231,6 +233,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
 
     // Parse the GLTF/GLB model
     const loader = new GLTFLoader();
+    loader.register(avoidFetch);
     try {
       loader.parse(
         arrayBuffer,
@@ -497,6 +500,35 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       )}
     </div>
   );
+}
+
+async function readAtCommit(oid: string, filePath: string) {
+  const result = await commands.getCommitFileBase64(oid, filePath);
+  if (result.status !== "ok") return result;
+  const content = result.data.slice(result.data.indexOf(",") + 1);
+  return {
+    status: "ok" as const,
+    data: { content, isBinary: true, size: atob(content).length },
+  };
+}
+
+function decodeBase64(base64: string): ArrayBuffer {
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer;
+}
+
+/**
+ * three.js fetches the textures (blob:) and buffers (data:) embedded in a
+ * model, which the content security policy forbids: load the former as images
+ * and decode the latter.
+ */
+function avoidFetch(parser: GLTFParser) {
+  parser.textureLoader = new THREE.TextureLoader(parser.options.manager);
+  parser.fileLoader.load = (url, onLoad, _onProgress, onError) => {
+    const [, base64] = url.split(";base64,");
+    if (base64) onLoad?.(decodeBase64(base64));
+    else onError?.(new Error(`${url} is not embedded in the model`));
+  };
+  return { name: "avoid-fetch" };
 }
 
 /** Dispose a Three.js material and its textures. */

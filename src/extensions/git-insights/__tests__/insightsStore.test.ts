@@ -1,5 +1,9 @@
 import { resetAllStores } from "@/framework/stores/registry";
-import { ok } from "../../../core/test-utils/mocks/tauri-commands";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
+import {
+  createRepoStatus,
+  ok,
+} from "../../../core/test-utils/mocks/tauri-commands";
 import { useInsightsStore } from "../insightsStore";
 
 const mockCommands = vi.hoisted(() => ({
@@ -46,5 +50,22 @@ describe("insights store", () => {
 
     store().setTimeRange(90); // other data: do show that it is loading
     expect(store().isLoading).toBe(true);
+  });
+
+  it("drops the figures of a repository closed in the meantime", async () => {
+    const answers: ((v: unknown) => void)[] = [];
+    const slow = () => new Promise((resolve) => answers.push(resolve));
+    mockCommands.getRepoInsights.mockImplementation(slow);
+    mockCommands.getBranchHealth.mockImplementation(slow);
+    useGitOpsStore.setState({ repoStatus: createRepoStatus() });
+    const loading = [store().loadInsights(), store().loadBranchHealth()];
+
+    resetAllStores();
+    answers[0](insights(7));
+    answers[1](ok([{ name: "old" }]));
+    await Promise.all(loading);
+
+    expect(store().insights).toBeNull();
+    expect(store().branchHealth).toEqual([]);
   });
 });

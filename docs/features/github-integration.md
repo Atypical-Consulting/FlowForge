@@ -6,16 +6,16 @@ FlowForge's GitHub extension connects your local repository to GitHub, letting y
 
 Sign in to GitHub using **Device Flow** — a secure browser-based flow that never requires pasting a Personal Access Token.
 
-- **Scope profiles** — Choose between Basic (read-only), Full (read-write), or Custom scope sets depending on your needs.
+- **Scope profiles** — Choose between Public Repos (read and write public repositories), Full Access (private repositories too), or Custom scope sets depending on your needs.
 - **Secure token storage** — Your OAuth token is stored in your operating system's keychain (macOS Keychain, Windows Credential Manager, or libsecret on Linux).
-- **Account management** — A dedicated blade shows your GitHub username and avatar, and lets you sign out or switch scope profiles.
+- **Account management** — A dedicated blade shows your GitHub username, avatar, granted permissions, and remaining API requests, and lets you sign out. To change permissions, sign out and sign in again with another profile.
 
 ## Pull Requests
 
 Browse, inspect, and create pull requests from within FlowForge.
 
 - **Browse PRs** — View open and closed pull requests for the current repository.
-- **PR details** — See the description, reviewers, labels, CI check status, and merge state for any PR.
+- **PR details** — See the description, branches, labels, change statistics, and comments for any PR.
 - **Create PRs** — Open a new pull request from your current branch with title, body, base branch selector, and draft toggle.
 - **Merge PRs** — Merge with strategy selector (merge commit, squash, or rebase) and confirmation dialog.
 - **Where** — **Pull Requests** and **Create Pull Request** are in the **Repository** menu and the command palette once you are signed in and a GitHub remote is detected.

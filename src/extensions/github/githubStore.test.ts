@@ -156,11 +156,29 @@ describe("GitHub sign-in", () => {
     await store().detectRemotes();
     expect(getSelectedRemote()?.repo).toBe("a2");
 
+    store().resetRemotes();
     const pending = store().detectRemotes();
-    expect(getSelectedRemote()).toBeNull();
     await store().detectRemotes();
     slow.resolve(ok([remote("origin", "b")]));
     await pending;
     expect(getSelectedRemote()?.repo).toBe("c");
+  });
+
+  it("keeps the selected repository when a remote is added", async () => {
+    const remote = (remoteName: string) => ({
+      remoteName,
+      owner: "o",
+      repo: remoteName,
+      url: "",
+    });
+    const fork = [remote("fork"), remote("origin")];
+    commands.githubDetectRemotes
+      .mockResolvedValueOnce(ok(fork))
+      .mockResolvedValueOnce(ok([remote("added"), ...fork]));
+    await store().detectRemotes();
+    store().setSelectedRemote(0);
+    await store().detectRemotes();
+    expect(store().detectedRemotes).toHaveLength(3);
+    expect(getSelectedRemote()?.repo).toBe("fork");
   });
 });

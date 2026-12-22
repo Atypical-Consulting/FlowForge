@@ -42,8 +42,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   api.registerBlade({
     type: "conflict-resolution",
     icon: AlertTriangle,
-    title: (props: { filePath?: string }) =>
-      `Resolve: ${props?.filePath || "Conflicts"}`,
+    // Not the file it was opened for: the list switches files in place.
+    title: "Resolve Conflicts",
     component: ConflictResolutionBlade,
     lazy: true,
     singleton: false,

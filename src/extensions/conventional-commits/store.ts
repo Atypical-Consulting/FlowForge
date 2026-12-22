@@ -110,6 +110,13 @@ interface ConventionalState {
   reset: () => void;
 }
 
+/**
+ * Suggestions may only fill in a form nobody wrote in: they arrive late, and
+ * again each time the form is shown, over a scope removed on purpose or the
+ * message of the commit being amended.
+ */
+const isUntouched = (s: ConventionalState) => !s.description && !s.isAmend;
+
 export const useConventionalStore = createBladeStore<ConventionalState>(
   "conventional-commit",
   (set, get) => ({
@@ -170,7 +177,11 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
         if (result.status === "ok") {
           const suggestion = result.data;
           set({ typeSuggestion: suggestion });
-          if (suggestion.confidence === "high" && !get().commitType) {
+          if (
+            suggestion.confidence === "high" &&
+            !get().commitType &&
+            isUntouched(get())
+          ) {
             set({ commitType: suggestion.suggestedType });
           }
         }
@@ -196,7 +207,7 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
         if (result.status === "ok") {
           const scope = result.data;
           set({ inferredScope: scope });
-          if (scope && !get().scope) {
+          if (scope && !get().scope && isUntouched(get())) {
             set({ scope });
           }
         }

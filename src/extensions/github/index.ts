@@ -258,15 +258,31 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
       prevRepoPath = currentPath;
       // Clear cached GitHub data from previous repo
       queryClient.removeQueries({ queryKey: ["ext:github"] });
-      if (currentPath) {
-        // Repo opened -- detect remotes
-        useGitHubStore.getState().detectRemotes();
-      } else {
-        // Repo closed -- clear remotes
-        useGitHubStore.getState().resetRemotes();
-      }
+      // The previous repository's remotes and selection are void from here
+      useGitHubStore.getState().resetRemotes();
+      if (currentPath) useGitHubStore.getState().detectRemotes();
     }
   });
+
+  // Every answer used up some of the quota: keep the figures shown (and the
+  // low-quota warning) in step. Asking for them is free.
+  const unsubQuota = queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.action.type === "success" &&
+      event.query.queryKey[0] === "ext:github"
+    )
+      useGitHubStore.getState().checkRateLimit();
+  });
+  api.onDispose(unsubQuota);
+
+  // A remote may have been added in a terminal while the app was open
+  const onFocus = () => {
+    if (useRepositoryStore.getState().repoStatus)
+      useGitHubStore.getState().detectRemotes();
+  };
+  window.addEventListener("focus", onFocus);
+  api.onDispose(() => window.removeEventListener("focus", onFocus));
 
   // Refresh toolbar visibility when auth or remotes change
   unsubGitHubWatch = useGitHubStore.subscribe((state, prevState) => {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCommitGraph } from "../../../core/hooks/useCommitGraph";
 import type { GitflowBranchType } from "../../../core/lib/branchClassifier";
 import { classifyBranch } from "../../../core/lib/branchClassifier";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import { getHeatColor } from "../lib/heatMapUtils";
 import {
   BADGE_HEIGHT,
@@ -33,6 +34,8 @@ export function TopologyPanel({ onCommitSelect }: TopologyPanelProps) {
     selectCommit,
     loadMore,
   } = useCommitGraph();
+
+  const gitflowConfig = useGitOpsStore((s) => s.gitflowStatus?.context.config);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -72,13 +75,13 @@ export function TopologyPanel({ onCommitSelect }: TopologyPanelProps) {
           seen.set(name, {
             column: pn.column,
             branchName: name,
-            branchType: classifyBranch(name),
+            branchType: classifyBranch(name, gitflowConfig),
           });
         }
       }
     }
     return Array.from(seen.values());
-  }, [nodes]);
+  }, [nodes, gitflowConfig]);
 
   // Compute timestamp range for heat map coloring
   const { minTs, maxTs } = useMemo(() => {

@@ -3,7 +3,7 @@ import { getErrorMessage } from "@/core/lib/errors";
 import { invalidateRepositoryQueries } from "@/core/lib/repositoryRefresh";
 import { registerStoreForReset } from "@/framework/stores/registry";
 import { toast } from "@/framework/stores/toast";
-import { commands } from "../../bindings";
+import { type ConflictSide, commands } from "../../bindings";
 import {
   buildResolvedContent,
   hasConflictMarkers,
@@ -93,6 +93,43 @@ function unknownErrorMessage(error: unknown): string {
   return String(error ?? "Unknown error");
 }
 
+/** Resolve one file in the repository, then drop it from the list. */
+async function finishResolving(
+  filePath: string,
+  resolve: () => ReturnType<typeof commands.resolveConflictFile>,
+): Promise<boolean> {
+  let result: Awaited<ReturnType<typeof resolve>>;
+  try {
+    result = await resolve();
+  } catch (error) {
+    console.error("Failed to resolve conflict:", error);
+    toast.error(`Failed to resolve ${filePath}: ${unknownErrorMessage(error)}`);
+    return false;
+  }
+  if (result.status === "error") {
+    console.error("Failed to resolve conflict:", result.error);
+    toast.error(
+      `Failed to resolve ${filePath}: ${getErrorMessage(result.error)}`,
+    );
+    return false;
+  }
+
+  useConflictStore.setState((state) => {
+    const files = new Map(state.files);
+    files.delete(filePath);
+    const { activeFilePath } = state;
+    return {
+      files,
+      activeFilePath: activeFilePath === filePath ? null : activeFilePath,
+    };
+  });
+  // The file left the index conflict set and is now staged: refresh the
+  // staging blade, repo status and the conflict list query.
+  invalidateRepositoryQueries();
+  toast.success(`${filePath} resolved and staged`);
+  return true;
+}
+
 interface ConflictStore {
   files: Map<string, ConflictFile>;
   activeFilePath: string | null;
@@ -125,6 +162,8 @@ interface ConflictStore {
    * with true on success; every failure is reported with a toast.
    */
   markFileResolved: (filePath: string) => Promise<boolean>;
+  /** Resolve the file with one side as committed, its deletion included. */
+  takeSide: (filePath: string, side: ConflictSide) => Promise<boolean>;
   getActiveFile: () => ConflictFile | undefined;
 
   // Derived
@@ -222,7 +261,9 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     // custom merge driver...) the choice is between whole files.
     const workingContent = (await readWorkingFile(path)) ?? oursContent;
     const hunks = parseConflictMarkers(workingContent);
-    if (hunks.length === 0 && oursContent !== theirsContent) {
+    const deletedBy =
+      data.ours === null ? "ours" : data.theirs === null ? "theirs" : undefined;
+    if (hunks.length === 0 && (deletedBy || oursContent !== theirsContent)) {
       hunks.push({
         id: "hunk-0",
         startLine: 1,
@@ -239,21 +280,16 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     let blocked: string | undefined;
     if (/[\0\uFFFD]/.test(oursContent + theirsContent)) {
       // Blobs are decoded lossily: writing them back would destroy the file.
-      blocked = `This is not a text file (or not UTF-8). Pick a version in a terminal with "git checkout --ours" or "--theirs", then "git add" it.`;
+      blocked = "This is not a text file (or not UTF-8). Pick a version.";
     } else if (data.ours === null && data.theirs === null) {
-      blocked = `Both branches removed or renamed this file. Run "git rm" on it in a terminal.`;
+      blocked = "Both branches removed or renamed this file.";
     }
 
     const file: ConflictFile = {
       path,
       loaded: true,
       blocked,
-      deletedBy:
-        data.ours === null
-          ? "ours"
-          : data.theirs === null
-            ? "theirs"
-            : undefined,
+      deletedBy,
       status: deriveStatus(hunks),
       hunks,
       oursFullContent: oursContent,
@@ -287,14 +323,6 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
     const hunkIndex = file.hunks.findIndex((h) => h.id === hunkId);
     if (hunkIndex === -1) return;
-    if (choice === file.deletedBy) {
-      // The backend can only write a file, which would leave an empty one.
-      const branch = choice === "ours" ? file.oursName : file.theirsName;
-      toast.error(
-        `${branch} deleted this file. To accept the deletion, run "git rm ${filePath}" in a terminal.`,
-      );
-      return;
-    }
 
     // Push undo entry
     const undoEntry: UndoEntry = {
@@ -426,39 +454,22 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       return false;
     }
 
-    let result: Awaited<ReturnType<typeof commands.resolveConflictFile>>;
-    try {
-      result = await commands.resolveConflictFile(filePath, file.resultContent);
-    } catch (error) {
-      console.error("Failed to resolve conflict:", error);
-      toast.error(
-        `Failed to resolve ${filePath}: ${unknownErrorMessage(error)}`,
-      );
-      return false;
-    }
-    if (result.status === "error") {
-      console.error("Failed to resolve conflict:", result.error);
-      toast.error(
-        `Failed to resolve ${filePath}: ${getErrorMessage(result.error)}`,
-      );
-      return false;
-    }
-
-    // Remove file from the map
-    const files = new Map(get().files);
-    files.delete(filePath);
-
-    // If the resolved file was active, clear active
-    const activeFilePath =
-      get().activeFilePath === filePath ? null : get().activeFilePath;
-
-    set({ files, activeFilePath });
-    // The file left the index conflict set and is now staged: refresh the
-    // staging blade, repo status and the conflict list query.
-    invalidateRepositoryQueries();
-    toast.success(`${filePath} resolved and staged`);
-    return true;
+    // An empty text is not a deletion: let the backend take that side.
+    const { deletedBy } = file;
+    const deletes =
+      file.resultContent === "" &&
+      file.hunks.some((h) => deletedBy && h.resolution === deletedBy);
+    return finishResolving(filePath, () =>
+      deletes && deletedBy
+        ? commands.resolveConflictWithSide(filePath, deletedBy)
+        : commands.resolveConflictFile(filePath, file.resultContent),
+    );
   },
+
+  takeSide: (filePath, side) =>
+    finishResolving(filePath, () =>
+      commands.resolveConflictWithSide(filePath, side),
+    ),
 
   getActiveFile: () => {
     const { files, activeFilePath } = get();
