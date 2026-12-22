@@ -118,6 +118,15 @@ pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
     INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The entry of `path`, if it has one. [`git2::Index::get_path`] panics when the
+/// path cannot be one of a repository.
+pub(crate) fn entry_of(index: &git2::Index, path: impl AsRef<Path>) -> Option<git2::IndexEntry> {
+    let path = path.as_ref();
+    let inside = matches!(path.components().next(), Some(std::path::Component::Normal(_)));
+    let possible = inside && !path.as_os_str().as_encoded_bytes().contains(&0);
+    possible.then(|| index.get_path(path, 0)).flatten()
+}
+
 /// How long to wait for another git, such as the one in the prompt of a shell, to
 /// let go of a file of `.git`. Most hold it for some milliseconds. Not longer: a
 /// crash leaves a lock for ever, and every click then waits this long, twice.
@@ -190,7 +199,7 @@ pub(crate) fn write_paths<P: AsRef<Path>>(
         }
         let current = index_version(index);
         if current != version {
-            let ours: Vec<_> = paths.iter().map(|path| index.get_path(path.as_ref(), 0)).collect();
+            let ours: Vec<_> = paths.iter().map(|path| entry_of(index, path)).collect();
             index.read(true)?;
             for (path, entry) in paths.iter().zip(ours) {
                 index.remove_path(path.as_ref())?;
