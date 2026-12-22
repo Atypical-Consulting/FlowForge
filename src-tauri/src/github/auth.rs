@@ -51,6 +51,10 @@ struct GitHubTokenResponse {
 pub async fn github_start_device_flow(
     scopes: Vec<String>,
 ) -> Result<DeviceFlowResponse, GitHubError> {
+    // Not after the user has been to GitHub and back.
+    if let Err(e @ GitHubError::KeychainError(_)) = token::get_token().await {
+        return Err(e);
+    }
     let client = crate::git::cli::http_client();
     let scope_string = scopes.join(" ");
 
