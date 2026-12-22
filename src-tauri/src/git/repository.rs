@@ -149,7 +149,7 @@ pub(crate) fn file_statuses(
     let mut files: Vec<(String, Status)> = match repo.statuses(Some(&mut opts)) {
         Ok(statuses) => statuses
             .iter()
-            .map(|entry| (entry.path().unwrap_or("").to_string(), entry.status()))
+            .map(|entry| (String::from_utf8_lossy(entry.path_bytes()).into_owned(), entry.status()))
             .collect(),
         // One file that may not be read is enough for libgit2 to give up.
         Err(e) if git_available() => git_statuses(repo, untracked).ok_or(e)?,
@@ -213,6 +213,46 @@ pub(crate) fn file_statuses(
         !status.is_empty() && !folder.is_some_and(|folder| conflicted.contains(folder))
     });
     Ok(files)
+}
+
+/// The paths behind those that [`file_statuses`] lists: a name that is not UTF-8
+/// is only shown approximately, and does not name the file.
+#[cfg(unix)]
+pub(crate) fn real_paths<P: AsRef<Path>>(
+    repo: &git2::Repository,
+    shown: &[P],
+) -> Result<Vec<PathBuf>, git2::Error> {
+    use std::os::unix::ffi::OsStrExt;
+    let approximate = |path: &Path| path.to_string_lossy().contains('\u{FFFD}');
+    let mut changed: Vec<PathBuf> = Vec::new();
+    if shown.iter().any(|path| approximate(path.as_ref())) {
+        let mut opts = git2::StatusOptions::new();
+        opts.update_index(false).include_untracked(true).recurse_untracked_dirs(true);
+        for entry in repo.statuses(Some(&mut opts))?.iter() {
+            changed.push(std::ffi::OsStr::from_bytes(entry.path_bytes()).into());
+        }
+    }
+    let mut paths = Vec::new();
+    for path in shown.iter().map(AsRef::as_ref) {
+        let known = paths.len();
+        if approximate(path) {
+            let name = path.to_string_lossy();
+            paths.extend(changed.iter().filter(|real| real.to_string_lossy() == name).cloned());
+        }
+        if paths.len() == known {
+            paths.push(path.to_path_buf());
+        }
+    }
+    Ok(paths)
+}
+
+/// Names are Unicode here.
+#[cfg(not(unix))]
+pub(crate) fn real_paths<P: AsRef<Path>>(
+    _: &git2::Repository,
+    shown: &[P],
+) -> Result<Vec<PathBuf>, git2::Error> {
+    Ok(shown.iter().map(|path| path.as_ref().to_path_buf()).collect())
 }
 
 /// The status according to git itself.
@@ -631,6 +671,36 @@ mod index_lock_tests {
 
         let size = |name| repo.index().unwrap().get_path(Path::new(name), 0).unwrap().file_size;
         assert_eq!((size("edited.txt"), size("clean.txt")), (0, 4));
+    }
+
+    /// macOS refuses such a name on disk, but not in what others committed.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_utf8_can_be_listed_staged_and_unstaged() {
+        use crate::git::staging::{stage_all_in_repo, stage_paths, unstage_paths};
+        use std::os::unix::ffi::OsStrExt;
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "a", "a\n", "a");
+        let name = Path::new(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        let mut index = repo.index().unwrap();
+        let mut entry = index.get_path(Path::new("a"), 0).unwrap();
+        entry.path = b"caf\xe9".to_vec();
+        index.add(&entry).unwrap();
+        index.write().unwrap();
+        commit_file(&repo, "b", "b\n", "b");
+        let status = || file_statuses(&repo, Untracked::Files).unwrap();
+        let listed = |status| vec![("caf\u{FFFD}".to_string(), status)];
+        assert_eq!(status(), listed(git2::Status::WT_DELETED));
+
+        stage_paths(&repo, &["caf\u{FFFD}"]).unwrap();
+        assert_eq!(status(), listed(git2::Status::INDEX_DELETED));
+
+        unstage_paths(&repo, &["caf\u{FFFD}"]).unwrap();
+        assert_eq!(status(), listed(git2::Status::WT_DELETED));
+        assert!(repo.index().unwrap().get_path(name, 0).is_some());
+
+        stage_all_in_repo(&repo).unwrap();
+        assert_eq!(status(), listed(git2::Status::INDEX_DELETED));
     }
 
     #[cfg(unix)]

@@ -6,7 +6,7 @@ use tauri::State;
 
 use crate::git::cli::{download_missing_files, git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, real_paths};
 use crate::git::staging::has_external_filter;
 
 /// Origin type of a diff line.
@@ -155,6 +155,18 @@ pub fn extract_hunks_from_diff(
         hunks.into_inner(),
         detailed_hunks.into_inner(),
         is_binary.into_inner(),
+    ))
+}
+
+/// A name that is not UTF-8 reaches the window, and comes back, without the
+/// bytes that would find the file.
+fn ensure_name_can_be_shown(repo: &git2::Repository, path: &str) -> Result<(), GitError> {
+    if real_paths(repo, &[path])? == [Path::new(path)] {
+        return Ok(());
+    }
+    Err(GitError::OperationFailed(
+        "The name of this file is not UTF-8 text. It can be staged, but its changes cannot be shown"
+            .to_string(),
     ))
 }
 
@@ -322,6 +334,7 @@ pub async fn get_file_diff(
 
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
+        ensure_name_can_be_shown(&repo, &file_path)?;
 
         let mut diff_opts = file_diff_options(&file_path)?;
         diff_opts.context_lines(context_lines);
@@ -365,6 +378,7 @@ pub async fn get_file_diff_hunks(
 
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
+        ensure_name_can_be_shown(&repo, &file_path)?;
 
         let mut diff_opts = file_diff_options(&file_path)?;
 

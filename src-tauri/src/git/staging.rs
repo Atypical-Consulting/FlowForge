@@ -8,7 +8,7 @@ use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, Untracked, file_statuses};
+use crate::git::repository::{RepositoryState, Untracked, file_statuses, real_paths};
 
 /// Status of a file in the working directory or index.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -545,6 +545,7 @@ fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
 pub(crate) fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
     let mut index = repo.index()?;
     let mut filtered = Vec::new();
+    let paths = real_paths(repo, paths)?;
     for path in paths.iter().map(AsRef::as_ref) {
         let on_disk = repo.workdir().unwrap_or(repo.path()).join(path);
         if on_disk.symlink_metadata().is_ok_and(|m| m.is_file()) && has_external_filter(repo, path) {
@@ -574,18 +575,23 @@ pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Resu
 ///
 /// Not `reset_default`, which reads its paths as glob patterns: `[id].tsx`
 /// would leave that very file alone and reset `i.tsx` instead.
-pub(crate) fn unstage_paths<P: AsRef<str>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
+pub(crate) fn unstage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
     let head_tree = head_tree(repo)?;
     let mut index = repo.index()?;
-    for path in paths {
-        let path = path.as_ref();
+    for path in &real_paths(repo, paths)? {
         let in_head = head_tree
             .as_ref()
-            .and_then(|tree| tree.get_path(Path::new(path)).ok())
+            .and_then(|tree| tree.get_path(path).ok())
             .filter(|entry| entry.kind() != Some(git2::ObjectType::Tree));
-        index.remove_path(Path::new(path))?;
+        index.remove_path(path)?;
         if let Some(head) = in_head {
-            index.add(&index_entry(path, head.id(), head.filemode() as u32))?;
+            let mut entry = index_entry(&path.to_string_lossy(), head.id(), head.filemode() as u32);
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                entry.path = path.as_os_str().as_bytes().to_vec();
+            }
+            index.add(&entry)?;
         }
     }
     index.write()?;
