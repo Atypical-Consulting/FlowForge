@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use crate::git::error::GitError;
+use crate::git::transport::give_up_on_silence;
 
 /// Hooks `git commit` runs.
 const COMMIT_HOOKS: [&str; 4] = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
@@ -117,7 +118,12 @@ pub(crate) fn run_git(
     envs: &[(&str, String)],
     input: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let mut child = git_command()
+    let mut command = git_command();
+    // In a partial clone, any command may have to download files.
+    if let Ok(config) = repo.config() {
+        give_up_on_silence(&mut command, &config);
+    }
+    let mut child = command
         .args(args)
         .envs(envs.iter().map(|(name, value)| (name, value)))
         .current_dir(repo.workdir().unwrap_or(repo.path()))

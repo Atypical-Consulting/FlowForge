@@ -74,20 +74,17 @@ fn is_chatter(line: &str) -> bool {
 }
 
 /// Settings that make a dead connection end, unless the user made a choice.
-fn give_up_on_silence(command: &mut std::process::Command, config: &git2::Config) {
+pub(crate) fn give_up_on_silence(command: &mut std::process::Command, config: &git2::Config) {
     if config.get_string("http.lowSpeedTime").is_err() {
         command.args(["-c", "http.lowSpeedLimit=1", "-c"]);
         command.arg(format!("http.lowSpeedTime={PATIENCE}"));
     }
     let chosen = |name| std::env::var_os(name).is_some();
     if config.get_string("core.sshCommand").is_err() && !chosen("GIT_SSH_COMMAND") && !chosen("GIT_SSH") {
-        command.env(
-            "GIT_SSH_COMMAND",
-            format!(
-                "ssh -o ConnectTimeout=30 -o ServerAliveInterval={} -o ServerAliveCountMax=4",
-                PATIENCE / 4
-            ),
-        );
+        command.arg("-c").arg(format!(
+            "core.sshCommand=ssh -o ConnectTimeout=30 -o ServerAliveInterval={} -o ServerAliveCountMax=4",
+            PATIENCE / 4
+        ));
     }
 }
 
@@ -256,6 +253,18 @@ mod tests {
             repo.config().unwrap().set_str("core.sshCommand", &ssh).unwrap();
             assert!(fetch(&repo).to_string().contains(explained), "{said}");
         }
+    }
+
+    /// A checkout in a partial clone downloads files, with the index locked.
+    #[test]
+    fn no_command_waits_for_ever_for_a_silent_server() {
+        use crate::gitflow::test_support::git;
+        let (_dir, repo) = init_repo();
+        assert_eq!(git(&repo, &["config", "http.lowSpeedTime"]), PATIENCE.to_string());
+        assert!(git(&repo, &["config", "core.sshCommand"]).contains("ServerAliveInterval"));
+        // Unless the user made a choice.
+        repo.config().unwrap().set_str("http.lowSpeedTime", "7").unwrap();
+        assert_eq!(git(&repo, &["config", "http.lowSpeedTime"]), "7");
     }
 
     #[test]
