@@ -666,6 +666,11 @@ fn mime_from_extension(path: &str) -> &'static str {
     }
 }
 
+/// What git shows as the content of a submodule entry.
+fn submodule_text(commit: git2::Oid) -> String {
+    format!("Subproject commit {commit}\n")
+}
+
 /// Get blob content from a tree by path.
 fn get_blob_content(
     repo: &git2::Repository,
@@ -673,6 +678,10 @@ fn get_blob_content(
     path: &str,
 ) -> Result<String, GitError> {
     match tree.get_path(Path::new(path)) {
+        // A submodule: the commit it points at lives in another repository.
+        Ok(entry) if entry.kind() == Some(git2::ObjectType::Commit) => {
+            Ok(submodule_text(entry.id()))
+        }
         Ok(entry) => {
             let blob = repo.find_blob(entry.id())?;
             if blob.is_binary() {
@@ -804,6 +813,19 @@ mod tests {
         assert_eq!(
             unstaged(&repo, "file"),
             ("text\n".to_string(), "gone".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn a_submodule_is_shown_as_the_commit_it_points_at() {
+        let (_dir, repo) = crate::gitflow::test_support::init_repo();
+        let commit = repo.head().unwrap().target().unwrap();
+        let mut builder = repo.treebuilder(None).unwrap();
+        builder.insert("sub", commit, 0o160000).unwrap();
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        assert_eq!(
+            get_blob_content(&repo, &tree, "sub").unwrap(),
+            format!("Subproject commit {commit}\n")
         );
     }
 }
