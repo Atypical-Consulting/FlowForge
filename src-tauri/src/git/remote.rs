@@ -801,7 +801,19 @@ pub fn pull_branch(
     let (_, incoming) = repo.graph_ahead_behind(local_oid, fetch_commit.id())?;
     let incoming = incoming as u32;
 
-    if analysis.is_fast_forward() {
+    let config = repo.config()?.snapshot()?;
+    let get = |key: &str| config.get_string(key).ok();
+    // `branch.<name>.rebase` and `pull.rebase`: yes, no, or a kind of rebase.
+    let rebase = get(&format!("branch.{branch_name}.rebase"))
+        .or_else(|| get("pull.rebase"))
+        .filter(|how| git_available() && git2::Config::parse_bool(how.as_str()).unwrap_or(true));
+    // A merge commit for every pull. Nothing to merge when rebasing.
+    let always_merges = rebase.is_none()
+        && get("pull.ff").or_else(|| get("merge.ff")).is_some_and(|ff| {
+            git2::Config::parse_bool(ff.as_str()).is_ok_and(|allowed| !allowed)
+        });
+
+    if analysis.is_fast_forward() && !always_merges {
         // Fast-forward: update the working tree and index to the fetched
         // commit FIRST, with a safe checkout (not force) so git2 refuses to
         // clobber any file it cannot reconcile rather than discarding local
@@ -825,12 +837,6 @@ pub fn pull_branch(
     }
 
     if analysis.is_normal() {
-        let config = repo.config()?.snapshot()?;
-        let get = |key: &str| config.get_string(key).ok();
-        // `branch.<name>.rebase` and `pull.rebase`: yes, no, or a kind of rebase.
-        let rebase = get(&format!("branch.{branch_name}.rebase"))
-            .or_else(|| get("pull.rebase"))
-            .filter(|how| git_available() && git2::Config::parse_bool(how.as_str()).unwrap_or(true));
         if let Some(how) = rebase {
             let onto = fetch_commit.id().to_string();
             let mut args = vec!["rebase", "--quiet"];
@@ -1279,6 +1285,38 @@ mod tests {
         fx.work.config().unwrap().set_str("push.default", "upstream").unwrap();
         push_branch(&fx.work, "origin", noop_sink()).unwrap();
         assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
+    }
+
+    #[test]
+    fn a_pull_makes_a_merge_when_git_is_set_not_to_fast_forward() {
+        for (key, value, others, merges) in [
+            ("pull.ff", "false", None, true),
+            ("merge.ff", "false", None, true),
+            ("merge.ff", "false", Some(("pull.ff", "true")), false),
+            ("pull.ff", "false", Some(("pull.rebase", "true")), false),
+        ] {
+            let fx = fixture();
+            let mine = fx.work.head().unwrap().target().unwrap();
+            let other = other_clone(&fx);
+            let theirs = commit_file(&other, "theirs.txt", "t");
+            push_branch(&other, "origin", noop_sink()).unwrap();
+            let mut config = fx.work.config().unwrap();
+            config.set_str(key, value).unwrap();
+            if let Some((key, value)) = others {
+                config.set_str(key, value).unwrap();
+            }
+
+            assert!(pull_branch(&fx.work, "origin", noop_sink()).unwrap().success);
+
+            let head = fx.work.head().unwrap().target().unwrap();
+            let state = fx.work.state();
+            if merges {
+                assert_eq!((head, state), (mine, git2::RepositoryState::Merge), "{key}");
+            } else {
+                assert_eq!((head, state), (theirs, git2::RepositoryState::Clean), "{others:?}");
+            }
+            assert!(fx.work.workdir().unwrap().join("theirs.txt").exists());
+        }
     }
 
     #[test]
