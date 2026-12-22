@@ -161,8 +161,16 @@ pub fn list_worktrees_internal(repo_path: &Path) -> Result<Vec<WorktreeInfo>, Gi
     let repo = git2::Repository::open(repo_path)?;
     let mut worktrees = Vec::new();
 
-    // Add main worktree first
-    worktrees.push(get_main_worktree_info(&repo)?);
+    // Add main worktree first. `repo` may itself be a linked worktree, and a
+    // bare repository has worktrees but no main one.
+    let main = if repo.is_worktree() {
+        git2::Repository::open(repo.commondir())?
+    } else {
+        git2::Repository::open(repo_path)?
+    };
+    if !main.is_bare() {
+        worktrees.push(get_main_worktree_info(&main)?);
+    }
 
     // Add linked worktrees
     if let Ok(wt_names) = repo.worktrees() {
@@ -354,5 +362,43 @@ mod tests {
             list_worktrees_internal(dir.path()).unwrap()[0].branch.as_deref(),
             Some("trunk")
         );
+    }
+
+    fn names(path: &Path) -> Vec<(String, bool)> {
+        list_worktrees_internal(path)
+            .unwrap()
+            .into_iter()
+            .map(|w| (w.name, w.is_main))
+            .collect()
+    }
+
+    #[test]
+    fn listing_is_the_same_from_a_linked_worktree() {
+        let (dir, _repo) = init_repo();
+        let other = tempfile::TempDir::new().unwrap();
+        let path = other.path().join("wt");
+        create_worktree_internal(dir.path(), options(&path, Some("topic"), true)).unwrap();
+
+        let expected = vec![("main".to_string(), true), ("wt".to_string(), false)];
+        assert_eq!(names(dir.path()), expected);
+        assert_eq!(names(&path), expected);
+        let main = list_worktrees_internal(&path).unwrap().remove(0);
+        assert_eq!(main.branch.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn worktrees_of_a_bare_repository_are_listed() {
+        let (dir, _repo) = init_repo();
+        let other = tempfile::TempDir::new().unwrap();
+        let bare = other.path().join("bare.git");
+        git2::build::RepoBuilder::new()
+            .bare(true)
+            .clone(dir.path().to_str().unwrap(), &bare)
+            .unwrap();
+        let path = other.path().join("wt");
+        create_worktree_internal(&bare, options(&path, Some("topic"), true)).unwrap();
+
+        assert_eq!(names(&bare), [("wt".to_string(), false)]);
+        assert_eq!(names(&path), [("wt".to_string(), false)]);
     }
 }
