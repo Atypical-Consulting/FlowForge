@@ -875,7 +875,7 @@ mod tests {
             (0..patch.num_hunks()).map(|i| hunk_id(&patch, i).unwrap()).collect::<Vec<_>>()
         };
         let shown = ids(false);
-        let find = |staged, id: &String| displayed_hunks(&repo, "file.txt", staged, &[id.clone()]);
+        let find = |staged, id: &String| displayed_hunks(&repo, "file.txt", staged, std::slice::from_ref(id));
         assert_eq!(find(false, &shown[1]).unwrap(), [1]);
 
         // The first change is undone in an editor: the second is now hunk 0.

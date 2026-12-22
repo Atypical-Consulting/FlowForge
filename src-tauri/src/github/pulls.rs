@@ -241,6 +241,7 @@ fn head_on_github(
 ///
 /// Creates a PR from the specified head branch to the base branch.
 /// Optionally creates it as a draft.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn github_create_pull_request(
     owner: String,
