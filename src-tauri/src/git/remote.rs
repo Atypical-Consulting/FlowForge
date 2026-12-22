@@ -17,6 +17,7 @@ use tauri::State;
 
 use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
+use crate::git::cli::{has_hook, run_git};
 use crate::git::error::GitError;
 use crate::git::repository::{lock_index, unhide_racy_edits};
 use crate::git::RepositoryState;
@@ -261,7 +262,12 @@ pub fn push_branch(
     }
 
     let refspec = format!("refs/heads/{branch_name}:refs/heads/{target}");
-    push_with_libgit2(&mut remote_obj, &refspec, &tracking_name, progress)?;
+    if has_hook(repo, "pre-push") {
+        // libgit2 runs no hooks. Git LFS uploads its files in this one.
+        push_with_git(repo, remote_name, &refspec, &tracking_name)?;
+    } else {
+        push_with_libgit2(&mut remote_obj, &refspec, &tracking_name, progress)?;
+    }
 
     let mut branch = repo.find_branch(&branch_name, git2::BranchType::Local)?;
     let upstream_set = set_upstream && branch.set_upstream(Some(&tracking_name)).is_ok();
@@ -307,6 +313,21 @@ fn push_target(repo: &git2::Repository, remote_name: &str, branch: &str) -> (Str
 
 fn not_up_to_date(tracking_name: &str) -> GitError {
     GitError::PushRejected(format!("{tracking_name} has commits you do not have"))
+}
+
+fn push_with_git(
+    repo: &git2::Repository,
+    remote_name: &str,
+    refspec: &str,
+    tracking_name: &str,
+) -> Result<(), GitError> {
+    run_git(repo, &["push", "--quiet", remote_name, refspec], &[], &[]).map_err(|printed| {
+        if printed.contains("(fetch first)") || printed.contains("(non-fast-forward)") {
+            not_up_to_date(tracking_name)
+        } else {
+            GitError::OperationFailed(printed)
+        }
+    })
 }
 
 fn push_with_libgit2(
@@ -947,6 +968,32 @@ mod tests {
         fs::rename(&fx.bare, fx.bare.with_extension("gone")).unwrap();
         let err = push_branch(&fx.work, "origin", noop_sink()).unwrap_err();
         assert!(matches!(err, GitError::NetworkError(_)), "{err:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_pre_push_hook_is_run_and_obeyed() {
+        use std::os::unix::fs::PermissionsExt;
+        let fx = fixture();
+        let hook = fx.work.path().join("hooks/pre-push");
+        let install = |body: &str| {
+            fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            fs::write(&hook, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let oid = commit_file(&fx.work, "b.txt", "b");
+        let server = git2::Repository::open(&fx.bare).unwrap();
+
+        install("echo tests failed >&2; exit 1");
+        let err = push_branch(&fx.work, "origin", noop_sink()).unwrap_err();
+        assert!(err.to_string().contains("tests failed"), "{err}");
+        assert_ne!(server.refname_to_id("refs/heads/main").unwrap(), oid);
+
+        install("touch hook-ran");
+        push_branch(&fx.work, "origin", noop_sink()).unwrap();
+        assert!(fx.work.workdir().unwrap().join("hook-ran").exists());
+        assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
+        assert_eq!(fx.work.refname_to_id("refs/remotes/origin/main").unwrap(), oid);
     }
 
     #[test]
