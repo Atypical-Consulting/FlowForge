@@ -95,14 +95,14 @@ export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
           <GitCommit className="w-4 h-4 shrink-0 text-ctp-overlay1" />
           <button
             onClick={handleCopySha}
-            className="font-mono text-xs text-ctp-overlay1 hover:text-ctp-text transition-colors flex items-center gap-1"
+            className="font-mono text-xs text-ctp-overlay1 hover:text-ctp-text transition-colors flex min-w-0 items-center gap-1"
             title="Copy full SHA"
           >
-            {details.oid}
+            <span className="truncate">{details.oid}</span>
             {copied ? (
-              <Check className="w-3 h-3 text-ctp-green" />
+              <Check className="w-3 h-3 shrink-0 text-ctp-green" />
             ) : (
-              <Copy className="w-3 h-3" />
+              <Copy className="w-3 h-3 shrink-0" />
             )}
           </button>
         </div>

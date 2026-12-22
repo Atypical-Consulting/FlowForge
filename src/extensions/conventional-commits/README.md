@@ -19,7 +19,7 @@ conventional-commits/
 │   │   └── index.ts
 │   └── conventional-commit/
 │       ├── ConventionalCommitBlade.tsx  # Commit composer blade
-│       ├── hooks/                      # Blade-local hooks (useBladeFormGuard)
+│       ├── hooks/                      # Blade-local hooks
 │       └── index.ts
 ├── components/
 │   ├── BreakingChangeSection.tsx
@@ -58,9 +58,7 @@ conventional-commits/
 
 ## Toolbar Actions
 
-| ID | Label | Group | Priority |
-|----|-------|-------|----------|
-| `changelog` | Changelog | views | 30 |
+This extension does not contribute any toolbar actions.
 
 ## Hooks & Stores
 

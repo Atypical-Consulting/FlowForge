@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { SplitPaneLayout } from "@/framework/layout/SplitPaneLayout";
 import { cn } from "@/framework/lib/utils";
 import { confirm } from "@/framework/stores/confirm";
+import { useBladeFormGuard } from "../../../../core/hooks/useBladeFormGuard";
 import { useBladeNavigation } from "../../../../core/hooks/useBladeNavigation";
 import { useCommitExecution } from "../../../../core/hooks/useCommitExecution";
 import { BreakingChangeSection } from "../../components/BreakingChangeSection";
@@ -20,7 +21,6 @@ import { useConventionalCommit } from "../../hooks/useConventionalCommit";
 import type { ConventionalMessageParts } from "../../lib/conventional-utils";
 import type { CommitTemplate } from "../../store";
 import { useConventionalStore } from "../../store";
-import { useBladeFormGuard } from "./hooks/useBladeFormGuard";
 
 const MAX_DESCRIPTION_LENGTH = 72;
 const BLADE_ID = "conventional-commit-blade";

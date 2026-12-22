@@ -231,8 +231,31 @@ test("names the remote selector", async ({ app, page: ui, repo }) => {
   const selector = ui.getByRole("combobox", { name: "Repository" });
   await run(app, "View Pull Requests");
   await expect(selector).toHaveCount(1);
+  // Issues take the place of the pull requests, with a selector of their own.
   await run(app, "View Issues");
-  await expect(selector).toHaveCount(2);
+  await expect(ui.getByRole("region", { name: "Issues" })).toBeVisible();
+  await expect(selector).toHaveCount(1);
   await run(app, "Create Pull Request");
   await expect(ui.getByLabel("Base branch")).toBeVisible();
+});
+
+test("asks before closing a pull request being written", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  app.stubs.set("github_get_branch_info_for_pr", () => ({
+    ok: { suggestedTitle: "Demo", defaultBase: "main", commitMessages: [] },
+  }));
+  await run(app, "Create Pull Request");
+  await expect(ui.getByLabel("Title")).toHaveValue("Demo");
+  await ui.getByLabel("Title").fill("Add the login page");
+  // Another tool would take its place.
+  await run(app, "Show Insights Dashboard");
+  await ui.getByRole("button", { name: "Stay" }).click();
+  await expect(ui.getByLabel("Title")).toHaveValue("Add the login page");
+  await ui.getByRole("button", { name: "Close blade" }).click();
+  await ui.getByRole("button", { name: "Discard Changes" }).click();
+  await expect(ui.getByLabel("Title")).toHaveCount(0);
 });

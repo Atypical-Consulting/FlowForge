@@ -1,7 +1,9 @@
 import { GitPullRequestCreate } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useBlade } from "@/framework/layout/bladeContext";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
+import { useBladeFormGuard } from "../../../core/hooks/useBladeFormGuard";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
 import { ToggleSwitch } from "../components/ToggleSwitch";
@@ -31,6 +33,9 @@ export function CreatePullRequestBlade({
   );
 
   const { replaceBlade } = useBladeNavigation();
+  const { markDirty, markClean } = useBladeFormGuard(
+    useBlade()?.blade.id ?? "create-pr",
+  );
   const [title, setTitle] = useState("");
   const [base, setBase] = useState("main");
   const [body, setBody] = useState("");
@@ -90,19 +95,26 @@ export function CreatePullRequestBlade({
         draft: isDraft || undefined,
       },
       {
-        onSuccess: (pr) =>
+        onSuccess: (pr) => {
+          markClean();
           replaceBlade({
             type: "ext:github:pull-request",
             title: `#${pr.number} ${pr.title}`,
             props: { owner, repo, number: pr.number },
-          }),
+          });
+        },
       },
     );
   };
 
   return (
     <div className="h-full overflow-y-auto">
-      <form onSubmit={handleSubmit} className="px-4 py-4 space-y-4">
+      <form
+        onSubmit={handleSubmit}
+        // What is typed is only kept here: ask before it is closed.
+        onChange={markDirty}
+        className="px-4 py-4 space-y-4"
+      >
         {/* Branch info bar */}
         <div className="flex items-center gap-2 text-xs text-ctp-overlay0">
           <GitPullRequestCreate className="w-4 h-4 text-ctp-green" />

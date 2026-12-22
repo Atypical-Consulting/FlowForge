@@ -46,12 +46,12 @@ export function BladePanel({
       >
         {Icon && <Icon className="w-4 h-4 shrink-0 text-ctp-subtext0" />}
         {titleContent ?? (
-          <h2
+          <span
             className="text-sm font-medium text-ctp-text truncate"
             title={title}
           >
             {title}
-          </h2>
+          </span>
         )}
         <div className="ml-auto flex items-center shrink-0">
           {trailing}

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BladeContainer } from "../BladeContainer";
 import { useBlade, useOpenChildProps } from "../bladeContext";
+import { openBlade } from "../bladeOpener";
 import { registerBlade } from "../bladeRegistry";
 import { getNavigationActor, NavigationProvider } from "../navigation/context";
 
@@ -126,4 +127,22 @@ it("moves the focus into the blade that opens, and back to what opened it", asyn
   );
   act(() => actor.send({ type: "POP_BLADE" }));
   await vi.waitFor(() => expect(one).toHaveFocus());
+});
+
+it("has one tool open at a time, over what was being read", () => {
+  for (const type of ["tool-a", "tool-b"])
+    registerBlade({
+      type,
+      defaultTitle: type,
+      singleton: true,
+      component: () => null,
+    });
+  open("test-item", "one");
+  const types = () =>
+    actor.getSnapshot().context.bladeStack.map((b) => b.type as string);
+  const before = types();
+  openBlade("tool-a", {});
+  openBlade("test-item", { name: "of a" });
+  openBlade("tool-b", {});
+  expect(types()).toEqual([...before, "tool-b"]);
 });
