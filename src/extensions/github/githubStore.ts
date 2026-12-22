@@ -12,6 +12,7 @@ import { devtools } from "zustand/middleware";
 import { openBlade } from "@/framework/layout/bladeOpener";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
+import { queryClient } from "../../core/lib/queryClient";
 import type { AuthStep } from "./types";
 
 // Deduplication guard: prevents duplicate "Linked to" toast
@@ -310,25 +311,7 @@ export const useGitHubStore = create<GitHubState>()(
             return;
           }
 
-          set(
-            {
-              isAuthenticated: false,
-              isAuthenticating: false,
-              authStep: "scopes",
-              username: null,
-              avatarUrl: null,
-              scopes: [],
-              rateLimit: null,
-              deviceCode: null,
-              userCode: null,
-              verificationUri: null,
-              expiresAt: null,
-              authError: null,
-            },
-            false,
-            "github/sign-out",
-          );
-
+          clearSession();
           toast.success("Signed out of GitHub");
         } catch (e) {
           toast.error(
@@ -456,6 +439,29 @@ export const useGitHubStore = create<GitHubState>()(
     { name: "github-auth", enabled: import.meta.env.DEV },
   ),
 );
+
+/** Forget the account and everything fetched with it. */
+function clearSession(): void {
+  queryClient.removeQueries({ queryKey: ["ext:github"] });
+  useGitHubStore.setState(
+    {
+      isAuthenticated: false,
+      isAuthenticating: false,
+      authStep: "scopes",
+      username: null,
+      avatarUrl: null,
+      scopes: [],
+      rateLimit: null,
+      deviceCode: null,
+      userCode: null,
+      verificationUri: null,
+      expiresAt: null,
+      authError: null,
+    },
+    false,
+    "github/clear-session",
+  );
+}
 
 /**
  * Get the currently selected GitHub remote.

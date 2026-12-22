@@ -9,6 +9,7 @@ const commands = vi.hoisted(() => ({
 }));
 vi.mock("../../bindings", () => ({ commands }));
 
+import { queryClient } from "../../core/lib/queryClient";
 import { useGitHubStore } from "./githubStore";
 
 const ok = <T>(data: T) => ({ status: "ok" as const, data });
@@ -110,5 +111,12 @@ describe("GitHub sign-in", () => {
       store().startDeviceFlow(["repo"]),
     ]);
     expect(commands.githubStartDeviceFlow).toHaveBeenCalledOnce();
+  });
+
+  it("forgets the account's data on sign-out", async () => {
+    useGitHubStore.setState({ isAuthenticated: true });
+    queryClient.setQueryData(["ext:github", "issues"], "private");
+    await store().signOut();
+    expect(queryClient.getQueryData(["ext:github", "issues"])).toBeUndefined();
   });
 });
