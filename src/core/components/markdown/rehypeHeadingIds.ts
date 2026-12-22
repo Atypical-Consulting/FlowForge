@@ -1,4 +1,4 @@
-interface HastNode {
+export interface HastNode {
   type: string;
   tagName?: string;
   value?: string;
