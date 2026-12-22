@@ -64,6 +64,8 @@ export function ExtensionCard({ extension, onUninstall }: ExtensionCardProps) {
       tabIndex={0}
       onClick={handleOpenDetail}
       onKeyDown={(e) => {
+        // The switch and the uninstall button inside answer their own keys.
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           handleOpenDetail();
