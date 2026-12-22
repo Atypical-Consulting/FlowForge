@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use tauri::State;
 
-use crate::git::branch::checkout_tree_safe;
+use crate::git::branch::{changed_paths, checkout_tree_safe};
 use crate::git::commit::conflicted_paths;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
@@ -106,6 +106,43 @@ fn find_source_branch<'r>(
         .map_err(|_| GitError::BranchNotFound(name.to_string()))
 }
 
+/// `git merge --no-commit`, naming the files that stand in the way where
+/// libgit2 only counts them.
+pub(crate) fn merge_into_working_tree(
+    repo: &git2::Repository,
+    source: &git2::AnnotatedCommit<'_>,
+) -> Result<(), GitError> {
+    let Err(e) = repo.merge(&[source], None, None) else {
+        return Ok(());
+    };
+    match overwritten_by_merge(repo, source.id()) {
+        Ok(files) if !files.is_empty() => {
+            Err(GitError::CheckoutWouldOverwrite(files.join(", ")))
+        }
+        _ => Err(e.into()),
+    }
+}
+
+/// Everything staged, and what the merge changes that was edited on disk.
+fn overwritten_by_merge(
+    repo: &git2::Repository,
+    source: git2::Oid,
+) -> Result<Vec<String>, git2::Error> {
+    let head = repo.head()?.peel_to_commit()?;
+    let base = repo.find_commit(repo.merge_base(head.id(), source)?)?.tree()?;
+    let source = repo.find_commit(source)?.tree()?;
+    let mut opts = git2::DiffOptions::new();
+    opts.include_untracked(true).recurse_untracked_dirs(true);
+
+    let incoming = changed_paths(&repo.diff_tree_to_tree(Some(&base), Some(&source), None)?);
+    let mut files = changed_paths(&repo.diff_index_to_workdir(None, Some(&mut opts))?);
+    files.retain(|path| incoming.contains(path));
+    files.extend(changed_paths(&repo.diff_tree_to_index(Some(&head.tree()?), None, None)?));
+    let mut files: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
+    files.sort();
+    Ok(files)
+}
+
 /// Synchronous core of [`merge_branch`], operating on an open repository.
 pub(crate) fn merge_branch_in_repo(
     repo: &git2::Repository,
@@ -197,7 +234,7 @@ pub(crate) fn merge_branch_in_repo(
     })?;
 
     // Normal merge
-    repo.merge(&[&annotated], None, None)?;
+    merge_into_working_tree(repo, &annotated)?;
 
     // Check for conflicts
     let index = repo.index()?;
@@ -595,6 +632,31 @@ mod tests {
         assert!(matches!(err, GitError::CheckoutWouldOverwrite(ref f) if f == "notes.txt"), "{err:?}");
         assert_eq!(staged(&repo), "mine\n");
         assert_eq!(repo.head().unwrap().target(), Some(before));
+    }
+
+    #[test]
+    fn a_refused_merge_names_the_files_in_the_way() {
+        for (file, stage) in [("notes.txt", true), ("shared.txt", false), ("new.txt", false)] {
+            let (_dir, repo) = init_repo();
+            commit_file(&repo, "notes.txt", "old\n", "notes");
+            commit_file(&repo, "shared.txt", "old\n", "shared");
+            diverge_cleanly(&repo);
+            checkout(&repo, "topic");
+            commit_file(&repo, "new.txt", "topic\n", "new");
+            commit_file(&repo, "shared.txt", "topic\n", "shared");
+            checkout(&repo, "main");
+            write_file(&repo, "main.txt", "not touched by topic\n");
+            write_file(&repo, file, "mine\n");
+            if stage {
+                crate::gitflow::test_support::stage_file(&repo, file);
+            }
+
+            let err = merge_branch_in_repo(&repo, "topic").unwrap_err();
+
+            assert!(matches!(err, GitError::CheckoutWouldOverwrite(ref f) if f == file), "{err:?}");
+            assert_eq!(read_file(&repo, file), "mine\n");
+            assert_eq!(repo.state(), git2::RepositoryState::Clean);
+        }
     }
 
     #[test]

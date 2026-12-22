@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -127,6 +127,15 @@ pub async fn list_branches(state: State<'_, RepositoryState>) -> Result<Vec<Bran
         .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Paths of every file `diff` mentions.
+pub(crate) fn changed_paths(diff: &git2::Diff<'_>) -> HashSet<PathBuf> {
+    diff.deltas()
+        .flat_map(|d| [d.old_file().path(), d.new_file().path()])
+        .flatten()
+        .map(Path::to_path_buf)
+        .collect()
+}
+
 /// Paths whose staged content a checkout of `target` would replace: staged
 /// differently from HEAD, changed between HEAD and `target`, and not already
 /// staged as `target` has them. libgit2 only compares the working tree, so it
@@ -135,22 +144,14 @@ fn staged_paths_overwritten_by(
     repo: &git2::Repository,
     target: &git2::Object<'_>,
 ) -> Result<Vec<String>, GitError> {
-    fn paths(diff: &git2::Diff<'_>) -> HashSet<std::path::PathBuf> {
-        diff.deltas()
-            .flat_map(|d| [d.old_file().path(), d.new_file().path()])
-            .flatten()
-            .map(Path::to_path_buf)
-            .collect()
-    }
-
     let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
-    let mut staged = paths(&repo.diff_tree_to_index(head.as_ref(), None, None)?);
+    let mut staged = changed_paths(&repo.diff_tree_to_index(head.as_ref(), None, None)?);
     if staged.is_empty() {
         return Ok(Vec::new());
     }
     let target = target.peel_to_tree()?;
-    let incoming = paths(&repo.diff_tree_to_tree(head.as_ref(), Some(&target), None)?);
-    let unlike_target = paths(&repo.diff_tree_to_index(Some(&target), None, None)?);
+    let incoming = changed_paths(&repo.diff_tree_to_tree(head.as_ref(), Some(&target), None)?);
+    let unlike_target = changed_paths(&repo.diff_tree_to_index(Some(&target), None, None)?);
     staged.retain(|p| incoming.contains(p) && unlike_target.contains(p));
 
     let mut staged: Vec<String> = staged.iter().map(|p| p.display().to_string()).collect();

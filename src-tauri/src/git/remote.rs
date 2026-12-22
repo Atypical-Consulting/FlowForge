@@ -566,7 +566,7 @@ pub fn pull_branch(
             ));
         }
 
-        repo.merge(&[&fetch_commit], None, None)?;
+        crate::git::merge::merge_into_working_tree(repo, &fetch_commit)?;
 
         // No conflicts - but we don't auto-commit
         // User should review and commit the merge

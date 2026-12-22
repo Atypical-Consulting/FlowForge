@@ -2,6 +2,7 @@
 
 use git2::{BranchType, Oid, Repository};
 
+use crate::git::merge::merge_into_working_tree;
 use crate::gitflow::checkout::{checkout_branch_safe, ensure_clean_working_tree};
 use crate::gitflow::error::GitflowError;
 
@@ -63,7 +64,7 @@ pub fn merge_no_ff(
             "Git does not know who you are: set user.name and user.email first".to_string(),
         )
     })?;
-    repo.merge(&[&annotated], None, None)?;
+    merge_into_working_tree(repo, &annotated)?;
 
     // 7. Check for conflicts
     let index = repo.index()?;
