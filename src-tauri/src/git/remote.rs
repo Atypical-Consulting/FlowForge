@@ -370,8 +370,22 @@ pub fn fetch_remote(
     })
 }
 
-/// Fetch from `remote_name` and merge `<remote>/<branch>` into the current
-/// branch. Fast-forward merges are preferred; a clean non-fast-forward merge
+/// Remote-tracking ref to pull into `branch_name`: its configured upstream when
+/// that lives on `remote_name`, else the branch of the same name.
+fn pull_source(repo: &git2::Repository, remote_name: &str, branch_name: &str) -> String {
+    let refname = format!("refs/heads/{}", branch_name);
+    let on_this_remote = repo
+        .branch_upstream_remote(&refname)
+        .is_ok_and(|remote| &*remote == remote_name.as_bytes());
+    on_this_remote
+        .then(|| repo.branch_upstream_name(&refname).ok())
+        .flatten()
+        .and_then(|name| std::str::from_utf8(&name).ok().map(str::to_string))
+        .unwrap_or_else(|| format!("refs/remotes/{}/{}", remote_name, branch_name))
+}
+
+/// Fetch from `remote_name` and merge the upstream of the current branch into
+/// it. Fast-forward merges are preferred; a clean non-fast-forward merge
 /// is left staged for the user to review and commit.
 pub fn pull_branch(
     repo: &git2::Repository,
@@ -385,9 +399,10 @@ pub fn pull_branch(
     let fetched = fetch_remote(repo, remote_name, progress)?;
 
     // Step 2: Find the remote tracking branch
-    let tracking_name = format!("{}/{}", remote_name, branch_name);
+    let tracking_ref = pull_source(repo, remote_name, &branch_name);
+    let tracking_name = tracking_ref.trim_start_matches("refs/remotes/");
     let fetch_head = repo
-        .find_reference(&format!("refs/remotes/{}", tracking_name))
+        .find_reference(&tracking_ref)
         .map_err(|_| {
             GitError::OperationFailed(format!(
                 "No tracking branch found for {}",
@@ -885,5 +900,19 @@ mod tests {
         assert!(matches!(err, GitError::CheckoutWouldOverwrite(p) if p == "a.txt"));
         assert_eq!(work_file(&fx, "a.txt"), "edited");
         assert_eq!(fx.work.head().unwrap().target(), tip);
+    }
+
+    #[test]
+    fn pull_follows_an_upstream_with_another_name() {
+        let fx = fixture_with_remote_commit();
+        let head = fx.work.head().unwrap().peel_to_commit().unwrap();
+        let mut branch = fx.work.branch("fix", &head, false).unwrap();
+        branch.set_upstream(Some("origin/main")).unwrap();
+        fx.work.set_head("refs/heads/fix").unwrap();
+
+        let result = pull_branch(&fx.work, "origin", noop_sink()).unwrap();
+
+        assert_eq!(result.commits_transferred, 1);
+        assert_eq!(work_file(&fx, "a.txt"), "remote");
     }
 }
