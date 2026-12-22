@@ -209,7 +209,7 @@ export function CommitForm() {
   return (
     <div className="border-t border-ctp-surface0 p-3 bg-ctp-crust">
       {/* Mode toggle */}
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex items-center justify-between gap-2 mb-3">
         <span className="text-sm font-medium text-ctp-subtext1">Commit</span>
         {isCCActive && (
           <div className="flex items-center gap-2">
@@ -313,7 +313,7 @@ export function CommitForm() {
           />
 
           {/* Character count and guidance */}
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
               <ShortcutTooltip
                 shortcut={amendShortcut}

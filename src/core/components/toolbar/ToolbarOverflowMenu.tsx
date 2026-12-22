@@ -145,7 +145,7 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
         <div
           ref={menuRef}
           role="menu"
-          className="absolute right-0 top-full mt-1 w-max min-w-48 rounded-md border border-ctp-surface0 bg-ctp-mantle/95 backdrop-blur-sm shadow-lg py-1 z-50"
+          className="absolute right-0 top-full mt-1 max-h-[calc(100vh-4rem)] overflow-y-auto w-max min-w-48 rounded-md border border-ctp-surface0 bg-ctp-mantle/95 backdrop-blur-sm shadow-lg py-1 z-50"
         >
           {actions.map((action) => (
             <OverflowMenuItem
