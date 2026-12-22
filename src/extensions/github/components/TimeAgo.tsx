@@ -47,7 +47,7 @@ export function TimeAgo({ date, className }: TimeAgoProps) {
     <time
       dateTime={date}
       title={new Date(date).toLocaleString()}
-      className={cn("text-xs text-ctp-overlay0", className)}
+      className={cn("whitespace-nowrap text-xs text-ctp-overlay0", className)}
     >
       {relativeText}
     </time>

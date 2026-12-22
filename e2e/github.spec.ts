@@ -415,3 +415,26 @@ test("signs in again without losing the pull request being written", async ({
   await expect(ui.getByText("Choose permissions")).toBeVisible();
   await expect(ui.getByLabel("Title")).toHaveValue("Add the login page");
 });
+
+test("shows the age and the labels of a pull request in a narrow list", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  const names = ["good first issue", "help wanted", "needs a decision"];
+  app.stubs.set("github_list_pull_requests", () =>
+    page([pull(1, { labels: names.map((name) => ({ ...label, name })) })]),
+  );
+  app.stubs.set("github_get_pull_request", () => ({ ok: pull(1) }));
+  await run(app, "View Pull Requests");
+  await ui.getByText("Pull 1").click();
+  const list = ui.getByRole("region", { name: "Pull Requests" });
+  const time = await list.locator("time").boundingBox();
+  expect(time?.height).toBeLessThan(20);
+  const right = await list.boundingBox().then((b) => b && b.x + b.width);
+  for (const name of names) {
+    const box = await list.getByText(name).boundingBox();
+    expect(box && box.x + box.width, name).toBeLessThanOrEqual(right ?? 0);
+  }
+});

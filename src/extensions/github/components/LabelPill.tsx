@@ -24,7 +24,7 @@ export function LabelPill({ name, color }: LabelPillProps) {
 
   return (
     <span
-      className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded-full whitespace-nowrap"
+      className="inline-block max-w-full truncate px-1.5 py-0.5 text-[10px] font-medium rounded-full"
       style={{
         backgroundColor: bgColor,
         color: textColor,

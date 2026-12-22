@@ -176,7 +176,7 @@ function IssueList({ owner, repo, state, onSelect }: IssueListInnerProps) {
               >
                 {issue.title}
               </p>
-              <div className="flex items-center gap-2 mt-1 text-xs text-ctp-overlay0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-ctp-overlay0">
                 <span className="text-ctp-subtext0">#{issue.number}</span>
                 <span>{issue.authorLogin}</span>
                 <TimeAgo date={issue.createdAt} />

@@ -189,7 +189,7 @@ function PullRequestList({
               >
                 {pr.title}
               </p>
-              <div className="flex items-center gap-2 mt-1 text-xs text-ctp-overlay0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-ctp-overlay0">
                 <span className="text-ctp-subtext0">#{pr.number}</span>
                 <span>{pr.authorLogin}</span>
                 <TimeAgo date={pr.createdAt} />
