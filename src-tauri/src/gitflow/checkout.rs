@@ -5,7 +5,7 @@
 //! staged and unstaged modifications, which is never acceptable for a user
 //! action that is not explicitly "discard my work".
 
-use git2::{BranchType, ErrorCode, Repository};
+use git2::{BranchType, ErrorCode, Repository, RepositoryState};
 
 use crate::gitflow::error::GitflowError;
 use crate::gitflow::state::get_current_branch_name;
@@ -61,6 +61,15 @@ pub fn checkout_branch_safe(repo: &Repository, branch: &str) -> Result<bool, Git
 /// Returns `Err(DirtyWorkingTree)` when there is anything a merge or reset
 /// could clobber.
 pub fn ensure_clean_working_tree(repo: &Repository) -> Result<(), GitflowError> {
+    // The tree can be clean in the middle of an operation (`merge -s ours`, a
+    // paused rebase), which moving HEAD would silently drop.
+    if repo.state() != RepositoryState::Clean {
+        return Err(GitflowError::Git(
+            "A merge, rebase or similar operation is in progress: complete or abort it first"
+                .to_string(),
+        ));
+    }
+
     let statuses = repo.statuses(Some(
         git2::StatusOptions::new()
             .include_untracked(false)

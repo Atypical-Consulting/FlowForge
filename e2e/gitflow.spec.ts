@@ -179,4 +179,20 @@ test.describe("gitflow commands", () => {
     expect(await call(app, "finish_feature")).toMatchObject({ ok: null });
     expect(repo.git("rev-parse", "develop")).toBe(develop);
   });
+
+  test("keep an unfinished merge on the flow branch", async ({ app, repo }) => {
+    await openAndInit(app, repo);
+    repo.git("checkout", "-q", "-b", "side");
+    repo.commit("feat: side", { "side.txt": "s" });
+    repo.git("checkout", "-q", "develop");
+    await call(app, "start_feature", { name: "x" });
+    repo.commit("feat: x", { "x.txt": "x" });
+    repo.git("merge", "-s", "ours", "--no-commit", "side");
+    const reply = await call(app, "finish_feature");
+    expect(reply.err).toBeDefined();
+    expect(repo.git("rev-parse", "MERGE_HEAD")).toBe(
+      repo.git("rev-parse", "side"),
+    );
+    expect(branch(repo)).toBe("feature/x");
+  });
 });
