@@ -375,6 +375,24 @@ test("insights: counts what git counts", async ({ app, page, repo }) => {
   await expect(page.getByTestId("stat-card-contributors")).toContainText("1");
 });
 
+test("insights: the scale of the chart can be read in the light theme", async ({
+  app,
+  page,
+  repo,
+}) => {
+  app.settings.theme = "light";
+  await app.open(repo);
+  await run(page, "Show Insights Dashboard");
+  const label = page.getByTestId("commit-activity-chart").locator("text");
+  // Latte's subtext0; the dark theme's grey is almost the same as the panel.
+  const expected = await page.evaluate(() => {
+    const el = document.body.appendChild(document.createElement("i"));
+    el.style.color = "var(--catppuccin-color-subtext0)";
+    return getComputedStyle(el).color;
+  });
+  await expect(label.first()).toHaveCSS("fill", expected);
+});
+
 test("changelog: covers the commits since a tag", async ({
   app,
   page,
