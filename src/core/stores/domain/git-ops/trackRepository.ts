@@ -40,3 +40,12 @@ export function trackFailure(
     return true;
   };
 }
+
+/** For work that waits its turn: the result throws if the repository changed. */
+export function pinRepository(get: () => GitOpsStore): () => void {
+  const isSameRepository = trackRepository(get);
+  return () => {
+    if (!isSameRepository())
+      throw new Error("another repository was opened meanwhile");
+  };
+}

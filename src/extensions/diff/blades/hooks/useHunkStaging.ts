@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { orThrow } from "@/core/lib/orThrow";
+import { INDEX_SCOPE } from "@/core/lib/queryClient";
 import { toast } from "@/framework/stores/toast";
 import type { DiffHunkDetail } from "../../../../bindings";
 import { commands } from "../../../../bindings";
@@ -58,6 +59,7 @@ export function useHunkStaging({
   const { invalidateAll, whenIdle, mutationKey } = usePartialStaging(filePath);
 
   const stageHunksMutation = useMutation({
+    scope: INDEX_SCOPE,
     mutationKey,
     mutationFn: (hunkIds: string[]) =>
       orThrow(commands.stageHunks(filePath, hunkIds)),
@@ -66,6 +68,7 @@ export function useHunkStaging({
   });
 
   const unstageHunksMutation = useMutation({
+    scope: INDEX_SCOPE,
     mutationKey,
     mutationFn: (hunkIds: string[]) =>
       orThrow(commands.unstageHunks(filePath, hunkIds)),

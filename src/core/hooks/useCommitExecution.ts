@@ -4,6 +4,7 @@ import { gitHookBus } from "@/core/services/gitHookBus";
 import { toast } from "@/framework/stores/toast";
 import { commands, type GitError } from "../../bindings";
 import { getErrorMessage } from "../lib/errors";
+import { INDEX_SCOPE } from "../lib/queryClient";
 import { runSync } from "../lib/syncRemote";
 import { useGitOpsStore } from "../stores/domain/git-ops";
 import { trackRepository } from "../stores/domain/git-ops/trackRepository";
@@ -36,14 +37,19 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
   };
 
   const commitMutation = useMutation({
+    scope: INDEX_SCOPE,
     mutationFn: async ({
       message,
       amend,
+      isSameRepository,
     }: {
       message: string;
       amend: boolean;
       isSameRepository: () => boolean;
     }) => {
+      // It may have waited behind a slow "stage".
+      if (!isSameRepository())
+        throw new Error("another repository was opened meanwhile");
       // The binding resolves with an error status instead of rejecting.
       const result = await commands.createCommit(message, amend);
       if (result.status === "error") {
