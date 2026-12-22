@@ -71,3 +71,43 @@ test("Open Repository works from a blade shown over the welcome page", async ({
   await expect(page.getByLabel("Repository: repo")).toBeVisible();
   await expect(page.getByRole("tab", { name: "General" })).toBeHidden();
 });
+
+test("the layout survives a restart, a drag and focus mode", async ({
+  app,
+  repo,
+  page,
+}) => {
+  const sidebar = page.locator("[data-panel]#sidebar");
+  const width = async () =>
+    Math.round((await sidebar.boundingBox())?.width ?? 0);
+  const layout = async (name: string) => {
+    await page.getByRole("menuitem", { name: "View" }).click();
+    await page.getByRole("menuitem", { name: `Layout: ${name}` }).click();
+  };
+  await app.open(repo);
+
+  await layout("Compose");
+  await expect.poll(width).toBeGreaterThan(340);
+  const compose = await width();
+  await page.reload();
+  await expect.poll(width).toBe(compose);
+
+  // Drag the sidebar shut, then bring it back.
+  const handle = page.getByRole("separator").first();
+  const box = await handle.boundingBox();
+  if (!box) throw new Error("no resize handle");
+  await page.mouse.move(box.x + 2, 400);
+  await page.mouse.down();
+  await page.mouse.move(100, 400, { steps: 5 });
+  await page.mouse.move(2, 400, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(width).toBe(0);
+  await page.keyboard.press("ControlOrMeta+\\");
+  await expect.poll(width).toBe(compose);
+
+  await layout("Focus");
+  await expect.poll(width).toBe(0);
+  await page.reload();
+  await expect(page.getByLabel("Repository: repo")).toBeVisible();
+  await expect.poll(width).toBe(0);
+});
