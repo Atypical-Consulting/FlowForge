@@ -99,7 +99,9 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
 
       // Step 4: Optional initial commit
       if (store.commitEnabled && files.length > 0) {
-        const stageResult = await commands.stageAll();
+        const stageResult = await commands.stageFiles(
+          files.map((file) => file.filename),
+        );
         if (stageResult.status === "ok") {
           await commands.createCommit(
             store.commitMessage || "Initial commit",

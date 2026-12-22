@@ -67,4 +67,16 @@ describe("InitRepoForm", () => {
       ),
     );
   });
+
+  it("commits the generated files only, not everything in the folder", async () => {
+    render(<InitRepoForm onComplete={vi.fn()} />);
+    initialize();
+
+    await waitFor(() => expect(mockCommands.createCommit).toHaveBeenCalled());
+    expect(mockCommands.stageAll).not.toHaveBeenCalled();
+    expect(mockCommands.stageFiles).toHaveBeenCalledWith([
+      ".gitignore",
+      "README.md",
+    ]);
+  });
 });
