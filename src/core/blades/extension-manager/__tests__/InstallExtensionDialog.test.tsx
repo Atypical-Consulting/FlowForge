@@ -49,3 +49,22 @@ it("reports the installation however the dialog is closed", async () => {
   closeWithEscape();
   expect(onInstalled).toHaveBeenCalledOnce();
 });
+
+it("forgets an extension whose download was abandoned", async () => {
+  let finish = (_: typeof manifest) => {};
+  vi.spyOn(commands, "extensionFetchManifest").mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const cancel = vi
+    .spyOn(commands, "extensionCancelInstall")
+    .mockResolvedValue({ status: "ok", data: null });
+  render(<Harness />);
+  fetchManifest();
+  closeWithEscape();
+  await act(async () => finish(manifest));
+  expect(cancel).toHaveBeenCalledWith("/tmp/demo");
+  fireEvent.click(screen.getByText("reopen"));
+  expect(screen.getByLabelText("Git Repository URL")).toHaveValue("");
+});
