@@ -163,22 +163,26 @@ fn write_staged_content(
     content: &[u8],
 ) -> Result<(), GitError> {
     let mut index = repo.index()?;
-    let entry = index
-        .get_path(Path::new(path), 0)
-        .unwrap_or_else(|| git2::IndexEntry {
-            ctime: git2::IndexTime::new(0, 0),
-            mtime: git2::IndexTime::new(0, 0),
-            dev: 0,
-            ino: 0,
-            mode: 0o100644,
-            uid: 0,
-            gid: 0,
-            file_size: 0,
-            id: git2::Oid::ZERO_SHA1,
-            flags: 0,
-            flags_extended: 0,
-            path: path.as_bytes().to_vec(),
-        });
+    let mode = match index.get_path(Path::new(path), 0) {
+        Some(entry) => entry.mode,
+        None => 0o100644,
+    };
+    // The timestamps stay zero: the entry no longer describes the file on disk,
+    // and keeping its stat data would make git report the file as unmodified.
+    let entry = git2::IndexEntry {
+        ctime: git2::IndexTime::new(0, 0),
+        mtime: git2::IndexTime::new(0, 0),
+        dev: 0,
+        ino: 0,
+        mode,
+        uid: 0,
+        gid: 0,
+        file_size: 0,
+        id: git2::Oid::ZERO_SHA1,
+        flags: 0,
+        flags_extended: 0,
+        path: path.as_bytes().to_vec(),
+    };
     index.add_frombuffer(&entry, content)?;
     index.write()?;
     Ok(())
@@ -1172,6 +1176,28 @@ mod tests {
         fs::write(dir.path().join("f"), b"caf\xe9\nth\xe9\nx\n").unwrap();
         stage_lines_in_repo(&repo, "f", 0, &additions(2, 2)).unwrap();
         assert_eq!(staged(&repo, "f"), b"caf\xe9\nth\xe9\n");
+    }
+
+    #[test]
+    fn unstaged_line_of_same_length_shows_up_as_unstaged() {
+        let (dir, repo) = repo_with("f", b"one\ntwo\n");
+        let file = dir.path().join("f");
+        fs::write(&file, b"ONE\ntwo\n").unwrap();
+        // Older than the index, so that git trusts the recorded stat data.
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+        git(&repo, &["add", "f"]);
+
+        let both = [
+            range(1, 1, Some(LineRangeKind::Addition)),
+            range(1, 1, Some(LineRangeKind::Deletion)),
+        ];
+        unstage_lines_in_repo(&repo, "f", 0, &both).unwrap();
+        assert_eq!(git(&repo, &["status", "--porcelain"]), b" M f\n");
     }
 
     /// Split `git diff` output into its file header and its hunks.
