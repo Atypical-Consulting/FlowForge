@@ -29,7 +29,12 @@ export function useRepositorySession(settingsLoaded: boolean) {
     const navigation = getNavigationActor();
     navigation.send({ type: "RESET_STACK" });
     navigation.send({ type: "CONFIRM_DISCARD" });
-    if (!repoPath || isFirst) return;
+    if (!repoPath) return;
+    if (isFirst) {
+      // The panels load their own lists; nobody does for the Undo button.
+      void useGitOpsStore.getState().loadUndoInfo();
+      return;
+    }
 
     const { repoStatus } = useGitOpsStore.getState();
     resetAllStores();
