@@ -195,4 +195,22 @@ test.describe("gitflow commands", () => {
     );
     expect(branch(repo)).toBe("feature/x");
   });
+
+  test("leave files alone when develop is checked out in a worktree", async ({
+    app,
+    repo,
+    tmp,
+  }) => {
+    await openAndInit(app, repo);
+    repo.commit("feat: dev", { "dev.txt": "dev" });
+    repo.git("checkout", "-q", "-b", "feature/x", "main");
+    repo.commit("feat: x", { "x.txt": "x" });
+    repo.git("worktree", "add", "-q", `${tmp}/wt`, "develop");
+    for (const cmd of ["finish_feature", "abort_gitflow"]) {
+      const reply = await call(app, cmd);
+      expect(JSON.stringify(reply.err)).toContain("worktree");
+      expect(branch(repo)).toBe("feature/x");
+      expect(repo.git("status", "--porcelain")).toBe("");
+    }
+  });
 });
