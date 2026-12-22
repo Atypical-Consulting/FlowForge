@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use specta_typescript::Number;
 use tauri::State;
 
 use super::error::GitError;
@@ -12,7 +13,8 @@ pub struct RepoFileEntry {
     pub name: String,
     pub path: String,
     pub is_dir: bool,
-    pub size: u32,
+    #[specta(type = Number)]
+    pub size: u64,
 }
 
 /// File content read from the repository at HEAD.
@@ -21,7 +23,8 @@ pub struct RepoFileEntry {
 pub struct RepoFileContent {
     pub content: String,
     pub is_binary: bool,
-    pub size: u32,
+    #[specta(type = Number)]
+    pub size: u64,
 }
 
 fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>, GitError> {
@@ -68,7 +71,7 @@ fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>,
                             let size = entry
                                 .to_object(repo)
                                 .ok()
-                                .and_then(|o| o.as_blob().map(|b| b.size() as u32))
+                                .and_then(|o| o.as_blob().map(|b| b.size() as u64))
                                 .unwrap_or(0);
 
                             files.push(RepoFileEntry {
@@ -97,8 +100,7 @@ fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>,
             && let Ok(read_dir) = std::fs::read_dir(&dir_to_scan) {
                 for dir_entry in read_dir.flatten() {
                     let name = dir_entry.file_name().to_string_lossy().into_owned();
-                    // Skip hidden files/dirs (like .git) and already-known entries
-                    if name.starts_with('.') || known_names.contains(&name) {
+                    if name == ".git" || known_names.contains(&name) {
                         continue;
                     }
                     let entry_path = if path.is_empty() {
@@ -110,7 +112,7 @@ fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>,
                     let size = if is_dir {
                         0
                     } else {
-                        dir_entry.metadata().map_or(0, |m| m.len() as u32)
+                        dir_entry.metadata().map_or(0, |m| m.len())
                     };
 
                     if is_dir {
@@ -247,11 +249,17 @@ fn read_from_workdir(repo: &git2::Repository, file_path: &str) -> Result<RepoFil
         .workdir()
         .ok_or_else(|| GitError::OperationFailed("Bare repository has no working directory".to_string()))?;
 
-    let full_path = safe_join(workdir, file_path)?;
-    let data = std::fs::read(&full_path)
-        .map_err(|_| GitError::PathNotFound(file_path.to_string()))?;
+    // A link is shown as git stores it, its target path: the target may be a
+    // folder, or lie outside the repository.
+    let parent = std::path::Path::new(file_path).parent().and_then(|p| p.to_str());
+    safe_join(workdir, parent.unwrap_or(file_path))?;
+    let data = match std::fs::read_link(workdir.join(file_path)) {
+        Ok(target) => target.to_string_lossy().into_owned().into_bytes(),
+        Err(_) => std::fs::read(safe_join(workdir, file_path)?)
+            .map_err(|_| GitError::PathNotFound(file_path.to_string()))?,
+    };
 
-    let size = data.len() as u32;
+    let size = data.len() as u64;
 
     // Binary detection: check first 8000 bytes for null byte
     let check_len = data.len().min(8000);
@@ -273,7 +281,7 @@ fn read_from_workdir(repo: &git2::Repository, file_path: &str) -> Result<RepoFil
 
 /// Convert a git blob to RepoFileContent.
 fn blob_to_content(blob: &git2::Blob<'_>) -> Result<RepoFileContent, GitError> {
-    let size = blob.size() as u32;
+    let size = blob.size() as u64;
     let data = blob.content();
 
     // Binary detection: check first 8000 bytes for null byte
@@ -347,6 +355,30 @@ mod tests {
             let err = list_files(&repo, path).unwrap_err();
             assert!(matches!(err, GitError::InvalidPath(_)), "{path}: {err:?}");
         }
+    }
+
+    #[test]
+    fn untracked_dotfiles_are_listed() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        fs::write(dir.path().join(".env"), "A=1").unwrap();
+        fs::create_dir(dir.path().join(".github")).unwrap();
+
+        let names: Vec<_> = list_files(&repo, "").unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, [".github", ".env"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_untracked_link_shows_its_target() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let outside = tempfile::TempDir::new().unwrap();
+        fs::write(outside.path().join("secret"), "s").unwrap();
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        for (link, target) in [("a", "folder"), ("b", outside.path().to_str().unwrap())] {
+            std::os::unix::fs::symlink(target, dir.path().join(link)).unwrap();
+            assert_eq!(read_from_workdir(&repo, link).unwrap().content, target);
+        }
+        read_from_workdir(&repo, "b/secret").unwrap_err();
     }
 
     #[test]

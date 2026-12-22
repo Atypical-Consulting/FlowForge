@@ -18,7 +18,7 @@ use git::{
     },
     browse::{list_repo_files, read_repo_file},
     changelog::generate_changelog_cmd,
-    clone::clone_repository,
+    clone::{cancel_clone, clone_repository},
     commands::{
         close_repository, get_repo_health_quick, get_repository_status, is_git_repository,
         open_in_terminal, open_repository,
@@ -39,7 +39,7 @@ use git::{
     graph::get_commit_graph,
     history::{get_commit_details, get_commit_history, search_commits},
     merge::{abort_merge, get_merge_status, merge_branch},
-    conflict::{get_conflict_content, list_conflict_files, resolve_conflict_file},
+    conflict::{get_conflict_content, list_conflict_files, resolve_conflict_file, resolve_conflict_with_side},
     remote::{fetch_from_remote, get_remotes, pull_from_remote, push_to_remote},
     staging::{
         get_staging_status, stage_all, stage_file, stage_files, stage_hunks, stage_lines,
@@ -143,6 +143,7 @@ fn command_builder<R: tauri::Runtime>() -> Builder<R> {
         list_conflict_files,
         get_conflict_content,
         resolve_conflict_file,
+        resolve_conflict_with_side,
         // Gitflow commands
         init_gitflow,
         start_feature,
@@ -168,6 +169,7 @@ fn command_builder<R: tauri::Runtime>() -> Builder<R> {
         undo_last_operation,
         // Clone commands
         clone_repository,
+        cancel_clone,
         // Init commands
         git_init,
         // Gitignore commands

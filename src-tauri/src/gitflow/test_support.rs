@@ -12,6 +12,10 @@ pub fn init_repo() -> (TempDir, Repository) {
         let mut cfg = repo.config().unwrap();
         cfg.set_str("user.name", "Test").unwrap();
         cfg.set_str("user.email", "test@example.com").unwrap();
+        // Whatever the machine is configured with.
+        cfg.set_bool("core.autocrlf", false).unwrap();
+        cfg.set_bool("commit.gpgsign", false).unwrap();
+        cfg.set_str("core.hooksPath", ".git/hooks").unwrap();
     }
     // Point HEAD at an unborn `main` so the initial commit lands on `main`
     // regardless of the system's configured default branch name.

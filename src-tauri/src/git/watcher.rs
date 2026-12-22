@@ -466,7 +466,7 @@ mod tests {
         }
 
         fn next_batch(rx: &Receiver<Vec<PathBuf>>) -> Vec<PathBuf> {
-            rx.recv_timeout(Duration::from_secs(3))
+            rx.recv_timeout(Duration::from_secs(15))
                 .expect("a batch should be delivered")
         }
 
@@ -544,10 +544,10 @@ mod tests {
             linked.set_head("refs/heads/other").unwrap();
 
             let mut seen = next_batch(&rx);
-            while let Ok(more) = rx.recv_timeout(DELAY * 4) {
-                seen.extend(more);
+            // The two changes may come in separate batches on a busy machine.
+            while !seen.iter().any(|p| p.ends_with("worktrees/linked/HEAD")) {
+                seen.extend(next_batch(&rx));
             }
-            assert!(seen.iter().any(|p| p.ends_with("worktrees/linked/HEAD")), "{seen:?}");
             assert!(seen.iter().any(|p| p.ends_with("refs/heads/other")), "{seen:?}");
             assert!(!seen.iter().any(|p| p.ends_with("logs/HEAD")), "{seen:?}");
         }

@@ -4,29 +4,46 @@
 //! SSH agent, git2 credential helper, and a `git credential fill` subprocess fallback.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use crate::git::cli::git_command;
 
 /// Create credential callback for git operations (push, pull, fetch, clone).
 ///
 /// Tries in order:
-/// 1. SSH agent (for SSH URLs)
+/// 1. SSH agent, then the default key files (for SSH URLs)
 /// 2. git2 built-in credential helper
 /// 3. `git credential fill` subprocess (works with osxkeychain, gh, etc.)
 /// 4. Default credentials (for local operations)
 pub fn create_credentials_callback(
 ) -> impl FnMut(&str, Option<&str>, git2::CredentialType) -> Result<git2::Cred, git2::Error> {
-    let mut tried_ssh_key = false;
+    let mut tried_ssh_agent = false;
+    let mut key_files = None;
     let mut tried_cred_helper = false;
     let mut tried_git_credential = false;
 
     move |url: &str, username: Option<&str>, allowed_types: git2::CredentialType| {
-        // Try SSH agent first for SSH URLs
-        if allowed_types.contains(git2::CredentialType::SSH_KEY) && !tried_ssh_key {
-            tried_ssh_key = true;
+        // For SSH URLs, the agent first, then the keys ssh itself looks for.
+        if allowed_types.contains(git2::CredentialType::SSH_KEY) {
             let user = username.unwrap_or("git");
-            if let Ok(cred) = git2::Cred::ssh_key_from_agent(user) {
-                return Ok(cred);
+            if !tried_ssh_agent {
+                tried_ssh_agent = true;
+                if let Ok(cred) = git2::Cred::ssh_key_from_agent(user) {
+                    return Ok(cred);
+                }
             }
+            let key_files = key_files.get_or_insert_with(|| {
+                let home = std::env::home_dir().unwrap_or_default();
+                default_ssh_keys(&home.join(".ssh")).into_iter()
+            });
+            return match key_files.next() {
+                Some(key) => git2::Cred::ssh_key(user, None, &key, None),
+                None => Err(git2::Error::from_str(
+                    "the server accepted none of your SSH keys. A key with a passphrase or \
+                     another name has to be loaded with ssh-add",
+                )),
+            };
         }
 
         // Try credential helper from git config
@@ -58,6 +75,29 @@ pub fn create_credentials_callback(
     }
 }
 
+/// Default SSH keys that can be read without a passphrase.
+fn default_ssh_keys(folder: &Path) -> Vec<PathBuf> {
+    ["id_ed25519", "id_ecdsa", "id_rsa"]
+        .iter()
+        .map(|name| folder.join(name))
+        .filter(|key| std::fs::read_to_string(key).is_ok_and(|text| !is_encrypted(&text)))
+        .collect()
+}
+
+/// Whether a private key asks for a passphrase. libssh2 gives up on the whole
+/// connection for such a key instead of going on to the next.
+fn is_encrypted(key: &str) -> bool {
+    use base64::Engine;
+    if !key.contains("BEGIN OPENSSH PRIVATE KEY") {
+        return key.contains("ENCRYPTED");
+    }
+    // The format starts with a magic string, then the name of the cipher.
+    let body: String = key.lines().filter(|line| !line.starts_with("-----")).collect();
+    base64::engine::general_purpose::STANDARD
+        .decode(body.trim())
+        .is_ok_and(|bytes| !bytes.starts_with(b"openssh-key-v1\0\0\0\0\x04none"))
+}
+
 /// Shell out to `git credential fill` to obtain credentials.
 ///
 /// This invokes git's own credential subsystem which respects all configured
@@ -77,11 +117,8 @@ fn git_credential_fill(url: &str) -> Option<(String, String)> {
     }
     input.push('\n');
 
-    let mut child = Command::new("git")
+    let mut child = git_command()
         .args(["credential", "fill"])
-        // Never prompt on the terminal the app was started from: nobody is
-        // looking there and the operation would hang.
-        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -146,6 +183,31 @@ fn parse_credential_output(output: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_keys_without_a_passphrase_are_tried() {
+        use base64::Engine;
+        let dir = tempfile::tempdir().unwrap();
+        let openssh = |cipher: &str| {
+            let mut bytes = b"openssh-key-v1\0\0\0\0".to_vec();
+            bytes.push(cipher.len() as u8);
+            bytes.extend(cipher.as_bytes());
+            let body = base64::engine::general_purpose::STANDARD.encode(bytes);
+            format!("-----BEGIN OPENSSH PRIVATE KEY-----\n{body}\n-----END OPENSSH PRIVATE KEY-----\n")
+        };
+        for (name, content) in [
+            ("id_rsa", "-----BEGIN RSA PRIVATE KEY-----\nabc\n".to_string()),
+            ("id_ed25519", openssh("none")),
+            ("id_ecdsa", openssh("aes256-ctr")),
+        ] {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        }
+        assert_eq!(
+            default_ssh_keys(dir.path()),
+            [dir.path().join("id_ed25519"), dir.path().join("id_rsa")]
+        );
+        assert!(is_encrypted("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"));
+    }
 
     #[test]
     fn test_parse_url_parts_https() {

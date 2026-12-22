@@ -1,6 +1,7 @@
 pub mod branch;
 pub mod browse;
 pub mod changelog;
+pub(crate) mod cli;
 pub mod clone;
 pub mod commands;
 pub mod conflict;

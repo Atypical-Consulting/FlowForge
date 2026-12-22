@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use thiserror::Error;
 
+use crate::git::error::GitError;
+
 /// Gitflow operation errors that serialize across the IPC boundary.
 #[derive(Debug, Error, Serialize, Deserialize, Type, Clone)]
 #[serde(tag = "type", content = "data")]
@@ -72,6 +74,19 @@ pub enum GitflowError {
     /// Wrapped git2 error
     #[error("Git error: {0}")]
     Git(String),
+}
+
+impl From<GitError> for GitflowError {
+    fn from(err: GitError) -> Self {
+        match err {
+            // These carry a full sentence, or a name with a variant of its own.
+            GitError::OperationFailed(message) | GitError::NotFound(message) => {
+                GitflowError::Git(message)
+            }
+            GitError::BranchNotFound(name) => GitflowError::BranchNotFound(name),
+            other => GitflowError::Git(other.to_string()),
+        }
+    }
 }
 
 impl From<git2::Error> for GitflowError {

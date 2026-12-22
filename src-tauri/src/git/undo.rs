@@ -172,7 +172,7 @@ pub async fn get_undo_info(state: State<'_, RepositoryState>) -> Result<UndoInfo
 /// current branch back where it was.
 #[tauri::command]
 pub async fn undo_last_operation(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    state.with_index(undo_in_repo).await
+    state.with_index(|repo| undo_in_repo(repo)).await
 }
 
 /// Parse reflog message into human-readable description

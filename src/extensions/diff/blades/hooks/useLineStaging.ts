@@ -63,7 +63,7 @@ export function useLineStaging({
       for (const hunk of [...hunks].reverse()) {
         const ranges = selectedRanges(hunk, selectedLines);
         if (ranges.length === 0) continue;
-        await orThrow(run(filePath, hunk.index, ranges));
+        await orThrow(run(filePath, hunk.id, ranges));
       }
     },
     onSuccess: clearSelection,

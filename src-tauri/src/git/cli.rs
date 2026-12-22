@@ -1,0 +1,145 @@
+//! What libgit2 does not do: run hooks, sign commits, apply external filters.
+//! The user's own `git` is called for those.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use crate::git::error::GitError;
+
+/// Hooks `git commit` runs.
+const COMMIT_HOOKS: [&str; 4] = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
+
+/// `git`, set up to run without a terminal.
+pub(crate) fn git_command() -> Command {
+    let mut command = Command::new("git");
+    // Nobody could answer a prompt: the operation would hang.
+    command.env("GIT_TERMINAL_PROMPT", "0");
+    #[cfg(target_os = "macos")]
+    command.env("PATH", search_path());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// An app started from the Finder does not get the shell's PATH, where hooks
+/// expect to find node, gpg or git-lfs. Ask the login shell for it, once.
+#[cfg(target_os = "macos")]
+fn search_path() -> &'static str {
+    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = std::env::var("PATH").unwrap_or_default();
+        if path.split(':').any(|dir| dir.starts_with("/opt/") || dir == "/usr/local/bin") {
+            return path; // started from a shell
+        }
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+            let output = Command::new(shell)
+                .args(["-ilc", "printf '\\n%s' \"$PATH\""])
+                .stdin(Stdio::null())
+                .output();
+            let _ = send.send(output);
+        });
+        // A profile that waits for something must not block the app.
+        let from_shell = receive.recv_timeout(std::time::Duration::from_secs(5));
+        let from_shell = from_shell.ok().and_then(Result::ok).and_then(|output| {
+            let text = String::from_utf8(output.stdout).ok()?;
+            text.lines().last().filter(|line| line.contains("/bin")).map(str::to_string)
+        });
+        from_shell.unwrap_or_else(|| format!("{path}:/opt/homebrew/bin:/usr/local/bin"))
+    })
+}
+
+/// Run git in the working tree of `repo`. The error is what git printed.
+pub(crate) fn run_git(
+    repo: &git2::Repository,
+    args: &[&str],
+    envs: &[(&str, String)],
+    input: &[u8],
+) -> Result<(), String> {
+    let mut child = git_command()
+        .args(args)
+        .envs(envs.iter().map(|(name, value)| (name, value)))
+        .current_dir(repo.workdir().unwrap_or(repo.path()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("the git command could not be started ({e})"))?;
+    let written = child.stdin.take().map_or(Ok(()), |mut stdin| stdin.write_all(input));
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if output.status.success() {
+        return written.map_err(|e| e.to_string());
+    }
+    let printed = [output.stderr, output.stdout].concat();
+    let printed = String::from_utf8_lossy(&printed);
+    // Linters run by a hook can print pages; the end says what is wrong.
+    let lines: Vec<&str> = printed.trim().lines().collect();
+    Err(lines[lines.len().saturating_sub(20)..].join("\n"))
+}
+
+/// Whether git would run the hook `name` in this repository.
+pub(crate) fn has_hook(repo: &git2::Repository, name: &str) -> bool {
+    let configured = repo.config().and_then(|c| c.get_path("core.hooksPath"));
+    let hooks: PathBuf = match configured {
+        Ok(path) => repo.workdir().unwrap_or(repo.path()).join(path),
+        Err(_) => repo.commondir().join("hooks"),
+    };
+    let Ok(metadata) = hooks.join(name).metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    metadata.is_file()
+}
+
+/// Whether commits of this repository are to be signed.
+pub(crate) fn signs_commits(repo: &git2::Repository) -> bool {
+    repo.config().and_then(|c| c.get_bool("commit.gpgsign")).unwrap_or(false)
+}
+
+/// Whether a commit made by libgit2 would skip something the user set up.
+pub(crate) fn commit_needs_git(repo: &git2::Repository) -> bool {
+    signs_commits(repo) || COMMIT_HOOKS.iter().any(|hook| has_hook(repo, hook))
+}
+
+/// Commit the index with `git commit`, on behalf of `author` if given. Also
+/// concludes a merge, cherry-pick or revert in progress.
+pub(crate) fn commit_with_git(
+    repo: &git2::Repository,
+    message: &str,
+    author: Option<&git2::Signature<'_>>,
+    options: &[&str],
+) -> Result<git2::Oid, GitError> {
+    let mut envs = Vec::new();
+    if let Some(author) = author {
+        let when = author.when();
+        let offset = when.offset_minutes();
+        envs = vec![
+            ("GIT_AUTHOR_NAME", String::from_utf8_lossy(author.name_bytes()).into_owned()),
+            ("GIT_AUTHOR_EMAIL", String::from_utf8_lossy(author.email_bytes()).into_owned()),
+            (
+                "GIT_AUTHOR_DATE",
+                format!("@{} {}{:02}{:02}", when.seconds(), when.sign(), offset.abs() / 60, offset.abs() % 60),
+            ),
+        ];
+    }
+    let args = [&["commit", "--quiet", "--file=-"], options].concat();
+    run_git(repo, &args, &envs, message.as_bytes()).map_err(|printed| {
+        GitError::OperationFailed(if printed.is_empty() {
+            "The commit was refused by a hook, which gave no reason".to_string()
+        } else {
+            format!("Git refused the commit: {printed}")
+        })
+    })?;
+    Ok(repo.head()?.peel_to_commit()?.id())
+}

@@ -84,41 +84,59 @@ pub async fn stash_save(
     include_untracked: bool,
     state: State<'_, RepositoryState>,
 ) -> Result<String, GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            save_stash(repo, message.as_deref(), include_untracked)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let mut repo = git2::Repository::open(&repo_path)?;
-        save_stash(&mut repo, message.as_deref(), include_untracked)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
-/// libgit2 answers "not found" both for an index past the end and for a
-/// repository without any stash.
-fn stash_error(e: git2::Error, index: u32) -> GitError {
-    if e.code() == git2::ErrorCode::NotFound {
-        GitError::StashNotFound(index)
-    } else {
-        GitError::from(e)
-    }
+/// Position of the stash `oid`. The UI names stashes by oid because positions
+/// shift whenever another one is saved or dropped, here or in a terminal.
+fn stash_index(repo: &mut git2::Repository, oid: &str) -> Result<usize, GitError> {
+    let mut found = None;
+    repo.stash_foreach(|index, _, id| {
+        if id.to_string() == oid {
+            found = Some(index);
+        }
+        found.is_none()
+    })?;
+    found.ok_or_else(|| GitError::NotFound("This stash no longer exists".to_string()))
 }
 
-/// Apply the stash at `index` and, for a pop, drop it afterwards.
+/// Apply the stash `oid` and, for a pop, drop it afterwards.
 ///
 /// When applying leaves conflicts the stash is always kept: it is the only
 /// clean copy of the work until the user has resolved them. libgit2's own
 /// `stash_pop` drops it regardless, unlike `git stash pop`.
 fn restore_stash(
     repo: &mut git2::Repository,
-    index: u32,
+    oid: &str,
     drop_after: bool,
 ) -> Result<(), GitError> {
-    repo.stash_apply(index as usize, None)
-        .map_err(|e| stash_error(e, index))?;
+    let index = stash_index(repo, oid)?;
+    let mut in_the_way = std::collections::BTreeSet::new();
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout
+        .notify_on(git2::CheckoutNotificationType::CONFLICT)
+        .notify(|_, path, _, _, _| {
+            in_the_way.extend(path.map(|p| p.display().to_string()));
+            true
+        });
+    let mut opts = git2::StashApplyOptions::new();
+    opts.checkout_options(checkout);
+    let applied = repo.stash_apply(index, Some(&mut opts));
+    drop(opts);
+    if let Err(e) = applied {
+        return Err(if in_the_way.is_empty() {
+            e.into()
+        } else {
+            GitError::OperationFailed(format!(
+                "The stash changes files that you also changed: {}. Commit or stash them first.",
+                Vec::from_iter(in_the_way).join(", ")
+            ))
+        });
+    }
 
     let conflicts = crate::git::commit::conflicted_paths(&repo.index()?)?;
     if !conflicts.is_empty() {
@@ -128,62 +146,41 @@ fn restore_stash(
         )));
     }
     if drop_after {
-        repo.stash_drop(index as usize)?;
+        repo.stash_drop(index)?;
     }
     Ok(())
 }
 
-/// Apply a stash by index without removing it.
+/// Apply a stash without removing it.
 #[tauri::command]
-pub async fn stash_apply(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+pub async fn stash_apply(oid: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
+    state
+        .with_index(move |repo| {
+            restore_stash(repo, &oid, false)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let mut repo = git2::Repository::open(&repo_path)?;
-
-        restore_stash(&mut repo, index, false)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
-/// Apply a stash by index and remove it from the stash list.
+/// Apply a stash and remove it from the stash list.
 #[tauri::command]
-pub async fn stash_pop(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+pub async fn stash_pop(oid: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
+    state
+        .with_index(move |repo| {
+            restore_stash(repo, &oid, true)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let mut repo = git2::Repository::open(&repo_path)?;
-
-        restore_stash(&mut repo, index, true)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
-/// Drop a stash by index without applying it.
+/// Drop a stash without applying it.
 #[tauri::command]
-pub async fn stash_drop(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+pub async fn stash_drop(oid: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
+    state
+        .with_index(move |repo| {
+            let index = stash_index(repo, &oid)?;
+            repo.stash_drop(index)?;
+            Ok(())
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let mut repo = git2::Repository::open(&repo_path)?;
-
-        repo.stash_drop(index as usize).map_err(|e| stash_error(e, index))?;
-
-        Ok(())
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 #[cfg(test)]
@@ -197,10 +194,10 @@ mod tests {
         commit_file(&repo, "a.txt", "base\n", "base");
         write_file(&repo, "a.txt", "stashed\n");
         let sig = repo.signature().unwrap();
-        repo.stash_save(&sig, "wip", None).unwrap();
+        let stash = repo.stash_save(&sig, "wip", None).unwrap().to_string();
         commit_file(&repo, "a.txt", "other\n", "other");
 
-        let err = restore_stash(&mut repo, 0, true).unwrap_err();
+        let err = restore_stash(&mut repo, &stash, true).unwrap_err();
 
         assert!(err.to_string().contains("a.txt"), "got: {err}");
         assert!(read_file(&repo, "a.txt").contains("<<<<<<<"));
@@ -213,9 +210,9 @@ mod tests {
         commit_file(&repo, "a.txt", "base\n", "base");
         write_file(&repo, "a.txt", "stashed\n");
         let sig = repo.signature().unwrap();
-        repo.stash_save(&sig, "wip", None).unwrap();
+        let stash = repo.stash_save(&sig, "wip", None).unwrap().to_string();
 
-        restore_stash(&mut repo, 0, true).unwrap();
+        restore_stash(&mut repo, &stash, true).unwrap();
 
         assert_eq!(read_file(&repo, "a.txt"), "stashed\n");
         assert!(repo.find_reference("refs/stash").is_err());
@@ -229,8 +226,52 @@ mod tests {
             Err(GitError::NothingToStash)
         ));
         assert!(matches!(
-            restore_stash(&mut repo, 3, true),
-            Err(GitError::StashNotFound(3))
+            restore_stash(&mut repo, "0123456789012345678901234567890123456789", true),
+            Err(GitError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn a_stash_is_found_after_its_position_changed() {
+        let (_dir, mut repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        write_file(&repo, "a.txt", "first\n");
+        let first = save_stash(&mut repo, Some("first"), false).unwrap();
+        write_file(&repo, "a.txt", "second\n");
+        save_stash(&mut repo, Some("second"), false).unwrap();
+
+        restore_stash(&mut repo, &first, true).unwrap();
+
+        assert_eq!(read_file(&repo, "a.txt"), "first\n");
+        let mut left = Vec::new();
+        repo.stash_foreach(|_, message, _| {
+            left.push(message.to_string());
+            true
+        })
+        .unwrap();
+        assert_eq!(left, ["On main: second"]);
+    }
+
+    #[test]
+    fn a_refused_stash_names_the_files_in_the_way() {
+        let (_dir, mut repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        write_file(&repo, "a.txt", "stashed\n");
+        write_file(&repo, "new.txt", "stashed\n");
+        let stash = save_stash(&mut repo, None, true).unwrap();
+        for (file, back) in [("a.txt", "base\n"), ("new.txt", "stashed\n")] {
+            write_file(&repo, file, "mine\n");
+
+            let err = restore_stash(&mut repo, &stash, true).unwrap_err();
+
+            assert!(err.to_string().contains(&format!("changed: {file}.")), "{err}");
+            assert_eq!(read_file(&repo, file), "mine\n");
+            write_file(&repo, file, back);
+            if file == "new.txt" {
+                std::fs::remove_file(repo.workdir().unwrap().join(file)).unwrap();
+            }
+        }
+        restore_stash(&mut repo, &stash, true).unwrap();
+        assert_eq!(read_file(&repo, "new.txt"), "stashed\n");
     }
 }
