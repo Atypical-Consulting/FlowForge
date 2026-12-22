@@ -67,6 +67,10 @@ export function InlineDiffViewer({
   // read it without re-firing every time a scroll-driven save updates the prop.
   const initialScrollTopRef = useRef(initialScrollTop);
   initialScrollTopRef.current = initialScrollTop;
+  // The editor outlives a change of file, so its listener must not close over
+  // the callback of the first one.
+  const onScrollRef = useRef(onScrollPositionChange);
+  onScrollRef.current = onScrollPositionChange;
 
   useEffect(() => {
     const timeout = setTimeout(() => {
@@ -108,7 +112,7 @@ export function InlineDiffViewer({
     }
     scrollDisposableRef.current?.dispose();
     scrollDisposableRef.current = codeEditor.onDidScrollChange((e) => {
-      onScrollPositionChange?.(e.scrollTop);
+      onScrollRef.current?.(e.scrollTop);
     });
   };
 
