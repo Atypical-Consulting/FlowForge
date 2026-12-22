@@ -174,12 +174,19 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
   openConflictFile: async (path: string) => {
     const existing = get().files.get(path);
-    if (existing?.loaded) {
+    const untouched =
+      existing?.undoStack.length === 0 &&
+      existing.resultContent === existing.workingContent;
+    // Read an untouched file again: it may have changed on disk meanwhile.
+    if (existing?.loaded && !untouched) {
       if (get().activeFilePath !== path) set({ activeFilePath: path });
       return existing;
     }
 
-    set({ activeFilePath: path, loadingPath: path });
+    set({
+      activeFilePath: path,
+      loadingPath: existing?.loaded ? get().loadingPath : path,
+    });
 
     const finishLoading = () => {
       if (get().loadingPath === path) set({ loadingPath: null });
@@ -258,6 +265,10 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       oursName: data.oursName,
       theirsName: data.theirsName,
     };
+
+    // Resolved further while it was being read again: keep that work.
+    const current = get().files.get(path);
+    if (existing?.loaded && current && current !== existing) return current;
 
     const files = new Map(get().files);
     Object.assign(file, syncManualResolution(file, workingContent));
@@ -392,6 +403,26 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
     if (file.blocked) {
       toast.error(`Cannot resolve ${filePath}: ${file.blocked}`);
+      return false;
+    }
+
+    const onDisk = await readWorkingFile(filePath);
+    if (onDisk !== null && onDisk !== file.workingContent) {
+      const files = new Map(get().files);
+      const updated = {
+        ...file,
+        workingContent: onDisk,
+        hunks: parseConflictMarkers(onDisk),
+        undoStack: [],
+      };
+      files.set(filePath, {
+        ...updated,
+        ...syncManualResolution(updated, file.resultContent),
+      });
+      set({ files });
+      toast.error(
+        `${filePath} changed on disk since it was opened. Mark it as resolved again to overwrite it, or reset it to load that version.`,
+      );
       return false;
     }
 

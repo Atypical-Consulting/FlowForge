@@ -333,4 +333,39 @@ describe("conflict store", () => {
     expect(await store.markFileResolved("README.md")).toBe(false);
     expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
   });
+
+  describe("a file changed on disk after it was opened", () => {
+    const onDisk = (newContent: string) =>
+      mockCommands.getFileDiff.mockResolvedValue(
+        ok({ newContent, isBinary: false }),
+      );
+
+    it("is read again when nothing was resolved here yet", async () => {
+      const store = useConflictStore.getState();
+      onDisk("<<<<<<< a\n1\n=======\n2\n>>>>>>> b\n");
+      await store.openConflictFile("README.md");
+      onDisk("merged elsewhere\n");
+      await store.openConflictFile("README.md");
+      expect(store.getActiveFile()?.resultContent).toBe("merged elsewhere\n");
+    });
+
+    it("is not overwritten without a warning", async () => {
+      const store = useConflictStore.getState();
+      onDisk("<<<<<<< a\n1\n=======\n2\n>>>>>>> b\n");
+      await store.openConflictFile("README.md");
+      store.resolveHunk("README.md", "hunk-0", "ours");
+      onDisk("merged elsewhere\n");
+
+      expect(await store.markFileResolved("README.md")).toBe(false);
+      expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
+      expect(store.getActiveFile()?.resultContent).toBe("1\n");
+
+      // Asking again is a decision to keep this result.
+      expect(await store.markFileResolved("README.md")).toBe(true);
+      expect(mockCommands.resolveConflictFile).toHaveBeenCalledWith(
+        "README.md",
+        "1\n",
+      );
+    });
+  });
 });
