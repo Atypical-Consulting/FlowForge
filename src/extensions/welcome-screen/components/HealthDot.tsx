@@ -65,12 +65,12 @@ export function HealthDot({ status }: HealthDotProps) {
 
   return (
     <div className="flex items-center gap-1.5 shrink-0">
-      <div className="relative group">
+      <div className="relative group/dot">
         <div
-          className={`w-2 h-2 rounded-full shrink-0 transition-shadow ${config.color} group-hover:ring-2 group-hover:ring-offset-1 group-hover:ring-offset-ctp-base ${config.ringColor}`}
+          className={`w-2 h-2 rounded-full shrink-0 transition-shadow ${config.color} group-hover/dot:ring-2 group-hover/dot:ring-offset-1 group-hover/dot:ring-offset-ctp-base ${config.ringColor}`}
           aria-label={tooltipText}
         />
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 px-2 py-1 bg-ctp-mantle/95 text-xs text-ctp-subtext1 rounded shadow-md border border-ctp-surface0/30 whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-50">
+        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 px-2 py-1 bg-ctp-mantle/95 text-xs text-ctp-subtext1 rounded shadow-md border border-ctp-surface0/30 whitespace-nowrap opacity-0 group-hover/dot:opacity-100 pointer-events-none transition-opacity z-50">
           {tooltipText}
         </div>
       </div>
