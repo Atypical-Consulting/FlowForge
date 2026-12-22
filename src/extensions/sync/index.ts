@@ -16,6 +16,7 @@ import type { SyncProgress } from "../../bindings";
 import { commands as tauriCommands } from "../../bindings";
 import { getErrorMessage } from "../../core/lib/errors";
 import { queryClient } from "../../core/lib/queryClient";
+import { getSyncRemote } from "../../core/lib/syncRemote";
 import {
   isRepositoryOpen,
   useGitOpsStore as useRepositoryStore,
@@ -37,14 +38,6 @@ const SYNC_COMMANDS = {
   fetch: tauriCommands.fetchFromRemote,
 } as const;
 
-/** `origin` when it exists, like git; otherwise the first configured remote. */
-async function getDefaultRemote(): Promise<string> {
-  const remotes = await tauriCommands.getRemotes();
-  if (remotes.status === "error") return "origin";
-  const names = remotes.data.map((r) => r.name);
-  return names.includes("origin") ? "origin" : (names[0] ?? "origin");
-}
-
 /**
  * Run a sync operation against the default remote and toast its outcome.
  *
@@ -60,7 +53,7 @@ async function runSync(operation: SyncOperation): Promise<void> {
   running = operation;
   useToolbarRegistry.getState().refreshVisibility();
   try {
-    const remote = await getDefaultRemote();
+    const remote = await getSyncRemote();
     const channel = new Channel<SyncProgress>();
     const result = await SYNC_COMMANDS[operation](remote, channel);
     const outcome = describeSyncResult(operation, result, remote);

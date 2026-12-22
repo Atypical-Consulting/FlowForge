@@ -2,6 +2,7 @@ import { getCommandById } from "@/framework/command-palette/commandRegistry";
 import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
 import { useToastStore } from "@/framework/stores/toast";
+import { usePreferencesStore } from "../../../core/stores/domain/preferences";
 import { err, ok } from "../../../core/test-utils/mocks/tauri-commands";
 
 const mockCommands = vi.hoisted(() => ({
@@ -56,6 +57,28 @@ it("uses the only remote when it is not called origin", async () => {
   await run("push");
   expect(mockCommands.pushToRemote).toHaveBeenCalledWith(
     "upstream",
+    expect.anything(),
+  );
+});
+
+it("uses the Default remote setting", async () => {
+  mockCommands.getRemotes.mockResolvedValue(
+    ok([
+      { name: "origin", url: "" },
+      { name: "work", url: "" },
+    ]),
+  );
+  const { settingsData } = usePreferencesStore.getState();
+  usePreferencesStore.setState({
+    settingsData: {
+      ...settingsData,
+      git: { ...settingsData.git, defaultRemote: "work" },
+    },
+  });
+  await run("push");
+  usePreferencesStore.setState({ settingsData });
+  expect(mockCommands.pushToRemote).toHaveBeenCalledWith(
+    "work",
     expect.anything(),
   );
 });
