@@ -3,7 +3,7 @@
 //! This module provides functionality to generate formatted changelogs
 //! from git commit history following the conventional commits specification.
 
-use crate::git::history::{commit_day, decode};
+use crate::git::history::{commit_day, commit_text};
 use git2::{Oid, Repository, Sort};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -274,11 +274,11 @@ fn get_commits_in_range(
         let oid = oid_result?;
 
         let commit = repo.find_commit(oid)?;
-        let message = decode(commit.message_bytes());
+        let message = commit_text(&commit, commit.message_bytes());
 
         // The parser rejects a message without a blank line after its subject,
         // which git allows; the subject alone is what matters here.
-        let subject = decode(commit.summary_bytes().unwrap_or_default());
+        let subject = commit_text(&commit, commit.summary_bytes().unwrap_or_default());
 
         // Try to parse as conventional commit
         if let Ok(conv) = git_conventional::Commit::parse(&message)
@@ -292,7 +292,7 @@ fn get_commits_in_range(
                     scope: conv.scope().map(|s| s.to_string()),
                     description: conv.description().to_string(),
                     breaking: conv.breaking(),
-                    author: decode(author.name_bytes()),
+                    author: commit_text(&commit, author.name_bytes()),
                     date: commit_day(author.when()),
                 },
                 commit_type: changelog_type(conv.type_().as_str()),

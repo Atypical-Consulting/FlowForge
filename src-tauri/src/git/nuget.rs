@@ -79,6 +79,10 @@ impl SearchResult {
 
 // ── Commands ───────────────────────────────────────────────────────────────
 
+fn search_url(package_id: &str) -> String {
+    format!("https://azuresearch-usnc.nuget.org/query?q=packageid:{package_id}&prerelease=true&semVerLevel=2.0.0&take=1")
+}
+
 /// Fetch NuGet package information by package ID.
 ///
 /// Queries the NuGet Search API and Registration API, returning
@@ -88,10 +92,7 @@ pub async fn fetch_nuget_info(package_id: String) -> Result<NugetPackageInfo, Gi
     let client = crate::git::cli::http_client();
 
     // 1. Search API for package metadata
-    let search_url = format!(
-        "https://azuresearch-usnc.nuget.org/query?q=packageid:{}&prerelease=true&take=1",
-        package_id
-    );
+    let search_url = search_url(&package_id);
 
     let search_resp = client
         .get(&search_url)
@@ -167,6 +168,13 @@ pub async fn fetch_nuget_info(package_id: String) -> Result<NugetPackageInfo, Gi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_after_semver_2_are_asked_for() {
+        // Per https://learn.microsoft.com/nuget/api/search-query-service-resource
+        // they are left out otherwise.
+        assert!(search_url("Demo").split('&').any(|part| part == "semVerLevel=2.0.0"));
+    }
 
     #[test]
     fn publication_date_comes_from_the_version_shown() {

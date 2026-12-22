@@ -126,14 +126,15 @@ fn external_git_dirs(root: &Path) -> Vec<PathBuf> {
 /// Combines [`is_change_event`] and [`is_relevant_path`]. When the backend
 /// signals that events were lost (`Flag::Rescan`, e.g. an inotify queue
 /// overflow) the event carries no paths, so the watched root is reported
-/// instead: the frontend must assume anything may have changed.
+/// instead, with its `.git`: anything may have changed, the branch included.
+/// The same goes for the root itself, another folder may have taken its place.
 pub fn relevant_paths(event: &Event, root: &Path, git_dirs: &[PathBuf]) -> Vec<PathBuf> {
     if !is_change_event(&event.kind) {
         return Vec::new();
     }
 
-    if event.need_rescan() {
-        return vec![root.to_path_buf()];
+    if event.need_rescan() || event.paths.iter().any(|path| path == root) {
+        return vec![root.to_path_buf(), root.join(".git")];
     }
 
     event
@@ -402,10 +403,15 @@ mod tests {
     }
 
     #[test]
-    fn rescan_reports_the_watched_root() {
+    fn a_rescan_or_another_folder_in_place_of_the_root_may_change_the_branch() {
         // inotify queue overflow: kind Other, no paths, rescan flag
         let event = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
-        assert_eq!(relevant_paths(&event, &p("/repo"), &[]), vec![p("/repo")]);
+        assert_eq!(relevant_paths(&event, &p("/repo"), &[]), vec![p("/repo"), p("/repo/.git")]);
+
+        // `mv repo old && mv new repo`
+        let event = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Any)))
+            .add_path(p("/repo"));
+        assert_eq!(relevant_paths(&event, &p("/repo"), &[]), vec![p("/repo"), p("/repo/.git")]);
     }
 
     #[test]

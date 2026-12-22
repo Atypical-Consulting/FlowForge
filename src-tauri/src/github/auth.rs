@@ -7,14 +7,15 @@
 //! The frontend controls the polling loop via setTimeout.
 //! Each poll is a single Tauri command invocation.
 
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
+use super::client::server;
 use super::error::GitHubError;
 use super::token;
 use super::types::{AuthResult, DeviceFlowResponse};
 
 const GITHUB_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
-const GITHUB_ACCESS_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 
 // TODO: Replace with your registered GitHub OAuth App client_id.
 // This is a public identifier (not a secret) and is safe to embed in source.
@@ -108,13 +109,49 @@ pub async fn github_poll_auth(
     // since this is a single-poll command. The frontend controls the timing.
     let _ = interval;
     let client = crate::git::cli::http_client();
+    let (access_token, scope) = granted_token(&client, &device_code).await?;
+
+    // Fetch user info to return username/avatar. Before storing the token:
+    // a failure is reported as a failed sign-in and must not leave one behind.
+    let (user, _) = token::fetch_github_user(&client, &access_token).await?;
+
+    // Store the token in the keychain (NEVER return it to the frontend)
+    token::store_token(&access_token).await?;
+    *granted() = None;
+
+    Ok(AuthResult {
+        authenticated: true,
+        username: Some(user.login),
+        avatar_url: Some(user.avatar_url),
+        scopes: token::parse_scopes(&scope),
+    })
+}
+
+/// The last token given: device code, token and scopes. GitHub gives it once, and
+/// what comes after can fail and be tried again.
+static GRANTED: Mutex<Option<(String, String, String)>> = Mutex::new(None);
+
+fn granted() -> MutexGuard<'static, Option<(String, String, String)>> {
+    GRANTED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The token for `device_code` with its scopes, once the user has agreed.
+async fn granted_token(
+    client: &reqwest::Client,
+    device_code: &str,
+) -> Result<(String, String), GitHubError> {
+    if let Some((device, token, scope)) = granted().as_ref()
+        && device == device_code
+    {
+        return Ok((token.clone(), scope.clone()));
+    }
 
     let resp = client
-        .post(GITHUB_ACCESS_TOKEN_URL)
+        .post(server("https://github.com") + "/login/oauth/access_token")
         .header("Accept", "application/json")
         .form(&[
             ("client_id", GITHUB_CLIENT_ID),
-            ("device_code", device_code.as_str()),
+            ("device_code", device_code),
             (
                 "grant_type",
                 "urn:ietf:params:oauth:grant-type:device_code",
@@ -149,24 +186,68 @@ pub async fn github_poll_auth(
         };
     }
 
-    // Success -- store token in keychain (NEVER return it to frontend)
-    if let Some(access_token) = &data.access_token {
-        // Fetch user info to return username/avatar. Before storing the token:
-        // a failure is reported as a failed sign-in and must not leave one behind.
-        let (user, _) = token::fetch_github_user(&client, access_token).await?;
-        token::store_token(access_token).await?;
-
-        let scopes = token::parse_scopes(&data.scope.unwrap_or_default());
-
-        return Ok(AuthResult {
-            authenticated: true,
-            username: Some(user.login),
-            avatar_url: Some(user.avatar_url),
-            scopes,
-        });
+    if let Some(access_token) = data.access_token {
+        let scope = data.scope.unwrap_or_default();
+        *granted() = Some((device_code.to_string(), access_token.clone(), scope.clone()));
+        return Ok((access_token, scope));
     }
 
     Err(GitHubError::OAuthFailed(
         "No access token in response".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::client::TEST_SERVER;
+    use std::io::{BufRead, BufReader, Write};
+
+    /// GitHub gives the token once. Only the path of `/user` can be tried here:
+    /// its success would write to the keychain.
+    #[tokio::test]
+    async fn a_sign_in_survives_a_network_failure_after_the_user_agreed() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut paths = Vec::new();
+            while paths.len() < 3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut lines = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    lines.push(line);
+                }
+                let path = lines[0].split(' ').nth(1).unwrap().to_string();
+                if path != "/user" {
+                    let used = paths.contains(&path);
+                    let body = if used {
+                        r#"{"error":"bad_verification_code"}"#
+                    } else {
+                        r#"{"access_token":"t","scope":"repo"}"#
+                    };
+                    let head = format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}", body.len());
+                    write!(stream, "{head}\r\n\r\n{body}").unwrap();
+                }
+                paths.push(path); // hangs up on /user
+            }
+            paths
+        });
+
+        TEST_SERVER
+            .scope(address, async {
+                for _ in 0..2 {
+                    let err = github_poll_auth("device".to_string(), 5).await.unwrap_err();
+                    assert!(matches!(err, GitHubError::NetworkError(_)), "{err}");
+                }
+            })
+            .await;
+
+        assert_eq!(server.join().unwrap(), ["/login/oauth/access_token", "/user", "/user"]);
+    }
 }

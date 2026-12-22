@@ -6,7 +6,7 @@ use tauri::State;
 
 use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
-use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
+use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id, workdir_diff};
 use crate::git::error::GitError;
 use crate::git::repository::{RepositoryState, Untracked, file_statuses, fresh_index, patiently, real_paths, write_paths};
 
@@ -218,7 +218,7 @@ fn displayed_hunks(
     let diff = if staged {
         repo.diff_tree_to_index(head_tree(repo)?.as_ref(), None, Some(&mut opts))?
     } else {
-        repo.diff_index_to_workdir(None, Some(&mut opts))?
+        workdir_diff(repo, path, &mut opts, 3)?
     };
     let mut current = Vec::new();
     if let Some(patch) = file_patch(&diff, path)? {
@@ -247,7 +247,7 @@ fn stage_hunks_in_repo(
         )));
     }
     let mut diff_opts = file_diff_options(path)?;
-    let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
+    let diff = workdir_diff(repo, path, &mut diff_opts, 3)?;
     text_patch(&diff, path, hunk_indices)?;
 
     let mut current = 0;
@@ -273,7 +273,7 @@ fn stage_lines_in_repo(
         )));
     }
     let mut diff_opts = file_diff_options(path)?;
-    let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
+    let diff = workdir_diff(repo, path, &mut diff_opts, 3)?;
     let patch = text_patch(&diff, path, &[hunk_index])?;
 
     let base = match repo.index()?.get_path(Path::new(path), 0) {
@@ -895,6 +895,38 @@ mod tests {
         assert_eq!(find(false, &shown[1]).unwrap(), [0]);
         stage_file_for_test(&repo);
         assert_eq!(find(true, &ids(true)[0]).unwrap(), [0]);
+    }
+
+    /// Only macOS finds the file under both names.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn parts_of_a_file_committed_with_separate_accents_can_be_staged() {
+        let name = "cafe\u{301}";
+        let (dir, repo) = setup_repo();
+        let mut config = repo.config().unwrap();
+        config.set_bool("core.precomposeunicode", false).unwrap();
+        fs::write(dir.path().join(name), "1\n2\n3\n4\n5\n6\n7\n8\n9\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(name)).unwrap();
+        index.write().unwrap();
+        config.set_bool("core.precomposeunicode", true).unwrap();
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        fs::write(dir.path().join(name), "one\n2\n3\n4\n5\n6\n7\n8\nnine\nten\n").unwrap();
+        let shown = || {
+            let mut opts = file_diff_options(name).unwrap();
+            let diff = crate::git::diff::workdir_diff(&repo, name, &mut opts, 3).unwrap();
+            let patch = file_patch(&diff, name).unwrap().unwrap();
+            (0..patch.num_hunks()).map(|i| hunk_id(&patch, i).unwrap()).collect::<Vec<_>>()
+        };
+
+        let hunks = displayed_hunks(&repo, name, false, &shown()[..1]).unwrap();
+        stage_hunks_in_repo(&repo, name, &hunks).unwrap();
+        assert_eq!(get_index_content(&repo, name), "one\n2\n3\n4\n5\n6\n7\n8\n9\n");
+
+        let line = LineRange { start: 10, end: 10, kind: Some(LineRangeKind::Addition) };
+        let hunk = displayed_hunks(&repo, name, false, &shown()).unwrap()[0];
+        stage_lines_in_repo(&repo, name, hunk, &[line]).unwrap();
+        assert_eq!(get_index_content(&repo, name), "one\n2\n3\n4\n5\n6\n7\n8\n9\nten\n");
     }
 
     fn stage_file_for_test(repo: &git2::Repository) {

@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::State;
 
+use crate::git::askpass::Question;
 use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
 use crate::git::cli::{git_available, run_git, run_hook};
@@ -51,6 +52,11 @@ pub enum SyncProgress {
     Resolving {
         current: u32,
         total: u32,
+    },
+    /// To be answered with `answer_question`
+    Question {
+        id: u32,
+        prompt: String,
     },
     Finished {
         operation: String,
@@ -285,7 +291,11 @@ pub fn push_branch(
     };
 
     let (branch_name, local_oid) = current_branch(repo, "push")?;
-    let (target, set_upstream) = push_target(repo, remote_name, &branch_name);
+    let mapped = mapped_push_target(&remote_obj, &branch_name);
+    let (target, set_upstream) = match &mapped {
+        Some(to) => (to.strip_prefix("refs/heads/").unwrap_or(to).to_string(), false),
+        None => push_target(repo, remote_name, &branch_name),
+    };
     let tracking_name = format!("{}/{}", remote_name, target);
 
     let remote_oid = repo
@@ -317,7 +327,8 @@ pub fn push_branch(
         )?,
     };
 
-    let refspec = format!("refs/heads/{branch_name}:refs/heads/{target}");
+    let to = mapped.unwrap_or_else(|| format!("refs/heads/{target}"));
+    let refspec = format!("refs/heads/{branch_name}:{to}");
     // The tracking ref may be stale: a branch deleted on the server (typically
     // after its pull request was merged) has to be pushed again.
     let nothing_to_push = if git_available() {
@@ -359,7 +370,11 @@ pub fn push_branch(
 
     Ok(SyncResult {
         success: true,
-        message: format!("Pushed {} to {}", branch_name, remote_name),
+        message: if to.starts_with("refs/heads/") {
+            format!("Pushed {branch_name} to {remote_name}")
+        } else {
+            format!("Pushed {branch_name} to {to} on {remote_name}")
+        },
         commits_transferred: commits_to_push,
         remote: remote_name.to_string(),
         branch: Some(branch_name),
@@ -367,6 +382,25 @@ pub fn push_branch(
         up_to_date: false,
         upstream_set,
     })
+}
+
+/// Where `remote.<name>.push` sends `branch`, such as `refs/for/main` for a review
+/// in Gerrit. None when it does not say, or says the branch of the same name.
+fn mapped_push_target(remote: &git2::Remote<'_>, branch: &str) -> Option<String> {
+    let refname = format!("refs/heads/{branch}");
+    remote
+        .refspecs()
+        .filter(|spec| spec.direction() == git2::Direction::Push)
+        .find_map(|spec| {
+            let from = ["HEAD", "@", branch, &refname].into_iter().find(|name| spec.src_matches(name))?;
+            let to = spec.transform(from).ok()?.as_str().ok()?.to_string();
+            // A refspec without a target means the same name.
+            if to == from {
+                return None;
+            }
+            let to = if to.starts_with("refs/") { to } else { format!("refs/heads/{to}") };
+            (to != refname).then_some(to)
+        })
 }
 
 /// Branch of `remote_name` to push `branch` to, and whether to track it.
@@ -433,7 +467,9 @@ fn sync_with_git(
     let run = SYNC_RUN.load(Ordering::SeqCst);
     let cancelled = || SYNC_RUN.load(Ordering::SeqCst) != run;
     let folder = repo.workdir().unwrap_or(repo.path());
-    let done = transport::run(Some(folder), args, sync_progress(progress), cancelled)
+    let ask = progress.clone();
+    let on_question = move |Question { id, prompt }| ask(SyncProgress::Question { id, prompt });
+    let done = transport::run(Some(folder), args, sync_progress(progress), Some(on_question), cancelled)
         .map_err(GitError::OperationFailed)?;
     if !done.0 && cancelled() {
         return Err(GitError::OperationFailed("Cancelled".to_string()));
@@ -801,7 +837,19 @@ pub fn pull_branch(
     let (_, incoming) = repo.graph_ahead_behind(local_oid, fetch_commit.id())?;
     let incoming = incoming as u32;
 
-    if analysis.is_fast_forward() {
+    let config = repo.config()?.snapshot()?;
+    let get = |key: &str| config.get_string(key).ok();
+    // `branch.<name>.rebase` and `pull.rebase`: yes, no, or a kind of rebase.
+    let rebase = get(&format!("branch.{branch_name}.rebase"))
+        .or_else(|| get("pull.rebase"))
+        .filter(|how| git_available() && git2::Config::parse_bool(how.as_str()).unwrap_or(true));
+    // A merge commit for every pull. Nothing to merge when rebasing.
+    let always_merges = rebase.is_none()
+        && get("pull.ff").or_else(|| get("merge.ff")).is_some_and(|ff| {
+            git2::Config::parse_bool(ff.as_str()).is_ok_and(|allowed| !allowed)
+        });
+
+    if analysis.is_fast_forward() && !always_merges {
         // Fast-forward: update the working tree and index to the fetched
         // commit FIRST, with a safe checkout (not force) so git2 refuses to
         // clobber any file it cannot reconcile rather than discarding local
@@ -825,12 +873,6 @@ pub fn pull_branch(
     }
 
     if analysis.is_normal() {
-        let config = repo.config()?.snapshot()?;
-        let get = |key: &str| config.get_string(key).ok();
-        // `branch.<name>.rebase` and `pull.rebase`: yes, no, or a kind of rebase.
-        let rebase = get(&format!("branch.{branch_name}.rebase"))
-            .or_else(|| get("pull.rebase"))
-            .filter(|how| git_available() && git2::Config::parse_bool(how.as_str()).unwrap_or(true));
         if let Some(how) = rebase {
             let onto = fetch_commit.id().to_string();
             let mut args = vec!["rebase", "--quiet"];
@@ -1279,6 +1321,60 @@ mod tests {
         fx.work.config().unwrap().set_str("push.default", "upstream").unwrap();
         push_branch(&fx.work, "origin", noop_sink()).unwrap();
         assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
+    }
+
+    #[test]
+    fn a_push_goes_where_the_remote_is_set_to_take_it() {
+        for refspec in ["refs/heads/*:refs/for/*", "HEAD:refs/for/main", "HEAD"] {
+            let fx = fixture();
+            let server = git2::Repository::open(&fx.bare).unwrap();
+            let before = server.refname_to_id("refs/heads/main").unwrap();
+            fx.work.config().unwrap().set_str("remote.origin.push", refspec).unwrap();
+            let oid = commit_file(&fx.work, "b.txt", "b");
+
+            let pushed = push_branch(&fx.work, "origin", noop_sink()).unwrap();
+
+            if refspec == "HEAD" {
+                assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
+                continue;
+            }
+            assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), before, "{refspec}");
+            assert_eq!(server.refname_to_id("refs/for/main").unwrap(), oid, "{refspec}");
+            assert_eq!((pushed.commits_transferred, pushed.upstream_set), (1, false));
+            assert_eq!(pushed.message, "Pushed main to refs/for/main on origin");
+        }
+    }
+
+    #[test]
+    fn a_pull_makes_a_merge_when_git_is_set_not_to_fast_forward() {
+        for (key, value, others, merges) in [
+            ("pull.ff", "false", None, true),
+            ("merge.ff", "false", None, true),
+            ("merge.ff", "false", Some(("pull.ff", "true")), false),
+            ("pull.ff", "false", Some(("pull.rebase", "true")), false),
+        ] {
+            let fx = fixture();
+            let mine = fx.work.head().unwrap().target().unwrap();
+            let other = other_clone(&fx);
+            let theirs = commit_file(&other, "theirs.txt", "t");
+            push_branch(&other, "origin", noop_sink()).unwrap();
+            let mut config = fx.work.config().unwrap();
+            config.set_str(key, value).unwrap();
+            if let Some((key, value)) = others {
+                config.set_str(key, value).unwrap();
+            }
+
+            assert!(pull_branch(&fx.work, "origin", noop_sink()).unwrap().success);
+
+            let head = fx.work.head().unwrap().target().unwrap();
+            let state = fx.work.state();
+            if merges {
+                assert_eq!((head, state), (mine, git2::RepositoryState::Merge), "{key}");
+            } else {
+                assert_eq!((head, state), (theirs, git2::RepositoryState::Clean), "{others:?}");
+            }
+            assert!(fx.work.workdir().unwrap().join("theirs.txt").exists());
+        }
     }
 
     #[test]

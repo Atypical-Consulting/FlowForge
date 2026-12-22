@@ -36,7 +36,9 @@ export function InitGitflowDialog({
 
   const [config, setConfig] = useState<GitflowConfig>({
     mainBranch:
-      (status?.context.hasMain
+      // A clone can have develop alone; main is then still on the remote
+      (status?.context.hasMain ||
+      status?.currentBranch === detected?.developBranch
         ? detected?.mainBranch
         : status?.currentBranch) || "main",
     developBranch: detected?.developBranch ?? "develop",

@@ -40,6 +40,7 @@ use git::{
     history::get_commit_details,
     merge::{abort_merge, get_merge_status, merge_branch},
     conflict::{get_conflict_content, list_conflict_files, resolve_conflict_file, resolve_conflict_with_side},
+    askpass::answer_question,
     remote::{cancel_sync, fetch_from_remote, get_remotes, pull_from_remote, push_to_remote},
     staging::{
         get_staging_status, stage_all, stage_file, stage_files, stage_hunks, stage_lines,
@@ -116,6 +117,7 @@ fn command_builder<R: tauri::Runtime>() -> Builder<R> {
         push_to_remote,
         pull_from_remote,
         cancel_sync,
+        answer_question,
         // Branch commands
         list_branches,
         create_branch,
@@ -222,6 +224,9 @@ fn command_builder<R: tauri::Runtime>() -> Builder<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Some(code) = git::askpass::answer_as_helper() {
+        std::process::exit(code);
+    }
     let builder = command_builder::<tauri::Wry>();
 
     #[cfg(debug_assertions)]
