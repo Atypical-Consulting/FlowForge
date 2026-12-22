@@ -89,6 +89,31 @@ async function run(app: App, command: string) {
 const sent = (app: App, cmd: string) =>
   app.calls.filter((c) => c.cmd === cmd).map((c) => c.args);
 
+test("shows a new pull request instead of the form", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  repo.git("checkout", "-q", "-b", "feature/add-login");
+  app.stubs.set("github_create_pull_request", (args) => ({
+    ok: { number: 7, htmlUrl: "", title: args.title, state: "open" },
+  }));
+  app.stubs.set("github_get_pull_request", () => ({ ok: pull(7) }));
+  await run(app, "Create Pull Request");
+  await expect(page.getByLabel("Title")).toHaveValue("Add login");
+  await page.getByLabel("Base branch").fill("develop");
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Create Pull Request" })
+    .click();
+  await expect(page.getByRole("heading", { name: "Pull 7" })).toBeVisible();
+  expect(sent(app, "github_create_pull_request")).toMatchObject([
+    { head: "feature/add-login", base: "develop", title: "Add login" },
+  ]);
+  await expect(page.getByLabel("Title")).toBeHidden();
+});
+
 test("names the remote selector", async ({ app, page: ui, repo }) => {
   repo.git("remote", "add", "fork", "https://github.com/me/r.git");
   await signedIn(app, repo);
