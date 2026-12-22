@@ -79,6 +79,9 @@ fn git_credential_fill(url: &str) -> Option<(String, String)> {
 
     let mut child = Command::new("git")
         .args(["credential", "fill"])
+        // Never prompt on the terminal the app was started from: nobody is
+        // looking there and the operation would hang.
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
