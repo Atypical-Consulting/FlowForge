@@ -156,16 +156,18 @@ fn text_patch<'d>(
     patch.ok_or(GitError::HunkIndexOutOfRange(0))
 }
 
-/// Replace the staged content of `path`.
+/// Replace the staged content of `path`. `head_mode` is the file mode used when
+/// the file is not in the index (its deletion was staged).
 fn write_staged_content(
     repo: &git2::Repository,
     path: &str,
+    head_mode: Option<i32>,
     content: &[u8],
 ) -> Result<(), GitError> {
     let mut index = repo.index()?;
     let mode = match index.get_path(Path::new(path), 0) {
         Some(entry) => entry.mode,
-        None => 0o100644,
+        None => head_mode.unwrap_or(0o100644) as u32,
     };
     // The timestamps stay zero: the entry no longer describes the file on disk,
     // and keeping its stat data would make git report the file as unmodified.
@@ -227,7 +229,7 @@ fn stage_lines_in_repo(
     let content = apply_changes(&base, &patch, |hunk, line| {
         hunk == hunk_index && selection.selects(line)
     })?;
-    write_staged_content(repo, path, &content)
+    write_staged_content(repo, path, None, &content)
 }
 
 /// Rebuild the staged content of `path` from HEAD, keeping only the staged
@@ -252,7 +254,8 @@ fn keep_staged_changes(
         None => Vec::new(),
     };
     let content = apply_changes(&base, &patch, keep)?;
-    write_staged_content(repo, path, &content)
+    let head_mode = head_entry.map(|entry| entry.filemode());
+    write_staged_content(repo, path, head_mode, &content)
 }
 
 fn unstage_lines_in_repo(
@@ -1198,6 +1201,22 @@ mod tests {
         ];
         unstage_lines_in_repo(&repo, "f", 0, &both).unwrap();
         assert_eq!(git(&repo, &["status", "--porcelain"]), b" M f\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unstaging_part_of_a_deletion_keeps_the_exec_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = repo_with("run.sh", b"one\ntwo\n");
+        let file = dir.path().join("run.sh");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        git(&repo, &["commit", "-qam", "exec"]);
+        git(&repo, &["rm", "-q", "run.sh"]);
+
+        let first = [range(1, 1, Some(LineRangeKind::Deletion))];
+        unstage_lines_in_repo(&repo, "run.sh", 0, &first).unwrap();
+        assert_eq!(staged(&repo, "run.sh"), b"one\n");
+        assert!(git(&repo, &["ls-files", "-s"]).starts_with(b"100755 "));
     }
 
     /// Split `git diff` output into its file header and its hunks.
