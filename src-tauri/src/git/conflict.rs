@@ -140,6 +140,67 @@ pub async fn get_conflict_content(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// One side of a conflict.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictSide {
+    Ours,
+    Theirs,
+}
+
+/// Stage one side exactly as committed, or the deletion when that side has no
+/// file. Unlike [`resolve_in_repo`] this never goes through text.
+fn take_side(repo: &git2::Repository, path: &str, side: ConflictSide) -> Result<(), GitError> {
+    let mut index = repo.index()?;
+    let conflict = index
+        .conflict_get(Path::new(path))
+        .map_err(|_| GitError::FileNotConflicted(path.to_string()))?;
+    let entry = match side {
+        ConflictSide::Ours => conflict.our,
+        ConflictSide::Theirs => conflict.their,
+    };
+    match entry {
+        Some(entry) => {
+            index.remove_path(Path::new(path))?; // the conflict entries
+            index.add(&index_entry(path, entry.id, entry.mode))?;
+            write_resolved(repo, index, path)
+        }
+        None => delete_conflicted(repo, index, path),
+    }
+}
+
+/// Let git write the resolved file: it handles links, the exec bit and line
+/// endings.
+fn write_resolved(
+    repo: &git2::Repository,
+    mut index: git2::Index,
+    path: &str,
+) -> Result<(), GitError> {
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force().disable_pathspec_match(true).path(path);
+    repo.checkout_index(Some(&mut index), Some(&mut checkout))?;
+    index.write()?;
+    Ok(())
+}
+
+fn delete_conflicted(
+    repo: &git2::Repository,
+    mut index: git2::Index,
+    path: &str,
+) -> Result<(), GitError> {
+    match std::fs::remove_file(repo.workdir().unwrap_or(repo.path()).join(path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(GitError::OperationFailed(format!(
+                "Failed to remove {path}: {e}"
+            )));
+        }
+        _ => {}
+    }
+    index.remove_path(Path::new(path))?;
+    index.write()?;
+    Ok(())
+}
+
 fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result<(), GitError> {
     // The index is what tells whether there is a conflict, whichever command
     // caused it: merge, any kind of rebase, cherry-pick, revert, stash pop...
@@ -153,18 +214,7 @@ fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result
         && let (Some(kept), None) | (None, Some(kept)) = (&conflict.our, &conflict.their)
         && repo.find_blob(kept.id)?.size() > 0
     {
-        let file = repo.workdir().unwrap_or(repo.path()).join(path);
-        match std::fs::remove_file(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(GitError::OperationFailed(format!(
-                    "Failed to remove {path}: {e}"
-                )));
-            }
-            _ => {}
-        }
-        index.remove_path(Path::new(path))?;
-        index.write()?;
-        return Ok(());
+        return delete_conflicted(repo, index, path);
     }
 
     // The editor got a lossy UTF-8 view of each side. When one was picked as it
@@ -192,13 +242,20 @@ fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result
         let entry = index_entry(path, git2::Oid::ZERO_SHA1, mode.unwrap_or(0o100644));
         index.add_frombuffer(&entry, content.as_bytes())?;
     }
+    write_resolved(repo, index, path)
+}
 
-    // Let git write the file: it handles links, the exec bit and line endings.
-    let mut checkout = git2::build::CheckoutBuilder::new();
-    checkout.force().disable_pathspec_match(true).path(path);
-    repo.checkout_index(Some(&mut index), Some(&mut checkout))?;
-    index.write()?;
-    Ok(())
+/// Resolve a conflict with one side as it is, whatever it contains: binary
+/// data, text in another encoding, or the deletion of the file.
+#[tauri::command]
+pub async fn resolve_conflict_with_side(
+    path: String,
+    side: ConflictSide,
+    state: State<'_, RepositoryState>,
+) -> Result<(), GitError> {
+    state
+        .with_index(move |repo| take_side(repo, &path, side))
+        .await
 }
 
 /// Write resolved content to a conflicted file, stage it, and clear the conflict.
@@ -333,6 +390,41 @@ mod tests {
         let index = repo.index().unwrap();
         assert!(!index.has_conflicts());
         assert!(index.get_path(Path::new("a"), 0).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_whole_side_can_be_taken_whatever_it_is() {
+        let ours = Some(&b"\0\x01\xffours"[..]);
+        let theirs = Some(&b"\0\x02\xfetheirs"[..]);
+        let (dir, repo) = conflicting(
+            &[("a", ours, theirs), ("b", ours, theirs), ("c", None, theirs), ("d", ours, None)],
+            false,
+        );
+        // Both sides removed `e`, as when each renames it differently.
+        let mut index = repo.index().unwrap();
+        let ancestor = index.conflict_get(Path::new("a")).unwrap().ancestor.unwrap();
+        index
+            .add(&git2::IndexEntry { path: b"e".to_vec(), flags: 1 << 12, ..ancestor })
+            .unwrap();
+        index.write().unwrap();
+
+        use ConflictSide::*;
+        for (name, side, expected) in [
+            ("a", Ours, ours),
+            ("b", Theirs, theirs),
+            ("c", Ours, None),
+            ("d", Ours, ours),
+            ("e", Theirs, None),
+        ] {
+            take_side(&repo, name, side).unwrap();
+            assert_eq!(std::fs::read(dir.path().join(name)).ok().as_deref(), expected, "{name}");
+            let staged = repo.index().unwrap().get_path(Path::new(name), 0);
+            let staged = staged.map(|e| repo.find_blob(e.id).unwrap().content().to_vec());
+            assert_eq!(staged.as_deref(), expected, "{name}");
+        }
+        assert!(!repo.index().unwrap().has_conflicts());
+        take_side(&repo, "a", Ours).unwrap_err();
     }
 
     #[test]

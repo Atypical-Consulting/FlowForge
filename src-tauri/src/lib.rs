@@ -39,7 +39,7 @@ use git::{
     graph::get_commit_graph,
     history::{get_commit_details, get_commit_history, search_commits},
     merge::{abort_merge, get_merge_status, merge_branch},
-    conflict::{get_conflict_content, list_conflict_files, resolve_conflict_file},
+    conflict::{get_conflict_content, list_conflict_files, resolve_conflict_file, resolve_conflict_with_side},
     remote::{fetch_from_remote, get_remotes, pull_from_remote, push_to_remote},
     staging::{
         get_staging_status, stage_all, stage_file, stage_files, stage_hunks, stage_lines,
@@ -143,6 +143,7 @@ fn command_builder<R: tauri::Runtime>() -> Builder<R> {
         list_conflict_files,
         get_conflict_content,
         resolve_conflict_file,
+        resolve_conflict_with_side,
         // Gitflow commands
         init_gitflow,
         start_feature,

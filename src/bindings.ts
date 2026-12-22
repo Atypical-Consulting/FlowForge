@@ -21,7 +21,7 @@ export const commands = {
 	 */
 	getRepositoryStatus: (options?: InvokeOptions) => typedError<RepoStatus, GitError>(__TAURI_INVOKE("get_repository_status", undefined, options)),
 	/**
-	 * Check if a path is a valid Git repository.
+	 * Check if a path is a valid Git repository, or a folder one tracks.
 	 * 
 	 * Used for drag-drop and "Open Repository" validation before attempting to open.
 	 * 
@@ -283,6 +283,11 @@ export const commands = {
 	 * via `index.add_path()` which automatically clears the conflict entry.
 	 */
 	resolveConflictFile: (path: string, content: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("resolve_conflict_file", { path, content }, options)),
+	/**
+	 * Resolve a conflict with one side as it is, whatever it contains: binary
+	 * data, text in another encoding, or the deletion of the file.
+	 */
+	resolveConflictWithSide: (path: string, side: ConflictSide, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("resolve_conflict_with_side", { path, side }, options)),
 	/**
 	 * Initialize Gitflow on the currently open repository.
 	 * 
@@ -903,6 +908,9 @@ export type ConflictContent = {
 	/**  Label for the "theirs" side (e.g., "feature/xyz") */
 	theirsName: string,
 };
+
+/**  One side of a conflict. */
+export type ConflictSide = "ours" | "theirs";
 
 /**  Contributor statistics aggregated from commit history. */
 export type ContributorStats = {
