@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileCheck, FolderTree, List } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { commands } from "../../../../bindings";
 import { Button } from "../../../components/ui/button";
 import { EmptyState } from "../../../components/ui/EmptyState";
@@ -26,14 +26,21 @@ export function StagingPanel() {
     stagingSelectedFile: selectedFile,
     stagingSelectedSection: selectedSection,
     selectFile,
-    stagingFileListScrollTop: fileListScrollTop,
     setStagingFileListScrollTop: setFileListScrollTop,
     stagingFilter: searchFilter,
     setStagingFilter: setSearchFilter,
     stagingConflictsOnly: showConflictsOnly,
     setStagingConflictsOnly: setShowConflictsOnly,
   } = useStagingStore();
-  const scrollRef = useRef<HTMLDivElement>(null);
+  // On the element, not on the panel: it only exists once the status is there.
+  const keepScroll = useCallback(
+    (list: HTMLDivElement | null) => {
+      if (!list) return;
+      list.scrollTop = useStagingStore.getState().stagingFileListScrollTop;
+      return () => setFileListScrollTop(list.scrollTop);
+    },
+    [setFileListScrollTop],
+  );
 
   const {
     data: result,
@@ -111,23 +118,6 @@ export function StagingPanel() {
       queryClient.removeQueries({ queryKey: ["fileDiffHunks", filePath] });
     }
   }, [result, selectFile, selectedFile, selectedSection, queryClient]);
-
-  // Restore scroll position on mount
-  useEffect(() => {
-    if (scrollRef.current && fileListScrollTop > 0) {
-      scrollRef.current.scrollTop = fileListScrollTop;
-    }
-  }, [fileListScrollTop]);
-
-  // Save scroll position on unmount
-  useEffect(() => {
-    const el = scrollRef.current;
-    return () => {
-      if (el) {
-        setFileListScrollTop(el.scrollTop);
-      }
-    };
-  }, [setFileListScrollTop]);
 
   const rawStatus = result?.status === "ok" ? result.data : null;
 
@@ -253,7 +243,7 @@ export function StagingPanel() {
       </div>
 
       {/* File lists */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
+      <div ref={keepScroll} className="flex-1 overflow-y-auto">
         {!hasListedFiles && (
           <div className="px-4 py-2 text-sm text-ctp-overlay0">
             No files matching "{searchFilter}"

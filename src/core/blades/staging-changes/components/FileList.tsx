@@ -63,33 +63,33 @@ export function FileList({
 
   return (
     <div className="mb-2">
-      <button
-        type="button"
-        className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-ctp-surface0/30 w-full text-left"
-        onClick={() => setExpanded(!expanded)}
-      >
-        {expanded ? (
-          <ChevronDown className="w-4 h-4 text-ctp-overlay1" />
-        ) : (
-          <ChevronRight className="w-4 h-4 text-ctp-overlay1" />
-        )}
-        <span className="text-sm font-medium text-ctp-subtext1">{title}</span>
-        <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded">
-          {files.length}
-        </span>
+      <div className="flex items-center gap-2 pr-3 hover:bg-ctp-surface0/30">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-3 cursor-pointer text-left"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? (
+            <ChevronDown className="w-4 h-4 text-ctp-overlay1" />
+          ) : (
+            <ChevronRight className="w-4 h-4 text-ctp-overlay1" />
+          )}
+          <span className="text-sm font-medium text-ctp-subtext1">{title}</span>
+          <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded">
+            {files.length}
+          </span>
+        </button>
 
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onAction(files);
-          }}
-          className="ml-auto text-xs text-ctp-subtext0 hover:text-ctp-text"
+          onClick={() => onAction(files)}
+          className="text-xs text-ctp-subtext0 hover:text-ctp-text"
           title={`${actionLabel} files`}
         >
           {actionLabel}
         </button>
-      </button>
+      </div>
 
       {expanded && (
         <div className="border-l border-ctp-surface0 ml-3">

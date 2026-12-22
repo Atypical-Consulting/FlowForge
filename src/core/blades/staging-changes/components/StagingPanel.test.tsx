@@ -236,3 +236,36 @@ describe("StagingPanel lists", () => {
     expect(await screen.findByText("intro.md")).toBeInTheDocument();
   });
 });
+
+it("comes back to the place in the list where it was", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  mockCommands.getStagingStatus.mockResolvedValue({
+    status: "ok",
+    data: status,
+  });
+  useUIStore.setState({ stagingViewMode: "flat", stagingFileListScrollTop: 0 });
+  const list = (container: HTMLElement) =>
+    container.querySelector(".flex-1.overflow-y-auto") as HTMLElement;
+  const first = render(<StagingPanel />);
+  await screen.findByText("src/index.ts");
+  list(first.container).scrollTop = 70;
+  first.unmount();
+  const second = render(<StagingPanel />);
+  await screen.findByText("src/index.ts");
+  expect(list(second.container).scrollTop).toBe(70);
+});
+
+it("gives the keyboard every row, and no button within a button", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  mockCommands.getStagingStatus.mockResolvedValue({
+    status: "ok",
+    data: status,
+  });
+  useUIStore.setState({ stagingViewMode: "flat", stagingSelectedFile: null });
+  const { container } = render(<StagingPanel />);
+  const row = await screen.findByRole("button", { name: "src/index.ts" });
+  fireEvent.click(row);
+  expect(row).toHaveAttribute("aria-current", "true");
+  expect(useUIStore.getState().stagingSelectedFile?.path).toBe("src/index.ts");
+  expect(container.querySelector("button button")).toBeNull();
+});

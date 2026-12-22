@@ -77,7 +77,6 @@ export function FileItem({
     <div
       ref={itemRef}
       onClick={handleSelect}
-      onKeyDown={(e) => e.key === "Enter" && handleSelect()}
       className={cn(
         "flex items-center cursor-pointer group",
         "hover:bg-ctp-surface0/50 transition-colors",
@@ -138,9 +137,14 @@ export function FileItem({
           </span>
         )}
       </div>
-      <span className="flex-1 truncate text-sm text-ctp-text">
+      {/* For the keyboard and screen readers; a click bubbles to the row. */}
+      <button
+        type="button"
+        aria-current={isSelected}
+        className="min-w-0 flex-1 truncate text-left text-sm text-ctp-text cursor-pointer"
+      >
         {displayName}
-      </span>
+      </button>
       {file.additions !== null && file.deletions !== null && (
         <span className="text-xs text-ctp-overlay0">
           <span className="text-ctp-green">+{file.additions}</span>{" "}
