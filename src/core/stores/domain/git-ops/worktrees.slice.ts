@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { toast } from "@/framework/stores/toast";
 import type { CreateWorktreeOptions, WorktreeInfo } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
@@ -106,7 +107,10 @@ export const createWorktreeSlice: StateCreator<
     try {
       await get().openRepository(path);
       return true;
-    } catch {
+    } catch (e) {
+      toast.error(
+        `Could not switch to this worktree: ${e instanceof Error ? e.message : String(e)}`,
+      );
       return false;
     }
   },

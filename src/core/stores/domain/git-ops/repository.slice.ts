@@ -13,6 +13,10 @@ export interface RepositorySlice {
   repoIsLoading: boolean;
   repoError: string | null;
 
+  /**
+   * Rejects when the repository cannot be opened. The one already open stays
+   * open then, in the backend as well as here.
+   */
   openRepository: (path: string) => Promise<void>;
   /**
    * Adopt a repository the backend already has open (e.g. after a webview
@@ -52,7 +56,7 @@ export const createRepositorySlice: StateCreator<
       } else {
         const errorMsg = getErrorMessage(result.error);
         set(
-          { repoError: errorMsg, repoIsLoading: false, repoStatus: null },
+          { repoError: errorMsg, repoIsLoading: false },
           undefined,
           "gitOps:repo/openFail",
         );
@@ -64,7 +68,6 @@ export const createRepositorySlice: StateCreator<
         set({
           repoError: errorMessage,
           repoIsLoading: false,
-          repoStatus: null,
         });
       }
       throw e;
