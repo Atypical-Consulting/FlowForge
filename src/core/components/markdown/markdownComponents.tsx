@@ -176,14 +176,15 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     ),
 
     // Task list items (GFM)
-    input: ({ type, checked, ...props }) => {
+    input: ({ type, checked, node: _, ...props }) => {
       if (type === "checkbox") {
         return (
           <input
             type="checkbox"
             checked={checked}
             readOnly
-            className="mr-2 accent-ctp-blue align-middle"
+            aria-label={checked ? "Done" : "To do"}
+            className="me-2 accent-ctp-blue align-middle"
             {...props}
           />
         );

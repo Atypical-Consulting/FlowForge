@@ -228,3 +228,16 @@ FlowForge هو عميل Git
   expect(await direction("English stays")).toBe("ltr");
   expect(await direction("npm install")).toBe("ltr");
 });
+
+test("tells a screen reader which tasks of a list are done", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.commit("readme", { "README.md": "- [x] Sign in\n- [ ] Sign out\n" });
+  await browseTo({ app, page }, repo, "README.md");
+  await expect(page.getByRole("checkbox", { name: "Done" })).toBeChecked();
+  await expect(
+    page.getByRole("checkbox", { name: "To do" }),
+  ).not.toBeChecked();
+});
