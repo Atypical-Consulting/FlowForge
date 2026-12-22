@@ -80,22 +80,26 @@ interface ExtensionHostState {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Persist disabled extension IDs to tauri-plugin-store */
-async function persistDisabledExtensions(
-  extensions: Map<string, ExtensionInfo>,
-): Promise<void> {
-  try {
-    const store = await getStore();
-    const disabledIds = Array.from(extensions.values())
-      .filter(
-        (ext) => ext.status === "deactivated" || ext.status === "disabled",
-      )
-      .map((ext) => ext.id);
-    await store.set("disabledExtensions", disabledIds);
-    await store.save();
-  } catch (e) {
-    console.error("Failed to persist extension state:", e);
-  }
+/** Writes run one after the other: each one reads the list it updates. */
+let pendingWrite: Promise<void> = Promise.resolve();
+
+/** Remember whether the user disabled an extension. */
+function persistDisabled(id: string, disabled: boolean): Promise<void> {
+  pendingWrite = pendingWrite.then(async () => {
+    try {
+      // Edit the saved list rather than rebuilding it from the loaded
+      // extensions: it also covers those of other repositories.
+      const ids = new Set(await loadDisabledExtensions());
+      if (disabled) ids.add(id);
+      else ids.delete(id);
+      const store = await getStore();
+      await store.set("disabledExtensions", Array.from(ids));
+      await store.save();
+    } catch (e) {
+      console.error("Failed to persist extension state:", e);
+    }
+  });
+  return pendingWrite;
 }
 
 /** Load disabled extension IDs from tauri-plugin-store */
@@ -237,7 +241,7 @@ export const useExtensionHost = create<ExtensionHostState>()(
               status: "active",
               error: undefined,
             });
-            await persistDisabledExtensions(get().extensions);
+            await persistDisabled(id, false);
           } catch (e) {
             api.cleanup();
             const errorMessage = e instanceof Error ? e.message : String(e);
@@ -287,7 +291,7 @@ export const useExtensionHost = create<ExtensionHostState>()(
           });
 
           // Persist re-enabled state
-          await persistDisabledExtensions(get().extensions);
+          await persistDisabled(id, false);
         } catch (e) {
           // Clean up any partial registrations made before the error
           api.cleanup();
@@ -337,7 +341,7 @@ export const useExtensionHost = create<ExtensionHostState>()(
         updateExtension(get, set, id, { status: "disabled" });
 
         // Persist disabled state
-        await persistDisabledExtensions(get().extensions);
+        await persistDisabled(id, true);
       },
 
       // -------------------------------------------------------------------
@@ -392,13 +396,13 @@ export const useExtensionHost = create<ExtensionHostState>()(
           permissions: null,
         } as ExtensionManifest;
 
-        // Register as discovered first
+        // Not "discovered": activateAll() would pick it up and activate it twice
         const next = new Map(get().extensions);
         next.set(id, {
           id,
           name,
           version,
-          status: "discovered",
+          status: "activating",
           manifest,
           builtIn: true,
           trustLevel: "built-in" as const,
@@ -408,6 +412,11 @@ export const useExtensionHost = create<ExtensionHostState>()(
           false,
           `extension-host/register-builtin:${id}`,
         );
+
+        if ((await loadDisabledExtensions()).includes(id)) {
+          updateExtension(get, set, id, { status: "disabled" });
+          return;
+        }
 
         // Now activate through the standard API facade
         const api = new ExtensionAPI(id);
