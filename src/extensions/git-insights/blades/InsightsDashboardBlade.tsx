@@ -1,6 +1,7 @@
 import { Activity, BarChart3, GitBranch, Users } from "lucide-react";
 import { motion } from "motion/react";
 import type { ComponentType } from "react";
+import { BladeContentError } from "@/core/blades/_shared";
 import { BranchHealthOverview } from "../components/BranchHealthOverview";
 import { CommitActivityChart } from "../components/CommitActivityChart";
 import { ContributorBreakdown } from "../components/ContributorBreakdown";
@@ -11,8 +12,15 @@ import { useInsightsStore } from "../insightsStore";
 import { countActiveBranches } from "../lib/branchStats";
 
 export function InsightsDashboardBlade() {
-  const { insights, branchHealth, branchHealthError, isLoading, error } =
-    useInsightsData();
+  const {
+    insights,
+    branchHealth,
+    branchHealthError,
+    isLoading,
+    error,
+    loadInsights,
+    loadBranchHealth,
+  } = useInsightsData();
   const timeRange = useInsightsStore((s) => s.timeRange);
   const setTimeRange = useInsightsStore((s) => s.setTimeRange);
 
@@ -31,15 +39,14 @@ export function InsightsDashboardBlade() {
 
       {/* Dashboard content */}
       {error ? (
-        <div
-          role="alert"
-          className="flex flex-1 items-center justify-center text-ctp-red"
-        >
-          <div className="text-center">
-            <BarChart3 className="mx-auto mb-2 h-8 w-8 opacity-50" />
-            <p className="text-sm">{error}</p>
-          </div>
-        </div>
+        <BladeContentError
+          message="Failed to load the insights"
+          detail={error}
+          onRetry={() => {
+            loadInsights();
+            loadBranchHealth();
+          }}
+        />
       ) : (
         <div className="flex-1 overflow-y-auto p-5">
           <motion.div

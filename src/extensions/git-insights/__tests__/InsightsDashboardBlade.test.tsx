@@ -30,7 +30,7 @@ it("lets the user try again after a failed load", async () => {
     }),
   );
   await act(async () => {
-    fireEvent.click(screen.getByRole("radio", { name: "90d" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByText("42")).toBeInTheDocument();
