@@ -23,6 +23,7 @@ vi.mock("@/framework/stores/toast", () => ({
 
 import { invoke } from "@tauri-apps/api/core";
 import { resetAllStores } from "@/framework/stores/registry";
+import { toast } from "@/framework/stores/toast";
 import { usePreferencesStore } from "./index";
 import { DEFAULT_CHECKLIST } from "./review-checklist.slice";
 
@@ -55,6 +56,16 @@ describe("Preferences store", () => {
       expect(state.checklistCustomItems).toHaveProperty("release");
       expect(state.checklistCustomItems).toHaveProperty("hotfix");
     });
+  });
+
+  it("says why a sixth branch cannot be pinned", async () => {
+    const { pinBranch } = usePreferencesStore.getState();
+    for (const name of ["a", "b", "c", "d", "e", "f"]) {
+      await pinBranch("/repo", name);
+    }
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Only 5 branches"),
+    );
   });
 
   describe("settings slice", () => {

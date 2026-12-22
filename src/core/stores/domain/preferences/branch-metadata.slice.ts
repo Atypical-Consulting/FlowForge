@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import { getStore } from "@/framework/stores/persistence/tauri";
+import { toast } from "@/framework/stores/toast";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
 
@@ -40,9 +41,15 @@ export const createBranchMetadataSlice: StateCreator<
     const { metaPinnedBranches } = get();
     const existing = metaPinnedBranches[repoPath] ?? [];
     if (existing.includes(branchName)) return;
+    if (existing.length >= MAX_PINNED) {
+      toast.warning(
+        `Only ${MAX_PINNED} branches can be pinned. Unpin one first.`,
+      );
+      return;
+    }
     const updated = {
       ...metaPinnedBranches,
-      [repoPath]: [...existing, branchName].slice(0, MAX_PINNED),
+      [repoPath]: [...existing, branchName],
     };
     try {
       const store = await getStore();
