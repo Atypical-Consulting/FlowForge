@@ -366,3 +366,31 @@ for (const end of ["revokes the token", "signs out"])
     await ui.getByRole("button", { name: "Done" }).click();
     await expect(ui.getByText("Pull 1")).toBeVisible();
   });
+
+test("keeps the pull request and the merge message when offline", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  let isOffline = false;
+  const offline = { err: { type: "NetworkError", message: "offline" } };
+  app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
+  app.stubs.set("github_get_pull_request", () =>
+    isOffline ? offline : { ok: pull(1) },
+  );
+  app.stubs.set("github_merge_pull_request", () => offline);
+  await run(app, "View Pull Requests");
+  await ui.getByText("Pull 1").click();
+  await ui.getByRole("button", { name: "Merge", exact: true }).click();
+  await ui.getByLabel(/Commit message/).fill("Add login");
+  isOffline = true;
+  const loads = () => sent(app, "github_get_pull_request").length;
+  const before = loads();
+  await ui.getByRole("button", { name: "Merge Pull Request" }).click();
+  await expect(ui.getByText("Merge failed: offline")).toBeVisible();
+  // The refresh and its automatic retry
+  await expect.poll(loads).toBe(before + 2);
+  await expect(ui.getByText("Failed to load pull request")).toHaveCount(0);
+  await expect(ui.getByLabel(/Commit message/)).toHaveValue("Add login");
+});

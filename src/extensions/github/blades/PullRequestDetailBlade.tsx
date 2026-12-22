@@ -48,7 +48,8 @@ export function PullRequestDetailBlade({
 
   if (isLoading) return <BladeContentLoading />;
 
-  if (error || !data) {
+  // A failed refresh leaves what is shown, and a merge message being written
+  if (!data) {
     return (
       <BladeContentError
         message="Failed to load pull request"
