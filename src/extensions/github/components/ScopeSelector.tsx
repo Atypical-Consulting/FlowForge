@@ -48,6 +48,7 @@ export function ScopeSelector({
             <button
               key={profile.id}
               type="button"
+              aria-pressed={isSelected}
               onClick={() => onSelect(profile.id)}
               className={cn(
                 "relative flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-colors cursor-pointer",
