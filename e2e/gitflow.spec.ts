@@ -124,8 +124,13 @@ test.describe("gitflow commands", () => {
   }) => {
     await openAndInit(app, repo);
     repo.git("tag", "v1.0.0", "main");
+    const start = await call(app, "start_release", { version: "1.0.0" });
+    expect(JSON.stringify(start.err)).toContain("v1.0.0");
+    repo.git("tag", "-d", "v1.0.0");
     await call(app, "start_release", { version: "1.0.0" });
     repo.commit("chore: bump", { "v.txt": "1.0.0" });
+    // Made by somebody else since the start
+    repo.git("tag", "v1.0.0", "main");
     const before = state(repo);
     const reply = await call(app, "finish_release", { tagMessage: null });
     expect(JSON.stringify(reply.err)).toContain("v1.0.0");

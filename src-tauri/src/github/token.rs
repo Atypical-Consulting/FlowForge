@@ -10,15 +10,37 @@
 
 use std::time::Duration;
 
-use super::client::{check_response_status, server};
+use super::client::{API, check_response_status, read_json, server};
 use super::error::GitHubError;
 use super::types::{AuthResult, GitHubUser};
 
 const KEYCHAIN_SERVICE: &str = "com.flowforge.desktop.github";
 const KEYCHAIN_USER: &str = "github-oauth-token";
 
+#[cfg(test)]
+tokio::task_local! {
+    /// Stands in for the keychain in tests; an error is one that cannot be used.
+    pub(super) static TEST_KEYCHAIN: std::cell::RefCell<Result<Option<String>, String>>;
+}
+
+/// Do `$with` on the keychain of the test, if this is one.
+macro_rules! in_tests {
+    ($with:expr) => {
+        #[cfg(test)]
+        if let Ok(done) = TEST_KEYCHAIN.try_with(|kept| {
+            kept.borrow_mut().as_mut().map($with).map_err(|e| GitHubError::KeychainError(e.clone()))
+        }) {
+            return done.and_then(|done| done);
+        }
+    };
+}
+
 /// Store an OAuth token in the OS keychain.
 pub async fn store_token(token: &str) -> Result<(), GitHubError> {
+    in_tests!(|kept| {
+        *kept = Some(token.to_string());
+        Ok(())
+    });
     let token = token.to_string();
     tokio::task::spawn_blocking(move || {
         let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER)
@@ -35,6 +57,7 @@ pub async fn store_token(token: &str) -> Result<(), GitHubError> {
 /// Retrieve the OAuth token from the OS keychain.
 /// Returns `GitHubError::NotAuthenticated` if no token is stored.
 pub async fn get_token() -> Result<String, GitHubError> {
+    in_tests!(|kept| kept.clone().ok_or(GitHubError::NotAuthenticated));
     tokio::task::spawn_blocking(|| {
         let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER)
             .map_err(|e| GitHubError::KeychainError(format!("Failed to create entry: {}", e)))?;
@@ -50,6 +73,10 @@ pub async fn get_token() -> Result<String, GitHubError> {
 /// Delete the OAuth token from the OS keychain.
 /// Treats `NoEntry` as success (already deleted).
 pub async fn delete_token() -> Result<(), GitHubError> {
+    in_tests!(|kept| {
+        *kept = None;
+        Ok(())
+    });
     tokio::task::spawn_blocking(|| {
         let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER)
             .map_err(|e| GitHubError::KeychainError(format!("Failed to create entry: {}", e)))?;
@@ -82,7 +109,7 @@ pub async fn fetch_github_user(
     token: &str,
 ) -> Result<(GitHubUser, Vec<String>), GitHubError> {
     let resp = client
-        .get(server("https://api.github.com") + "/user")
+        .get(server(API) + "/user")
         .header("Authorization", format!("Bearer {}", token))
         .header("User-Agent", "FlowForge-Desktop")
         .header("Accept", "application/json")
@@ -100,10 +127,7 @@ pub async fn fetch_github_user(
         .map(parse_scopes)
         .unwrap_or_default();
 
-    let user = resp
-        .json::<GitHubUser>()
-        .await
-        .map_err(|e| GitHubError::OAuthFailed(format!("Failed to parse user info: {}", e)))?;
+    let user: GitHubUser = read_json(resp).await?;
     Ok((user, scopes))
 }
 

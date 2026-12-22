@@ -22,7 +22,7 @@ export function describeGitflowError(
     case "BranchExists":
       return `A branch named '${error.data}' already exists.`;
     case "TagExists":
-      return `A tag named '${error.data}' already exists. Nothing was changed: delete the tag, or rename this branch to a new version.`;
+      return `A tag named '${error.data}' already exists. Nothing was changed: delete the tag, or use another version.`;
     case "InvalidBranchName":
       return `Not a valid name: ${error.data}`;
     case "NotOnFeatureBranch":

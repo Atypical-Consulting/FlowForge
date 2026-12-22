@@ -244,7 +244,7 @@ fn safe_join(root: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, Gi
 }
 
 /// Read a file from the working directory on disk.
-fn read_from_workdir(repo: &git2::Repository, file_path: &str) -> Result<RepoFileContent, GitError> {
+pub(crate) fn read_from_workdir(repo: &git2::Repository, file_path: &str) -> Result<RepoFileContent, GitError> {
     let workdir = repo
         .workdir()
         .ok_or_else(|| GitError::OperationFailed("Bare repository has no working directory".to_string()))?;
@@ -255,8 +255,14 @@ fn read_from_workdir(repo: &git2::Repository, file_path: &str) -> Result<RepoFil
     safe_join(workdir, parent.unwrap_or(file_path))?;
     let data = match std::fs::read_link(workdir.join(file_path)) {
         Ok(target) => target.to_string_lossy().into_owned().into_bytes(),
-        Err(_) => std::fs::read(safe_join(workdir, file_path)?)
-            .map_err(|_| GitError::PathNotFound(file_path.to_string()))?,
+        Err(_) => {
+            let file = safe_join(workdir, file_path)?;
+            // Reading a pipe waits for somebody to write to it.
+            if !file.is_file() {
+                return Err(GitError::OperationFailed(format!("{file_path} is not a file")));
+            }
+            std::fs::read(file).map_err(|_| GitError::PathNotFound(file_path.to_string()))?
+        }
     };
 
     let size = data.len() as u64;
