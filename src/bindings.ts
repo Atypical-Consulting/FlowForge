@@ -449,7 +449,7 @@ export const commands = {
 	 * 
 	 * # Arguments
 	 * * `key` - The config key (e.g. "user.name", "user.email", "init.defaultBranch")
-	 * * `value` - The value to set
+	 * * `value` - The value to set, or an empty string to unset it
 	 */
 	setGitGlobalConfig: (key: string, value: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("set_git_global_config", { key, value }, options)),
 	/**

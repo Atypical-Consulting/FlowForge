@@ -56,23 +56,53 @@ pub async fn get_git_global_config() -> Result<GitGlobalConfig, GitError> {
 ///
 /// # Arguments
 /// * `key` - The config key (e.g. "user.name", "user.email", "init.defaultBranch")
-/// * `value` - The value to set
+/// * `value` - The value to set, or an empty string to unset it
 #[tauri::command]
 pub async fn set_git_global_config(key: String, value: String) -> Result<(), GitError> {
     tokio::task::spawn_blocking(move || {
-        let cfg = git2::Config::open_default()
-            .map_err(|e| GitError::OperationFailed(format!("Failed to open git config: {}", e)))?;
-
-        let mut global = cfg
-            .open_level(git2::ConfigLevel::Global)
-            .map_err(|e| GitError::OperationFailed(format!("Failed to open global config: {}", e)))?;
-
-        global
-            .set_str(&key, &value)
-            .map_err(|e| GitError::OperationFailed(format!("Failed to set config {}: {}", key, e)))?;
-
-        Ok(())
+        let path = git2::Config::find_global()
+            .or_else(|_| git2::Config::find_xdg())
+            .ok()
+            .or_else(|| Some(std::env::home_dir()?.join(".gitconfig")))
+            .ok_or_else(|| GitError::OperationFailed("No home folder was found".to_string()))?;
+        write_config(&path, &key, value.trim())
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+/// Set `key` in the file at `path`, created if missing. An empty value removes
+/// the key: git would take `name =` for an identity, and refuse it.
+fn write_config(path: &std::path::Path, key: &str, value: &str) -> Result<(), GitError> {
+    let failed = |e| GitError::OperationFailed(format!("Failed to set config {key}: {e}"));
+    let mut config = git2::Config::open(path).map_err(failed)?;
+    if value.is_empty() {
+        match config.remove(key) {
+            Err(e) if e.code() != git2::ErrorCode::NotFound => Err(failed(e)),
+            _ => Ok(()),
+        }
+    } else {
+        config.set_str(key, value).map_err(failed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_config_is_created_and_an_emptied_value_removed() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".gitconfig");
+        let read = |key: &str| git2::Config::open(&path).unwrap().get_string(key).ok();
+
+        write_config(&path, "user.name", "Ada").unwrap();
+        write_config(&path, "user.email", "ada@example.com").unwrap();
+        assert_eq!(read("user.name").as_deref(), Some("Ada"));
+
+        write_config(&path, "user.name", "").unwrap();
+        write_config(&path, "user.name", "").unwrap();
+        assert_eq!(read("user.name"), None);
+        assert_eq!(read("user.email").as_deref(), Some("ada@example.com"));
+    }
 }
