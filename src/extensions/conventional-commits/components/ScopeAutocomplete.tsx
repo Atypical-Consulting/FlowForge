@@ -26,11 +26,6 @@ export function ScopeAutocomplete({
   // Suggestions are already filtered by the parent hook, use directly
   const filteredSuggestions = suggestions;
 
-  // Reset highlighted index when suggestions change
-  useEffect(() => {
-    setHighlightedIndex(-1);
-  }, []);
-
   // Handle keyboard navigation
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -54,8 +49,9 @@ export function ScopeAutocomplete({
           setHighlightedIndex((i) => Math.max(i - 1, 0));
           break;
         case "Enter":
-          e.preventDefault();
+          // With nothing highlighted, let Enter submit the form.
           if (highlightedIndex >= 0 && filteredSuggestions[highlightedIndex]) {
+            e.preventDefault();
             onApplySuggestion(filteredSuggestions[highlightedIndex].scope);
             setIsOpen(false);
           }
@@ -72,6 +68,7 @@ export function ScopeAutocomplete({
   const handleInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       onChange(e.target.value);
+      setHighlightedIndex(-1);
       setIsOpen(true);
     },
     [onChange],
