@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use tauri::State;
 
 use crate::git::error::GitError;
-use crate::git::history::decode;
+use crate::git::history::{commit_day, decode};
 use crate::git::repository::RepositoryState;
 
 /// Daily commit count for a specific date.
@@ -136,10 +136,7 @@ fn repo_insights(repo: &git2::Repository, days: u32) -> Result<RepoInsights, Git
         }
 
         // Bucket by date
-        let date_str = chrono::DateTime::from_timestamp(ts, 0)
-            .map(|dt| dt.format("%Y-%m-%d").to_string())
-            .unwrap_or_else(|| "unknown".to_string());
-        *daily.entry(date_str).or_insert(0) += 1;
+        *daily.entry(commit_day(commit.time())).or_insert(0) += 1;
 
         // Aggregate author stats
         let author = commit.author();
@@ -274,9 +271,7 @@ pub async fn get_branch_health(
             };
 
             let ts = commit.time().seconds();
-            let last_commit_date = chrono::DateTime::from_timestamp(ts, 0)
-                .map(|dt| dt.format("%Y-%m-%d").to_string())
-                .unwrap_or_else(|| "unknown".to_string());
+            let last_commit_date = commit_day(commit.time());
             let last_commit_timestamp_ms = (ts as f64) * 1000.0;
             let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
 
@@ -365,5 +360,21 @@ mod tests {
             .unwrap();
 
         assert_eq!(repo_insights(&repo, 30).unwrap().active_branches, 2);
+    }
+
+    #[test]
+    fn commits_are_counted_on_the_day_they_were_made() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        // 23:30 the day before yesterday in San Francisco, already the next
+        // day in UTC.
+        let midnight = Utc::now().timestamp() / 86400 * 86400 - 86400;
+        commit_at(&repo, git2::Time::new(midnight + 7 * 3600 + 1800, -8 * 60));
+
+        let day = chrono::DateTime::from_timestamp(midnight - 1, 0).unwrap();
+        assert_eq!(
+            repo_insights(&repo, 30).unwrap().daily_commits[0].date,
+            day.format("%Y-%m-%d").to_string()
+        );
     }
 }

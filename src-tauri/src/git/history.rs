@@ -84,6 +84,16 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
         .unwrap_or_else(|_| bytes.iter().map(|&b| char::from(b)).collect())
 }
 
+/// Calendar day (YYYY-MM-DD) of `time` where it was recorded, like
+/// `git log --date=short`.
+pub(crate) fn commit_day(time: git2::Time) -> String {
+    let offset = chrono::FixedOffset::east_opt(time.offset_minutes() * 60);
+    chrono::DateTime::from_timestamp(time.seconds(), 0)
+        .zip(offset)
+        .map(|(at, offset)| at.with_timezone(&offset).format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
 fn commit_summary(repo: &git2::Repository, oid: git2::Oid) -> Option<CommitSummary> {
     let commit = repo.find_commit(oid).ok()?;
     let author = commit.author();
