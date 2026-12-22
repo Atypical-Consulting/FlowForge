@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use tokio::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::git::error::GitError;
 
@@ -123,6 +122,15 @@ impl RepositoryState {
         }
     }
 
+    fn current(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        self.current_path.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether `path` is the repository commands act on right now.
+    pub(crate) fn is_current(&self, path: &Path) -> bool {
+        self.current().as_deref() == Some(path)
+    }
+
     /// Open repository at path and validate it's a git repo.
     ///
     /// This validates the path, stores it, and returns initial status.
@@ -144,18 +152,16 @@ impl RepositoryState {
         // Only switch once the status could be read: on failure the UI keeps
         // showing the previous repository, and commands must keep acting on it.
         let status = self.get_status_internal(&path).await?;
-        *self.current_path.lock().await = Some(path);
+        *self.current() = Some(path);
         Ok(status)
     }
 
     /// Get status of current repository.
     pub async fn get_status(&self) -> Result<RepoStatus, GitError> {
-        let path = {
-            let current = self.current_path.lock().await;
-            current
-                .clone()
-                .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?
-        };
+        let path = self
+            .get_path()
+            .await
+            .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
 
         self.get_status_internal(&path).await
     }
@@ -248,12 +254,12 @@ impl RepositoryState {
     /// Check if a repository is currently open.
     #[allow(dead_code)]
     pub async fn is_open(&self) -> bool {
-        self.current_path.lock().await.is_some()
+        self.current().is_some()
     }
 
     /// Get the current repository path.
     pub async fn get_path(&self) -> Option<PathBuf> {
-        self.current_path.lock().await.clone()
+        self.current().clone()
     }
 
     /// Run `f` on the current repository, one caller at a time.
@@ -283,8 +289,7 @@ impl RepositoryState {
 
     /// Close the current repository.
     pub async fn close(&self) {
-        let mut current = self.current_path.lock().await;
-        *current = None;
+        *self.current() = None;
     }
 }
 
