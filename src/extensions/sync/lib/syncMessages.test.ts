@@ -77,9 +77,9 @@ describe("formatPullSuccess", () => {
     ).toBe("Pulled 1 commit into main");
   });
 
-  it("reports already up to date with the tracking branch", () => {
+  it("reports nothing to pull, without claiming both sides are equal", () => {
     expect(formatPullSuccess(result({ branch: "main", upToDate: true }))).toBe(
-      "Already up to date — main matches origin/main",
+      "Already up to date — nothing new on origin for main",
     );
   });
 

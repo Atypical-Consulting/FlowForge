@@ -53,7 +53,7 @@ export function formatPushSuccess(result: SyncResult): string {
 /**
  * Message for a successful pull.
  *
- * - "Already up to date — main matches origin/main"
+ * - "Already up to date — nothing new on origin for main"
  * - "Pulled 3 commits into main"
  * - "Pulled 2 commits into main — merge staged, review and commit it"
  */
@@ -61,7 +61,7 @@ export function formatPullSuccess(result: SyncResult): string {
   const { branch, remote } = result;
   if (result.upToDate) {
     return branch
-      ? `Already up to date — ${branch} matches ${remote}/${branch}`
+      ? `Already up to date — nothing new on ${remote} for ${branch}`
       : "Already up to date";
   }
   const target = branch ? ` into ${branch}` : "";
