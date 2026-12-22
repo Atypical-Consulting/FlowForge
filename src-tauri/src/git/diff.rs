@@ -161,7 +161,7 @@ pub fn extract_hunks_from_diff(
 /// path as a glob pattern, and `[id].tsx` selects `i.tsx` but not itself.
 pub(crate) fn file_diff_options(path: &str) -> Result<git2::DiffOptions, git2::Error> {
     let mut opts = git2::DiffOptions::new();
-    opts.pathspec(path)?.disable_pathspec_match(true);
+    opts.pathspec(path)?.disable_pathspec_match(true).update_index(false);
     Ok(opts)
 }
 

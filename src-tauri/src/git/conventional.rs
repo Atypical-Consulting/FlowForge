@@ -599,7 +599,8 @@ pub async fn suggest_commit_type(
         let repo = git2::Repository::open(&path)?;
 
         let mut opts = git2::StatusOptions::new();
-        opts.include_untracked(true)
+        opts.update_index(false)
+            .include_untracked(true)
             .recurse_untracked_dirs(true)
             .exclude_submodules(true)
             .include_ignored(false);
@@ -699,7 +700,8 @@ pub async fn infer_scope_from_staged(
         let repo = git2::Repository::open(&path)?;
 
         let mut opts = git2::StatusOptions::new();
-        opts.include_untracked(true)
+        opts.update_index(false)
+            .include_untracked(true)
             .recurse_untracked_dirs(true)
             .exclude_submodules(true)
             .include_ignored(false);

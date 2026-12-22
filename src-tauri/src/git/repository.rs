@@ -140,7 +140,10 @@ pub(crate) fn file_statuses(
 
     let index = repo.index()?;
     let mut opts = git2::StatusOptions::new();
-    opts.include_ignored(false)
+    // Looking must not take the lock of the index, which the git of a terminal
+    // may need, nor record there a file whose name only changed case.
+    opts.update_index(false)
+        .include_ignored(false)
         .include_untracked(untracked != Untracked::No)
         .recurse_untracked_dirs(untracked == Untracked::Files);
     let mut files: Vec<(String, Status)> = repo
@@ -240,7 +243,7 @@ pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Err
     }
 
     let edited: Vec<_> = repo
-        .diff_index_to_workdir(Some(&index), None)?
+        .diff_index_to_workdir(Some(&index), Some(git2::DiffOptions::new().update_index(false)))?
         .deltas()
         .filter(|delta| delta.status() == git2::Delta::Modified)
         .filter_map(|delta| index.get_path(delta.old_file().path()?, 0))
@@ -575,6 +578,29 @@ mod index_lock_tests {
 
         let size = |name| repo.index().unwrap().get_path(Path::new(name), 0).unwrap().file_size;
         assert_eq!((size("edited.txt"), size("clean.txt")), (0, 4));
+    }
+
+    #[test]
+    fn looking_at_changes_does_not_write_the_index() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "Readme.md", "a\n", "a");
+        commit_file(&repo, "touched.txt", "b\n", "b");
+        std::fs::rename(dir.path().join("Readme.md"), dir.path().join("README.md")).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(dir.path().join("touched.txt"))
+            .and_then(|file| file.set_modified(std::time::UNIX_EPOCH))
+            .unwrap();
+        let index = || std::fs::read(repo.path().join("index")).unwrap();
+        let before = index();
+
+        for _ in 0..2 {
+            let repo = git2::Repository::open(dir.path()).unwrap();
+            file_statuses(&repo, Untracked::Files).unwrap();
+            let mut opts = crate::git::diff::file_diff_options("touched.txt").unwrap();
+            repo.diff_index_to_workdir(None, Some(&mut opts)).unwrap();
+        }
+        assert!(before == index());
     }
 
     #[tokio::test]
