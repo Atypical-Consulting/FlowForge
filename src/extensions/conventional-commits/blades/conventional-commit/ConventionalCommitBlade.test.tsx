@@ -78,4 +78,20 @@ describe("ConventionalCommitBlade", () => {
     await screen.findByText("Inferred from files:", { exact: false });
     expect(useConventionalStore.getState().scope).toBe("");
   });
+
+  it("names its fields after their labels", () => {
+    useConventionalStore.setState({ commitType: "feat", isBreaking: true });
+    renderBlade();
+    for (const label of [
+      "Scope (optional)",
+      "Description *",
+      "Body (optional)",
+      "Describe the breaking change *",
+    ])
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "feat" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
 });

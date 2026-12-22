@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/framework/lib/utils";
 import type { ScopeSuggestion } from "../../../bindings";
 
@@ -17,6 +17,7 @@ export function ScopeAutocomplete({
   inferredScope,
   onApplySuggestion,
 }: ScopeAutocompleteProps) {
+  const id = useId();
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -110,7 +111,7 @@ export function ScopeAutocomplete({
 
   return (
     <div className="space-y-2 relative">
-      <label className="text-sm font-medium text-ctp-subtext1">
+      <label htmlFor={id} className="text-sm font-medium text-ctp-subtext1">
         Scope (optional)
       </label>
 
@@ -133,6 +134,7 @@ export function ScopeAutocomplete({
 
       <input
         ref={inputRef}
+        id={id}
         type="text"
         value={value}
         onChange={handleInputChange}

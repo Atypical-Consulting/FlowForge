@@ -1,6 +1,6 @@
 import { AlertTriangle, Check, RotateCcw } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { SplitPaneLayout } from "@/framework/layout/SplitPaneLayout";
 import { cn } from "@/framework/lib/utils";
 import { confirm } from "@/framework/stores/confirm";
@@ -71,6 +71,7 @@ export function ConventionalCommitBlade({
     initializeSuggestions,
     reset,
   } = useConventionalCommit();
+  const id = useId();
 
   const store = useConventionalStore;
   const { goBack } = useBladeNavigation();
@@ -289,11 +290,15 @@ export function ConventionalCommitBlade({
 
               {/* Description input */}
               <div className="space-y-2">
-                <label className="text-sm font-medium text-ctp-subtext1">
+                <label
+                  htmlFor={`${id}-description`}
+                  className="text-sm font-medium text-ctp-subtext1"
+                >
                   Description *
                 </label>
                 <input
                   type="text"
+                  id={`${id}-description`}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="A brief description of the change"
@@ -315,10 +320,14 @@ export function ConventionalCommitBlade({
 
               {/* Body textarea — taller for blade layout */}
               <div className="space-y-2">
-                <label className="text-sm font-medium text-ctp-subtext1">
+                <label
+                  htmlFor={`${id}-body`}
+                  className="text-sm font-medium text-ctp-subtext1"
+                >
                   Body (optional)
                 </label>
                 <textarea
+                  id={`${id}-body`}
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
                   placeholder="Explain what and why vs. how..."
@@ -350,17 +359,17 @@ export function ConventionalCommitBlade({
             /* RIGHT PANEL: Preview */
             <div className="h-full overflow-y-auto p-4 space-y-4">
               <div className="space-y-2">
-                <label className="text-sm font-medium text-ctp-subtext1">
+                <p className="text-sm font-medium text-ctp-subtext1">
                   Message Preview
-                </label>
+                </p>
               </div>
 
               {/* Original message comparison when amending */}
               {isAmend && originalMessage && (
                 <div className="space-y-2 mb-4">
-                  <label className="text-sm font-medium text-ctp-overlay1">
+                  <p className="text-sm font-medium text-ctp-overlay1">
                     Original Message
-                  </label>
+                  </p>
                   <pre className="p-3 text-sm bg-ctp-surface0/50 border border-ctp-surface1 rounded text-ctp-overlay1 font-mono whitespace-pre-wrap line-through opacity-60">
                     {originalMessage}
                   </pre>

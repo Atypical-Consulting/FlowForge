@@ -32,11 +32,15 @@ export function ChangelogBlade() {
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <label className="text-sm font-medium text-ctp-subtext1">
+              <label
+                htmlFor="changelog-from"
+                className="text-sm font-medium text-ctp-subtext1"
+              >
                 From (tag/commit)
               </label>
               <input
                 type="text"
+                id="changelog-from"
                 value={fromRef}
                 onChange={(e) => setFromRef(e.target.value)}
                 placeholder="e.g., v1.0.0 (leave empty for all)"
@@ -48,11 +52,15 @@ export function ChangelogBlade() {
               />
             </div>
             <div className="space-y-2">
-              <label className="text-sm font-medium text-ctp-subtext1">
+              <label
+                htmlFor="changelog-to"
+                className="text-sm font-medium text-ctp-subtext1"
+              >
                 To (tag/commit)
               </label>
               <input
                 type="text"
+                id="changelog-to"
                 value={toRef}
                 onChange={(e) => setToRef(e.target.value)}
                 placeholder="HEAD"
@@ -66,11 +74,15 @@ export function ChangelogBlade() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium text-ctp-subtext1">
+            <label
+              htmlFor="changelog-version"
+              className="text-sm font-medium text-ctp-subtext1"
+            >
               Version (optional)
             </label>
             <input
               type="text"
+              id="changelog-version"
               value={version}
               onChange={(e) => setVersion(e.target.value)}
               placeholder="e.g., 1.1.0 (for changelog header)"
