@@ -52,3 +52,12 @@ test("stages one hunk with its button", async ({ app, page, repo }) => {
     .poll(() => repo.git("show", ":a.txt"))
     .toBe([...old, "bottom"].join("\n"));
 });
+
+test("stages only the ticked line", async ({ app, page, repo }) => {
+  repo.write("README.md", "# Demo\none\ntwo\n");
+  await app.open(repo);
+  await openDiff(page, "README.md");
+  await page.locator(".line-stage-checkbox").nth(1).click();
+  await page.getByText("Stage 1 Line").click();
+  await expect.poll(() => repo.git("show", ":README.md")).toBe("# Demo\ntwo");
+});

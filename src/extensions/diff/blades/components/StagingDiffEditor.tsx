@@ -1,6 +1,6 @@
 import type { DiffOnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DiffEditor } from "@/core/components/diff/DiffEditor";
 import { WholeFileDiffEditor } from "@/core/components/diff/WholeFileDiffEditor";
 import { useMonacoTheme } from "@/core/hooks/useMonacoTheme";
@@ -53,7 +53,9 @@ export function StagingDiffEditor({
   // The editor that shows the "new" side and carries the hunk/line staging
   // widgets: the modified editor of the DiffEditor for two-sided diffs, or the
   // single WholeFileDiffEditor for added/deleted files.
-  const modifiedEditorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  // State, not a ref: Monaco mounts it after our first effects have run.
+  const [modifiedEditor, setModifiedEditor] =
+    useState<editor.IStandaloneCodeEditor | null>(null);
   const viewZoneIdsRef = useRef<string[]>([]);
   const hunkDecorationRef = useRef<editor.IEditorDecorationsCollection | null>(
     null,
@@ -117,7 +119,6 @@ export function StagingDiffEditor({
 
   // Build ViewZone DOM nodes and glyph margin decorations
   const updateViewZonesAndDecorations = useCallback(() => {
-    const modifiedEditor = modifiedEditorRef.current;
     if (!modifiedEditor) return;
 
     // Clear existing ViewZones
@@ -274,11 +275,10 @@ export function StagingDiffEditor({
       hunkDecorationRef.current =
         modifiedEditor.createDecorationsCollection(hunkDecorations);
     }
-  }, [hunks, staged, selectedLinesInHunk]);
+  }, [modifiedEditor, hunks, staged, selectedLinesInHunk]);
 
   // Update line selection decorations separately for performance
   const updateLineDecorations = useCallback(() => {
-    const modifiedEditor = modifiedEditorRef.current;
     if (!modifiedEditor || !lineSelection) return;
     const decorations: Array<{
       range: {
@@ -332,7 +332,7 @@ export function StagingDiffEditor({
       lineDecorationRef.current =
         modifiedEditor.createDecorationsCollection(decorations);
     }
-  }, [hunks, lineSelection]);
+  }, [modifiedEditor, hunks, lineSelection]);
 
   // Update ViewZones/decorations when hunks, staged status, or line selection changes
   useEffect(() => {
@@ -351,11 +351,10 @@ export function StagingDiffEditor({
 
   // Handle glyph margin clicks (both hunk and line)
   useEffect(() => {
-    const modifiedEditor = modifiedEditorRef.current;
     if (!modifiedEditor) return;
     const disposable = modifiedEditor.onMouseDown((e) => {
-      // Monaco mouse target type 3 = GUTTER_GLYPH_MARGIN
-      if (e.target.type !== 3) return;
+      // Monaco mouse target type 2 = GUTTER_GLYPH_MARGIN
+      if (e.target.type !== 2) return;
 
       const lineNumber = e.target.position?.lineNumber;
       if (!lineNumber || isOperationPendingRef.current) return;
@@ -381,8 +380,10 @@ export function StagingDiffEditor({
         return;
       }
 
-      // Fall back to hunk toggle for hunk header lines
-      const hunkIndex = findHunkForLine(currentHunks, lineNumber);
+      // The hunk glyph is only drawn on the first line of the hunk
+      const hunkIndex = currentHunks.findIndex(
+        (hunk) => hunk.newStart === lineNumber,
+      );
       if (hunkIndex >= 0) {
         onToggleHunkRef.current(hunkIndex);
         if (announcementRef.current) {
@@ -392,11 +393,10 @@ export function StagingDiffEditor({
     });
 
     return () => disposable.dispose();
-  }, []);
+  }, [modifiedEditor]);
 
   // Register keyboard actions on the modified editor
   useEffect(() => {
-    const modifiedEditor = modifiedEditorRef.current;
     if (!modifiedEditor) return;
     const disposables: Array<{ dispose(): void }> = [];
 
@@ -522,16 +522,10 @@ export function StagingDiffEditor({
     return () => {
       for (const d of disposables) d.dispose();
     };
-  }, []);
-
-  const attachModifiedEditor = (codeEditor: editor.IStandaloneCodeEditor) => {
-    modifiedEditorRef.current = codeEditor;
-    updateViewZonesAndDecorations();
-    updateLineDecorations();
-  };
+  }, [modifiedEditor]);
 
   const handleMount: DiffOnMount = (diffEditor) => {
-    attachModifiedEditor(diffEditor.getModifiedEditor());
+    setModifiedEditor(diffEditor.getModifiedEditor());
   };
 
   // Options for the single-sided view of an added/deleted file: same base as
@@ -551,7 +545,6 @@ export function StagingDiffEditor({
       viewZoneIdsRef.current = [];
       hunkDecorationRef.current = null;
       lineDecorationRef.current = null;
-      modifiedEditorRef.current = null;
     };
   }, []);
 
@@ -572,7 +565,7 @@ export function StagingDiffEditor({
           kind={kind}
           language={language}
           options={wholeFileOptions}
-          onMount={attachModifiedEditor}
+          onMount={setModifiedEditor}
         />
       )}
       {/* Screen reader announcement for staging operations */}
