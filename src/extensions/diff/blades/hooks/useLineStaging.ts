@@ -53,48 +53,24 @@ export function useLineStaging({
     lastClickedLine.current = null;
   }, []);
 
-  const stageLinesMutation = useMutation({
+  const { mutate, isPending: isLineStagingPending } = useMutation({
     mutationFn: async () => {
-      const hunk = findHunkForSelection(selectedLines, hunks);
-      const result = await commands.stageLines(
-        filePath,
-        hunk.index,
-        selectedRanges(hunk, selectedLines),
-      );
-      if (result.status === "error") throw new Error(String(result.error));
-      return result.data;
+      const run = staged ? commands.unstageLines : commands.stageLines;
+      // Last hunk first: staging one shifts the index of those after it.
+      for (const hunk of [...hunks].reverse()) {
+        const ranges = selectedRanges(hunk, selectedLines);
+        if (ranges.length === 0) continue;
+        const result = await run(filePath, hunk.index, ranges);
+        if (result.status === "error") throw new Error(String(result.error));
+      }
     },
-    onSuccess: () => {
-      clearSelection();
-      invalidateAll();
-    },
-  });
-
-  const unstageLinesMutation = useMutation({
-    mutationFn: async () => {
-      const hunk = findHunkForSelection(selectedLines, hunks);
-      const result = await commands.unstageLines(
-        filePath,
-        hunk.index,
-        selectedRanges(hunk, selectedLines),
-      );
-      if (result.status === "error") throw new Error(String(result.error));
-      return result.data;
-    },
-    onSuccess: () => {
-      clearSelection();
-      invalidateAll();
-    },
+    onSuccess: clearSelection,
+    onSettled: invalidateAll,
   });
 
   const stageSelectedLines = useCallback(() => {
-    if (selectedLines.size === 0) return;
-    if (staged) unstageLinesMutation.mutate();
-    else stageLinesMutation.mutate();
-  }, [selectedLines, staged, stageLinesMutation, unstageLinesMutation]);
-
-  const isLineStagingPending =
-    stageLinesMutation.isPending || unstageLinesMutation.isPending;
+    if (selectedLines.size > 0) mutate();
+  }, [selectedLines, mutate]);
 
   return {
     selectedLines,
@@ -108,14 +84,3 @@ export function useLineStaging({
 }
 
 export type LineSelection = ReturnType<typeof useLineStaging>;
-
-function findHunkForSelection(
-  selectedLines: Set<LineId>,
-  hunks: DiffHunkDetail[],
-): DiffHunkDetail {
-  const hunk = hunks.find((h) =>
-    changedLineIds(h).some((id) => selectedLines.has(id)),
-  );
-  if (!hunk) throw new Error("No hunk found for selection");
-  return hunk;
-}
