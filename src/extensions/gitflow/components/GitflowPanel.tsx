@@ -40,7 +40,7 @@ export function GitflowPanel() {
     retryRefresh,
   } = useGitflowWorkflow();
   const { openBlade } = useBladeNavigation();
-  const _branches = useBranchStore((s) => s.branchList);
+  const branches = useBranchStore((s) => s.branchList);
   const [showStartDialog, setShowStartDialog] = useState<FlowType | null>(null);
   const [showFinishDialog, setShowFinishDialog] = useState<FlowType | null>(
     null,
@@ -66,6 +66,8 @@ export function GitflowPanel() {
   const isInitialized = status.context.isInitialized;
 
   if (!status.isGitflowReady || !isInitialized) {
+    // Any branch can be the main one: the dialog lets the user name it
+    const canInit = status.context.hasMain || branches.length > 0;
     return (
       <div className="p-3">
         <div className="flex items-center gap-2 text-ctp-yellow text-sm mb-2">
@@ -73,11 +75,11 @@ export function GitflowPanel() {
           <span>Gitflow not initialized</span>
         </div>
         <p className="text-ctp-overlay1 text-xs mb-3">
-          {status.context.hasMain
+          {canInit
             ? "Initialize Gitflow to enable workflow automation."
-            : "Repository needs a main branch to initialize Gitflow."}
+            : "Create a first commit to initialize Gitflow."}
         </p>
-        {status.context.hasMain && (
+        {canInit && (
           <button
             type="button"
             onClick={() => setShowInitDialog(true)}

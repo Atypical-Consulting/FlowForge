@@ -286,4 +286,19 @@ test.describe("gitflow panel", () => {
     await expect(page.getByRole("button", { name: "Feature" })).toBeEnabled();
     expect(branch(repo)).toBe("development");
   });
+
+  test("can initialise a repository without main or master", async ({
+    app,
+    page,
+    repo,
+  }) => {
+    repo.git("branch", "-m", "main", "trunk");
+    await app.open(repo);
+    await page.getByText("Gitflow", { exact: true }).click();
+    await page.getByRole("button", { name: "Initialize Gitflow" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByLabel("Main branch")).toHaveValue("trunk");
+    await dialog.getByRole("button", { name: "Initialize Gitflow" }).click();
+    await expect(page.getByRole("button", { name: "Feature" })).toBeEnabled();
+  });
 });
