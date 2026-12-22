@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
+import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
 import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
 import type { SyncProgress } from "../../bindings";
@@ -25,10 +26,8 @@ import {
   type SyncOperation,
 } from "./lib/syncMessages";
 
-// Module-level loading flags for sync operations.
-let fetchLoading = false;
-let pullLoading = false;
-let pushLoading = false;
+/** The sync operation in progress. They share refs, so only one runs at a time. */
+let running: SyncOperation | null = null;
 
 const whenRepoOpen = isRepositoryOpen;
 
@@ -51,9 +50,15 @@ async function getDefaultRemote(): Promise<string> {
  *
  * The toast text comes from the backend result (branch, remote, counts), so
  * it stays correct even when the toolbar's branch display is stale.
- * Returns true when the operation succeeded.
+ * On success the matching hook is emitted so the panels refresh.
  */
-async function runSync(operation: SyncOperation): Promise<boolean> {
+async function runSync(operation: SyncOperation): Promise<void> {
+  if (running) {
+    toast.info(`Wait for the running ${running} to finish`);
+    return;
+  }
+  running = operation;
+  useToolbarRegistry.getState().refreshVisibility();
   try {
     const remote = await getDefaultRemote();
     const channel = new Channel<SyncProgress>();
@@ -61,13 +66,15 @@ async function runSync(operation: SyncOperation): Promise<boolean> {
     const outcome = describeSyncResult(operation, result, remote);
     if (outcome.ok) {
       toast.success(outcome.message);
+      gitHookBus.emitDid(operation);
     } else {
       toast.error(outcome.message);
     }
-    return outcome.ok;
   } catch (error) {
     toast.error(formatSyncException(operation, error));
-    return false;
+  } finally {
+    running = null;
+    useToolbarRegistry.getState().refreshVisibility();
   }
 }
 
@@ -81,9 +88,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+u",
     icon: ArrowUp,
-    action: async () => {
-      await runSync("push");
-    },
+    action: () => runSync("push"),
     enabled: whenRepoOpen,
   });
 
@@ -94,9 +99,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+l",
     icon: ArrowDown,
-    action: async () => {
-      await runSync("pull");
-    },
+    action: () => runSync("pull"),
     enabled: whenRepoOpen,
   });
 
@@ -107,9 +110,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+f",
     icon: CloudDownload,
-    action: async () => {
-      await runSync("fetch");
-    },
+    action: () => runSync("fetch"),
     enabled: whenRepoOpen,
   });
 
@@ -158,17 +159,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     priority: 40,
     commandId: "ext:sync:push",
     when: whenRepoOpen,
-    isLoading: () => pushLoading,
-    execute: async () => {
-      pushLoading = true;
-      try {
-        if (await runSync("push")) {
-          gitHookBus.emitDid("push");
-        }
-      } finally {
-        pushLoading = false;
-      }
-    },
+    isLoading: () => running === "push",
+    execute: () => runSync("push"),
   });
 
   api.contributeToolbar({
@@ -179,17 +171,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     priority: 50,
     commandId: "ext:sync:pull",
     when: whenRepoOpen,
-    isLoading: () => pullLoading,
-    execute: async () => {
-      pullLoading = true;
-      try {
-        if (await runSync("pull")) {
-          gitHookBus.emitDid("pull");
-        }
-      } finally {
-        pullLoading = false;
-      }
-    },
+    isLoading: () => running === "pull",
+    execute: () => runSync("pull"),
   });
 
   api.contributeToolbar({
@@ -200,17 +183,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     priority: 60,
     commandId: "ext:sync:fetch",
     when: whenRepoOpen,
-    isLoading: () => fetchLoading,
-    execute: async () => {
-      fetchLoading = true;
-      try {
-        if (await runSync("fetch")) {
-          gitHookBus.emitDid("fetch");
-        }
-      } finally {
-        fetchLoading = false;
-      }
-    },
+    isLoading: () => running === "fetch",
+    execute: () => runSync("fetch"),
   });
 
   api.contributeToolbar({

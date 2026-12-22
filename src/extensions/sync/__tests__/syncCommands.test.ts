@@ -59,3 +59,26 @@ it("uses the only remote when it is not called origin", async () => {
     expect.anything(),
   );
 });
+
+it("does not start a second sync while one is running", async () => {
+  let finish!: (v: typeof pushed) => void;
+  mockCommands.pushToRemote.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const pushButton = useToolbarRegistry.getState().items.get("ext:sync:push");
+
+  const first = pushButton?.execute();
+  await vi.waitFor(() => expect(mockCommands.pushToRemote).toHaveBeenCalled());
+  expect(pushButton?.isLoading?.()).toBe(true);
+  await run("push"); // double click, or the palette
+  await run("pull");
+  finish(pushed);
+  await first;
+
+  expect(mockCommands.pushToRemote).toHaveBeenCalledTimes(1);
+  expect(mockCommands.pullFromRemote).not.toHaveBeenCalled();
+  expect(toasts()).toContain("info: Wait for the running push to finish");
+  expect(pushButton?.isLoading?.()).toBe(false);
+});
