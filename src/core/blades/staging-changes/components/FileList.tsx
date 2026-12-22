@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import type { FileChange } from "../../../../bindings";
 import { FileItem } from "./FileItem";
+import { chunksOf, LazyRows } from "./LazyRows";
 
 interface FileListProps {
   title: string;
@@ -151,15 +152,22 @@ export function FileList({
               </button>
             )}
           </div>
-          {files.map((file) => (
-            <FileItem
-              key={file.path}
-              file={file}
-              section={section}
-              checked={selectedPaths.has(file.path)}
-              onCheckChange={handleCheckChange}
-              isPartiallyStaged={partiallyStagedPaths?.has(file.path)}
-            />
+          {chunksOf(files).map((chunk, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the list
+            <LazyRows key={i} files={chunk} rowHeight={32}>
+              {() =>
+                chunk.map((file) => (
+                  <FileItem
+                    key={file.path}
+                    file={file}
+                    section={section}
+                    checked={selectedPaths.has(file.path)}
+                    onCheckChange={handleCheckChange}
+                    isPartiallyStaged={partiallyStagedPaths?.has(file.path)}
+                  />
+                ))
+              }
+            </LazyRows>
           ))}
         </div>
       )}
