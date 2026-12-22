@@ -71,6 +71,7 @@ describe("CloneForm", () => {
     ["deploy@example.test:team/app.git", null],
     ["work:team/app.git", null], // a Host of ~/.ssh/config
     ["/srv/git/app.git", null],
+    ["\\\\server\\share\\app.git", null], // a network folder of Windows
   ])("accepts the address %s", async (typed, sent) => {
     mockCommands.cloneRepository.mockReturnValue(new Promise(() => {}));
     render(<CloneForm />);
