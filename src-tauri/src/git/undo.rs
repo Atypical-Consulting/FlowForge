@@ -51,8 +51,8 @@ fn last_operation(repo: &git2::Repository) -> Result<Option<LastOperation>, GitE
         message.unwrap_or("").to_string()
     };
 
-    let i = 0;
-    if let Some(entry) = reflog.get(i) {
+    let mut i = 0;
+    while let Some(entry) = reflog.get(i) {
         let msg = message(i);
         let before = entry.id_old();
 
@@ -60,9 +60,17 @@ fn last_operation(repo: &git2::Repository) -> Result<Option<LastOperation>, GitE
             .strip_prefix("checkout: moving from ")
             .and_then(|rest| rest.split_once(" to "))
         {
-            let _ = to;
+            i += 1;
+            if from == to {
+                continue;
+            }
             let step = UndoStep::Checkout(from.to_string());
             return Ok(Some(LastOperation { step, message: msg, before }));
+        }
+        // `git stash` logs "reset: moving to HEAD": nothing to undo there.
+        if entry.id_old() == entry.id_new() {
+            i += 1;
+            continue;
         }
         if before.is_zero() || Some(entry.id_new()) != head.target() {
             return Ok(None);
@@ -200,5 +208,25 @@ mod tests {
         undo_in_repo(&repo).unwrap();
         assert!(repo.head_detached().unwrap());
         assert_eq!(repo.head().unwrap().target(), Some(topic));
+    }
+
+    #[test]
+    fn entries_that_moved_nothing_are_not_offered_for_undo() {
+        let (_dir, mut repo) = init_repo();
+        let before = tip(&repo, "main");
+        commit_file(&repo, "a.txt", "one\n", "add a");
+        write_file(&repo, "a.txt", "two\n");
+        // Logged by git as "reset: moving to HEAD".
+        let sig = repo.signature().unwrap();
+        repo.stash_save(&sig, "wip", None).unwrap();
+        let head = repo.head().unwrap().peel(git2::ObjectType::Any).unwrap();
+        repo.reset(&head, git2::ResetType::Hard, None).unwrap();
+
+        assert_eq!(
+            undo_info(&repo).unwrap().description.as_deref(),
+            Some("Undo commit: add a")
+        );
+        undo_in_repo(&repo).unwrap();
+        assert_eq!(tip(&repo, "main"), before);
     }
 }
