@@ -113,6 +113,41 @@ pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
     INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Keep edits made in the same second as the last index write visible to git.
+///
+/// Git compares file times by the second. It re-reads a file whose time is not
+/// older than the index's, so writing the index again later would make a
+/// same-size edit look clean. Like git, clear the recorded size of such files.
+/// libgit2 does it too, but down to the nanosecond, which misses these.
+pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Error> {
+    use std::time::UNIX_EPOCH;
+    let mut index = repo.index()?;
+    let written = index
+        .path()
+        .and_then(|path| path.metadata().ok()?.modified().ok())
+        .and_then(|time| Some(time.duration_since(UNIX_EPOCH).ok()?.as_secs()));
+    let Some(written) = written else { return Ok(()) };
+    let racy = |entry: &git2::IndexEntry| {
+        entry.file_size != 0 && i64::from(entry.mtime.seconds()) >= written as i64
+    };
+    if !index.iter().any(|entry| racy(&entry)) {
+        return Ok(());
+    }
+
+    let edited: Vec<_> = repo
+        .diff_index_to_workdir(Some(&index), None)?
+        .deltas()
+        .filter(|delta| delta.status() == git2::Delta::Modified)
+        .filter_map(|delta| index.get_path(delta.old_file().path()?, 0))
+        .filter(racy)
+        .collect();
+    for mut entry in edited {
+        entry.file_size = 0;
+        index.add(&entry)?;
+    }
+    index.write()
+}
+
 /// Root of the repository `path` belongs to: itself, or a parent that tracks
 /// files in it. A folder the parent knows nothing about is not part of it (a
 /// new project somewhere below a versioned home folder).
@@ -309,6 +344,8 @@ impl RepositoryState {
         tokio::task::spawn_blocking(move || {
             let _guard = lock_index();
             let mut repo = git2::Repository::open(&path).map_err(GitError::from)?;
+            // Failing here must not prevent the operation itself.
+            let _ = unhide_racy_edits(&repo);
             f(&mut repo)
         })
         .await
@@ -406,7 +443,38 @@ mod open_tests {
 #[cfg(test)]
 mod index_lock_tests {
     use super::*;
-    use crate::gitflow::test_support::init_repo;
+    use crate::gitflow::test_support::{commit_file, init_repo};
+
+    #[test]
+    fn an_edit_in_the_same_second_as_the_index_stays_visible_to_git() {
+        let (dir, repo) = init_repo();
+        for name in ["edited.txt", "clean.txt"] {
+            commit_file(&repo, name, "aaa\n", name);
+        }
+        // The state git sees after a same-size edit within the second: the
+        // times it can compare are equal.
+        let index = repo.index().unwrap();
+        let written = index.path().unwrap().metadata().unwrap().modified().unwrap();
+        std::fs::write(dir.path().join("edited.txt"), "bbb\n").unwrap();
+        let mut index = repo.index().unwrap();
+        for name in ["edited.txt", "clean.txt"] {
+            let file = std::fs::File::options().write(true).open(dir.path().join(name)).unwrap();
+            file.set_modified(written).unwrap();
+            let secs = written.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i32;
+            let mut entry = index.get_path(Path::new(name), 0).unwrap();
+            entry.mtime = git2::IndexTime::new(secs, 0);
+            index.add(&entry).unwrap();
+        }
+        index.write().unwrap();
+        let file = std::fs::File::options().write(true).open(repo.path().join("index")).unwrap();
+        file.set_modified(written).unwrap();
+
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        unhide_racy_edits(&repo).unwrap();
+
+        let size = |name| repo.index().unwrap().get_path(Path::new(name), 0).unwrap().file_size;
+        assert_eq!((size("edited.txt"), size("clean.txt")), (0, 4));
+    }
 
     #[tokio::test]
     async fn concurrent_index_updates_are_all_kept() {

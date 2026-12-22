@@ -18,7 +18,7 @@ use tauri::State;
 use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
-use crate::git::repository::lock_index;
+use crate::git::repository::{lock_index, unhide_racy_edits};
 use crate::git::RepositoryState;
 
 /// Progress events for remote sync operations.
@@ -436,6 +436,7 @@ fn pull_into_unborn(
 ) -> Result<SyncResult, GitError> {
     let fetched = fetch_remote(repo, remote_name, progress)?;
     let _lock = lock_index();
+    let _ = unhide_racy_edits(repo);
     if unborn_branch(repo).as_deref() != Some(branch_name) {
         return Err(switched_while_fetching(branch_name));
     }
@@ -487,6 +488,7 @@ pub fn pull_branch(
     // Fetching can take minutes, during which the app stays usable: look again
     // at what is checked out, and let nothing else change it from here on.
     let _lock = lock_index();
+    let _ = unhide_racy_edits(repo);
     let (current, local_oid) = current_branch(repo, "pull")?;
     if current != branch_name {
         return Err(switched_while_fetching(&branch_name));
