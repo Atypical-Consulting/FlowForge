@@ -24,7 +24,7 @@ export function TagItem({ tag, onSelect, onDelete }: TagItemProps) {
 
   return (
     <div
-      className="group flex items-center justify-between rounded-md hover:bg-ctp-surface0"
+      className="@container group flex items-center justify-between rounded-md hover:bg-ctp-surface0"
       onContextMenu={(e) => {
         e.preventDefault();
         useContextMenuRegistry
@@ -61,7 +61,7 @@ export function TagItem({ tag, onSelect, onDelete }: TagItemProps) {
           </span>
         )}
       </button>
-      <div className="pr-2 max-w-0 opacity-0 overflow-hidden group-hover:max-w-none group-hover:opacity-100 group-focus-within:max-w-none group-focus-within:opacity-100 transition-opacity">
+      <div className="pr-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 @max-[13rem]:overflow-hidden @max-[13rem]:not-group-hover:not-group-focus-within:max-w-0 transition-opacity">
         <button
           type="button"
           onClick={handleDelete}

@@ -35,7 +35,7 @@ export function StashItem({ stash, onApply, onPop, onDrop }: StashItemProps) {
     <div
       // The row itself is not clickable (apply/pop/drop are the hover buttons),
       // so use the default arrow rather than the I-beam text cursor.
-      className="group flex items-center justify-between px-2 py-1 rounded-md cursor-default hover:bg-ctp-surface0"
+      className="@container group flex items-center justify-between px-2 py-1 rounded-md cursor-default hover:bg-ctp-surface0"
       onContextMenu={(e) => {
         e.preventDefault();
         useContextMenuRegistry
@@ -66,7 +66,7 @@ export function StashItem({ stash, onApply, onPop, onDrop }: StashItemProps) {
           </span>
         </div>
       </div>
-      <div className="flex items-center gap-0.5 max-w-0 opacity-0 overflow-hidden group-hover:max-w-none group-hover:opacity-100 group-focus-within:max-w-none group-focus-within:opacity-100 transition-opacity">
+      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 @max-[13rem]:overflow-hidden @max-[13rem]:not-group-hover:not-group-focus-within:max-w-0 transition-opacity">
         <button
           type="button"
           onClick={() => handleAction("apply", onApply)}
