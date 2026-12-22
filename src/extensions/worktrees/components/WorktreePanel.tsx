@@ -57,7 +57,9 @@ export function WorktreePanel({ onOpenDeleteDialog }: WorktreePanelProps) {
   if (error) {
     return (
       <div className="p-3">
-        <div className="text-ctp-red text-sm mb-2">{error}</div>
+        <div role="alert" className="text-ctp-red text-sm mb-2">
+          {error}
+        </div>
         <button
           type="button"
           onClick={clearError}

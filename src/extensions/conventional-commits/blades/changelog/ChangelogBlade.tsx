@@ -95,7 +95,10 @@ export function ChangelogBlade() {
           </div>
 
           {error && (
-            <div className="p-3 bg-ctp-red/10 border border-ctp-red/20 rounded text-ctp-red text-sm">
+            <div
+              role="alert"
+              className="p-3 bg-ctp-red/10 border border-ctp-red/20 rounded text-ctp-red text-sm"
+            >
               {error}
             </div>
           )}

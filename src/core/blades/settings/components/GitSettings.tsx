@@ -179,7 +179,9 @@ export function GitSettings() {
 
         {configError && (
           <div className="p-3 mb-4 bg-ctp-red/10 border border-ctp-red/30 rounded-md">
-            <p className="text-sm text-ctp-red">{configError}</p>
+            <p role="alert" className="text-sm text-ctp-red">
+              {configError}
+            </p>
           </div>
         )}
 
