@@ -239,6 +239,8 @@ export function FileTreeBlade({
         </span>
         <div className="flex items-center bg-ctp-surface0 rounded p-0.5">
           <button
+            type="button"
+            aria-pressed={viewMode === "flat"}
             onClick={() => setViewMode("flat")}
             className={cn(
               "p-1 rounded transition-colors",
@@ -251,6 +253,8 @@ export function FileTreeBlade({
             <List className="w-3.5 h-3.5" />
           </button>
           <button
+            type="button"
+            aria-pressed={viewMode === "tree"}
             onClick={() => setViewMode("tree")}
             className={cn(
               "p-1 rounded transition-colors",

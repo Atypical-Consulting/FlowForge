@@ -222,6 +222,7 @@ export function StagingPanel() {
           <div className="flex items-center gap-1 bg-ctp-surface0 rounded p-0.5">
             <Button
               variant={viewMode === "tree" ? "secondary" : "ghost"}
+              aria-pressed={viewMode === "tree"}
               size="sm"
               onClick={() => setViewMode("tree")}
               title="Tree view"
@@ -231,6 +232,7 @@ export function StagingPanel() {
             </Button>
             <Button
               variant={viewMode === "flat" ? "secondary" : "ghost"}
+              aria-pressed={viewMode === "flat"}
               size="sm"
               onClick={() => setViewMode("flat")}
               title="Flat list"

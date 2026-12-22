@@ -30,6 +30,7 @@ export function FileTreeSearch({
         <button
           type="button"
           onClick={() => onChange("")}
+          aria-label="Clear filter"
           className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-ctp-overlay0 hover:text-ctp-subtext1 rounded"
         >
           <X className="w-4 h-4" />
