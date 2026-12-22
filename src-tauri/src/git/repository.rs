@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::git::cli::{git_available, run_git};
+use crate::git::cli::{git_available, git_command, run_git};
 use crate::git::error::GitError;
 use crate::git::staging::has_external_filter;
 
@@ -461,6 +461,19 @@ pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Err
     patiently(|| index.write())
 }
 
+/// Whether git, which knows more formats than this app, has files of `folder` in
+/// the repository `root`.
+fn git_tracks(root: &Path, folder: &Path) -> bool {
+    git_available()
+        && git_command()
+            .arg("-C")
+            .arg(root)
+            .args(["ls-files", "-z", "--"])
+            .arg(folder)
+            .output()
+            .is_ok_and(|listed| listed.status.success() && !listed.stdout.is_empty())
+}
+
 /// Root of the repository `path` belongs to: itself, or a parent that tracks
 /// files in it. A folder the parent knows nothing about is not part of it (a
 /// new project somewhere below a versioned home folder).
@@ -469,7 +482,7 @@ pub(crate) fn repository_root(path: &Path) -> Result<Option<PathBuf>, git2::Erro
         let repo = match git2::Repository::open(dir) {
             Ok(repo) => repo,
             Err(e) if e.code() == git2::ErrorCode::NotFound => continue,
-            Err(e) if dir == path => return Err(e),
+            Err(e) if dir == path || git_tracks(dir, path) => return Err(e),
             // A parent that cannot be read says nothing about this folder.
             Err(_) => return Ok(None),
         };
