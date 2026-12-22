@@ -237,7 +237,5 @@ test("tells a screen reader which tasks of a list are done", async ({
   repo.commit("readme", { "README.md": "- [x] Sign in\n- [ ] Sign out\n" });
   await browseTo({ app, page }, repo, "README.md");
   await expect(page.getByRole("checkbox", { name: "Done" })).toBeChecked();
-  await expect(
-    page.getByRole("checkbox", { name: "To do" }),
-  ).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "To do" })).not.toBeChecked();
 });
