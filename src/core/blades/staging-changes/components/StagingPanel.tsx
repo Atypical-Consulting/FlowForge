@@ -6,6 +6,7 @@ import { commands } from "../../../../bindings";
 import { Button } from "../../../components/ui/button";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Skeleton } from "../../../components/ui/Skeleton";
+import { getErrorMessage } from "../../../lib/errors";
 import { cn } from "../../../lib/utils";
 import { useUIStore as useStagingStore } from "../../../stores/domain/ui-state";
 import { useStagingActions } from "../hooks/useStagingActions";
@@ -177,7 +178,7 @@ export function StagingPanel() {
   if (!rawStatus) {
     return (
       <div className="p-4 text-ctp-red text-sm">
-        {result?.status === "error" ? String(result.error) : "No data"}
+        {result?.status === "error" ? getErrorMessage(result.error) : "No data"}
       </div>
     );
   }

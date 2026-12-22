@@ -139,6 +139,15 @@ describe("StagingPanel lists", () => {
     );
   };
 
+  it("says why the status could not be read", async () => {
+    mockCommands.getStagingStatus.mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "index is corrupt" },
+    });
+    renderPanel("tree");
+    expect(await screen.findByText("index is corrupt")).toBeInTheDocument();
+  });
+
   it("applies the filter to the flat list too", async () => {
     show(status);
     renderPanel("flat");
