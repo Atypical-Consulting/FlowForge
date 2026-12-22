@@ -82,23 +82,39 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [open]);
 
-  // Close on Escape
   useEffect(() => {
-    if (!open) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    if (open) menuRef.current?.querySelector<HTMLElement>("button")?.focus();
   }, [open]);
 
+  // Neither the toolbar's arrow keys nor the global Escape apply in the menu.
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!open) return;
+    if (e.key === "Tab") return close();
+    if (e.key === "Escape") {
+      close();
+      triggerRef.current?.focus();
+    } else {
+      const items = Array.from(
+        menuRef.current?.querySelectorAll<HTMLElement>(
+          "button:not(:disabled)",
+        ) ?? [],
+      );
+      const current = items.indexOf(document.activeElement as HTMLElement);
+      const target = {
+        ArrowDown: (current + 1) % items.length,
+        ArrowUp: (current <= 0 ? items.length : current) - 1,
+        Home: 0,
+        End: items.length - 1,
+      }[e.key];
+      if (target === undefined) return;
+      items[target]?.focus();
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   return (
-    <div className="relative">
+    <div className="relative" onKeyDown={handleKeyDown}>
       <Button
         ref={triggerRef}
         variant="ghost"
