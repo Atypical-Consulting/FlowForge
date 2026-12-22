@@ -72,7 +72,7 @@ describe.each(["tree", "flat"] as const)(
       });
     });
 
-    it("Changes → Stage All stages only tracked changes, never untracked files", async () => {
+    it("Changes → Stage all changed stages only tracked changes, never untracked files", async () => {
       render(<StagingPanel />);
 
       fireEvent.click(await screen.findByTitle("Stage all changed files"));
@@ -91,7 +91,7 @@ describe.each(["tree", "flat"] as const)(
       expect(mockCommands.stageAll).not.toHaveBeenCalled();
     });
 
-    it("Untracked Files → Stage All stages only untracked files", async () => {
+    it("Untracked Files → Stage all untracked stages only untracked files", async () => {
       render(<StagingPanel />);
 
       fireEvent.click(await screen.findByTitle("Stage all untracked files"));
@@ -104,10 +104,10 @@ describe.each(["tree", "flat"] as const)(
       expect(mockCommands.stageAll).not.toHaveBeenCalled();
     });
 
-    it("Staged Changes → Unstage All unstages only staged files", async () => {
+    it("Staged Changes → Unstage all unstages only staged files", async () => {
       render(<StagingPanel />);
 
-      fireEvent.click(await screen.findByTitle("Unstage all staged files"));
+      fireEvent.click(await screen.findByTitle("Unstage all files"));
 
       await waitFor(() => expect(mockCommands.unstageFiles).toHaveBeenCalled());
       expect(mockCommands.unstageFiles).toHaveBeenCalledTimes(1);
@@ -167,13 +167,14 @@ describe("StagingPanel lists", () => {
       fireEvent.change(await screen.findByPlaceholderText("Filter files..."), {
         target: { value: "REMOVED" },
       });
-      fireEvent.click(screen.getByTitle("Stage all changed files"));
+      // "All" would be untrue: the button says so.
+      expect(screen.queryByTitle(/^Stage all/)).toBeNull();
+      fireEvent.click(screen.getByTitle("Stage listed files"));
       await waitFor(() =>
         expect(mockCommands.stageFiles).toHaveBeenLastCalledWith([
           "src/removed.ts",
         ]),
       );
-      expect(screen.queryByTitle("Stage all untracked files")).toBeNull();
     },
   );
 
@@ -185,7 +186,7 @@ describe("StagingPanel lists", () => {
     show(createStagingStatus({ unstaged: [deletedFile, renamedFile] }));
     await refresh();
 
-    fireEvent.click(await screen.findByText("Stage Selected (1)"));
+    fireEvent.click(await screen.findByText("Stage selected (1)"));
     await waitFor(() =>
       expect(mockCommands.stageFiles).toHaveBeenLastCalledWith([
         "src/removed.ts",

@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, X } from "lucide-react";
+import { AlertTriangle, Minus, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { FileChange, FileStatus } from "../../../../bindings";
 import { FileTypeIcon } from "../../../components/icons/FileTypeIcon";
@@ -151,18 +151,18 @@ export function FileItem({
         type="button"
         onClick={handleAction}
         className={cn(
-          "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded transition-opacity",
+          "shrink-0 p-1 rounded text-ctp-overlay2 transition-colors",
           section === "staged"
-            ? "hover:bg-ctp-red/20 text-ctp-red"
-            : "hover:bg-ctp-green/20 text-ctp-green",
+            ? "group-hover:text-ctp-red hover:bg-ctp-red/20"
+            : "group-hover:text-ctp-green hover:bg-ctp-green/20",
         )}
-        title={section === "staged" ? "Unstage" : "Stage"}
+        title={section === "staged" ? "Unstage file" : "Stage file"}
         aria-label={`${section === "staged" ? "Unstage" : "Stage"} ${file.path}`}
       >
         {section === "staged" ? (
-          <X className="w-3 h-3" />
+          <Minus className="w-3.5 h-3.5" />
         ) : (
-          <Check className="w-3 h-3" />
+          <Plus className="w-3.5 h-3.5" />
         )}
       </button>
     </div>

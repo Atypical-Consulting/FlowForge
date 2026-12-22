@@ -43,7 +43,7 @@ beforeEach(async () => {
 });
 afterEach(() => api.cleanup());
 
-it("reports a failed Stage All as a failure", async () => {
+it("reports a failed Stage All Files as a failure", async () => {
   mockCommands.stageAll.mockResolvedValue(
     err({ type: "Internal", message: "index is locked" }),
   );

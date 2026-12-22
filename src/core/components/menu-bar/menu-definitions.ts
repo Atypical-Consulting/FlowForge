@@ -47,8 +47,8 @@ export interface MenuDef {
 /**
  * Few entries, and none that another visible control already offers: the header
  * has Changes, History, the branches, the sync buttons and the palette; the
- * sidebar has New Branch; the staging panel has Stage All. The palette has
- * everything. Entries whose command does not apply are not shown.
+ * sidebar has New Branch; the staging panel has its Stage buttons. The palette
+ * has everything. Entries whose command does not apply are not shown.
  */
 export const menuDefinitions: MenuDef[] = [
   {

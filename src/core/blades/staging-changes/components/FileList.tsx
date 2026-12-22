@@ -8,10 +8,10 @@ interface FileListProps {
   files: FileChange[];
   section: "staged" | "unstaged" | "untracked";
   defaultExpanded?: boolean;
-  onStageAll?: () => void;
-  onUnstageAll?: () => void;
-  onBulkStage?: (files: FileChange[]) => void;
-  onBulkUnstage?: (files: FileChange[]) => void;
+  /** What the button of the header says: it takes every file of the list. */
+  actionLabel: string;
+  /** Stages, or unstages in the staged section, the given files */
+  onAction: (files: FileChange[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
@@ -20,10 +20,8 @@ export function FileList({
   files,
   section,
   defaultExpanded = true,
-  onStageAll,
-  onUnstageAll,
-  onBulkStage,
-  onBulkUnstage,
+  actionLabel,
+  onAction,
   partiallyStagedPaths,
 }: FileListProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
@@ -53,13 +51,9 @@ export function FileList({
   }, [selected.length, files]);
 
   const handleBulkAction = useCallback(() => {
-    if (section === "staged") {
-      onBulkUnstage?.(selected);
-    } else {
-      onBulkStage?.(selected);
-    }
+    onAction(selected);
     setSelectedPaths(new Set());
-  }, [selected, section, onBulkStage, onBulkUnstage]);
+  }, [selected, onAction]);
 
   if (files.length === 0) return null;
 
@@ -83,36 +77,17 @@ export function FileList({
           {files.length}
         </span>
 
-        {section === "staged" && onUnstageAll && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onUnstageAll();
-            }}
-            className="ml-auto text-xs text-ctp-overlay1 hover:text-ctp-text"
-            title="Unstage all staged files"
-          >
-            Unstage All
-          </button>
-        )}
-        {section !== "staged" && onStageAll && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onStageAll();
-            }}
-            className="ml-auto text-xs text-ctp-overlay1 hover:text-ctp-text"
-            title={
-              section === "untracked"
-                ? "Stage all untracked files"
-                : "Stage all changed files"
-            }
-          >
-            Stage All
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onAction(files);
+          }}
+          className="ml-auto text-xs text-ctp-subtext0 hover:text-ctp-text"
+          title={`${actionLabel} files`}
+        >
+          {actionLabel}
+        </button>
       </button>
 
       {expanded && (
@@ -146,8 +121,8 @@ export function FileList({
                 }`}
               >
                 {section === "staged"
-                  ? `Unstage Selected (${selected.length})`
-                  : `Stage Selected (${selected.length})`}
+                  ? `Unstage selected (${selected.length})`
+                  : `Stage selected (${selected.length})`}
               </button>
             )}
           </div>

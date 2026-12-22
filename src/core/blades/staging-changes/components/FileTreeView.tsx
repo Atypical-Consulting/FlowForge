@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Minus, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { FileChange } from "../../../../bindings";
 import { FileTypeIcon } from "../../../components/icons/FileTypeIcon";
@@ -192,23 +192,19 @@ function TreeNode({
                 }
               }}
               className={cn(
-                "p-0.5 rounded transition-all shrink-0",
+                "p-1 -my-0.5 rounded transition-all shrink-0",
                 "text-ctp-overlay0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                 section === "staged"
                   ? "hover:bg-ctp-red/20 hover:text-ctp-red"
                   : "hover:bg-ctp-green/20 hover:text-ctp-green",
               )}
               aria-label={`${section === "staged" ? "Unstage" : "Stage"} all files in ${node.name}`}
-              title={
-                section === "staged"
-                  ? "Unstage all files in folder"
-                  : "Stage all files in folder"
-              }
+              title={section === "staged" ? "Unstage folder" : "Stage folder"}
             >
               {section === "staged" ? (
-                <X className="w-3 h-3" />
+                <Minus className="w-3.5 h-3.5" />
               ) : (
-                <Check className="w-3 h-3" />
+                <Plus className="w-3.5 h-3.5" />
               )}
             </button>
           )}

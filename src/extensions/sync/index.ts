@@ -112,8 +112,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerCommand({
     id: "stage-all",
-    title: "Stage All",
-    description: "Stage all changes for commit",
+    title: "Stage All Files",
+    description: "Stage every changed and untracked file",
     category: "Sync",
     shortcut: "mod+shift+a",
     icon: FileCheck,
@@ -124,7 +124,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
           toast.error(`Failed to stage: ${getErrorMessage(result.error)}`);
           return;
         }
-        toast.success("Staged all changes");
+        toast.success("Staged all files");
       } catch (error) {
         toast.error(`Failed to stage: ${String(error)}`);
       }
