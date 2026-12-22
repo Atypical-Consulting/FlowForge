@@ -196,6 +196,10 @@ export function StagingPanel() {
   }
 
   const status = filteredStatus;
+  const matching = (files: FileChange[]) =>
+    files.filter((f) =>
+      f.path.toLowerCase().includes(searchFilter.toLowerCase()),
+    );
 
   const hasChanges =
     rawStatus.staged.length > 0 ||
@@ -352,7 +356,7 @@ export function StagingPanel() {
           <>
             <FileList
               title="Staged Changes"
-              files={status.staged}
+              files={matching(status.staged)}
               section="staged"
               onUnstageAll={() => unstageSection(status.staged)}
               onBulkUnstage={unstageFiles}
@@ -360,7 +364,7 @@ export function StagingPanel() {
             />
             <FileList
               title="Changes"
-              files={status.unstaged}
+              files={matching(status.unstaged)}
               section="unstaged"
               onStageAll={() => stageSection(status.unstaged)}
               onBulkStage={stageFiles}
@@ -368,7 +372,7 @@ export function StagingPanel() {
             />
             <FileList
               title="Untracked Files"
-              files={status.untracked}
+              files={matching(status.untracked)}
               section="untracked"
               onStageAll={() => stageSection(status.untracked)}
               onBulkStage={stageFiles}

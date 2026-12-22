@@ -1,10 +1,18 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUIStore } from "../../../stores/domain/ui-state";
 import {
   createFileChange,
   createStagingStatus,
 } from "../../../test-utils/mocks/tauri-commands";
-import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
+import {
+  act,
+  fireEvent,
+  render,
+  render as rtlRender,
+  screen,
+  waitFor,
+} from "../../../test-utils/render";
 
 const mockCommands = vi.hoisted(() => ({
   getStagingStatus: vi.fn(),
@@ -109,3 +117,32 @@ describe.each(["tree", "flat"] as const)(
     });
   },
 );
+
+describe("StagingPanel lists", () => {
+  const show = (data: ReturnType<typeof createStagingStatus>) =>
+    mockCommands.getStagingStatus.mockResolvedValue({ status: "ok", data });
+  const refresh = () => act(() => testQueryClient.invalidateQueries());
+
+  let testQueryClient: QueryClient;
+  const renderPanel = (viewMode: "tree" | "flat") => {
+    Element.prototype.scrollIntoView = vi.fn();
+    useUIStore.setState({ stagingViewMode: viewMode });
+    testQueryClient = new QueryClient();
+    rtlRender(
+      <QueryClientProvider client={testQueryClient}>
+        <StagingPanel />
+      </QueryClientProvider>,
+    );
+  };
+
+  it("applies the filter to the flat list too", async () => {
+    show(status);
+    renderPanel("flat");
+    await screen.findByText("src/index.ts");
+    fireEvent.change(screen.getByPlaceholderText("Filter files..."), {
+      target: { value: "removed" },
+    });
+    expect(screen.getByText("src/removed.ts")).toBeInTheDocument();
+    expect(screen.queryByText("src/index.ts")).not.toBeInTheDocument();
+  });
+});
