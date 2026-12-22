@@ -129,7 +129,10 @@ export class App {
   /** Uncaught errors, `console.error` output and CSP violations. */
   problems: string[] = [];
   /** Replace a command's reply, e.g. to simulate GitHub or a failure. */
-  stubs = new Map<string, (args: Record<string, unknown>) => Reply>();
+  stubs = new Map<
+    string,
+    (args: Record<string, unknown>) => Reply | Promise<Reply>
+  >();
 
   constructor(
     readonly page: Page,

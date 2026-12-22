@@ -172,6 +172,13 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
   const panRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [firstVisible, setFirstVisible] = useState(0);
+  /** Where it is scrolled to, which only counts while it is shown. */
+  const position = useRef({ top: 0, left: 0, isShown: false });
+  const scrollTo = useCallback((top: number) => {
+    position.current.top = Math.max(0, top);
+    setFirstVisible(Math.floor(position.current.top / ROW_HEIGHT));
+    if (gridRef.current) gridRef.current.scrollTop = position.current.top;
+  }, []);
   const [graphScrollX, setGraphScrollX] = useState(0);
   const [preview, setPreview] = useState<ColumnWidths>({});
   const isReady = !error && !isFirstLoad && rowCount > 0;
@@ -181,9 +188,17 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
     const grid = gridRef.current;
     if (!grid) return;
     const measure = () => {
-      // Hidden behind the blade it opened: keep what it had.
-      if (grid.clientWidth && grid.clientHeight)
+      const isShown = grid.clientWidth > 0 && grid.clientHeight > 0;
+      if (isShown) {
         setSize({ width: grid.clientWidth, height: grid.clientHeight });
+        // Behind the blade it opened it has no size, and some browsers then
+        // forget how far it was scrolled.
+        if (!position.current.isShown) {
+          grid.scrollTop = position.current.top;
+          if (panRef.current) panRef.current.scrollLeft = position.current.left;
+        }
+      }
+      position.current.isShown = isShown;
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -235,21 +250,19 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = { commits, lead };
-    const grid = gridRef.current;
-    if (!grid || before.commits === commits) {
-      if (!grid || before.lead === lead) return;
-    }
-    const top = Math.floor(grid.scrollTop / ROW_HEIGHT);
+    if (before.commits === commits && before.lead === lead) return;
+    const top = Math.floor(position.current.top / ROW_HEIGHT);
     const anchor = before.commits[top - before.lead];
     if (top === 0 || !anchor) return;
     const now = commits.findIndex((c) => c.oid === anchor.oid);
-    if (now >= 0) grid.scrollTop += (now + lead - top) * ROW_HEIGHT;
-  }, [commits, lead]);
+    if (now >= 0 && now + lead !== top)
+      scrollTo(position.current.top + (now + lead - top) * ROW_HEIGHT);
+  }, [commits, lead, scrollTo]);
 
   // Other rows altogether: start from the first.
   // biome-ignore lint/correctness/useExhaustiveDependencies: run when they change
   useLayoutEffect(() => {
-    if (gridRef.current) gridRef.current.scrollTop = 0;
+    scrollTo(0);
   }, [query, author, scope]);
 
   // ── Selection ──
@@ -277,8 +290,8 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
     if (!grid) return;
     const top = index * ROW_HEIGHT;
     const room = grid.clientHeight - HEADER_HEIGHT - ROW_HEIGHT;
-    if (top < grid.scrollTop) grid.scrollTop = top;
-    else if (top > grid.scrollTop + room) grid.scrollTop = top - room;
+    if (top < grid.scrollTop) scrollTo(top);
+    else if (top > grid.scrollTop + room) scrollTo(top - room);
     const row = hasGraph && layout.rows[index - lead];
     const pan = panRef.current;
     if (!row || !pan) return;
@@ -292,9 +305,7 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, when shown
   useLayoutEffect(() => {
     if (isReady && selectedIndex >= visibleRows)
-      if (gridRef.current)
-        gridRef.current.scrollTop =
-          (selectedIndex - Math.floor(visibleRows / 2)) * ROW_HEIGHT;
+      scrollTo((selectedIndex - Math.floor(visibleRows / 2)) * ROW_HEIGHT);
   }, [isReady]);
 
   const followTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -523,10 +534,11 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
           style={{ "--history-columns": gridTemplate(widths) } as CSSProperties}
           onScroll={(e) => {
             // The graph scrolls sideways in its header, and bubbles here
-            if (e.target === e.currentTarget)
-              setFirstVisible(
-                Math.floor(e.currentTarget.scrollTop / ROW_HEIGHT),
-              );
+            if (e.target !== e.currentTarget || !position.current.isShown)
+              return;
+            const top = e.currentTarget.scrollTop;
+            position.current.top = top;
+            setFirstVisible(Math.floor(top / ROW_HEIGHT));
           }}
           onWheel={(e) => {
             if (
@@ -556,7 +568,11 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
                 <div
                   ref={panRef}
                   className="h-full overflow-x-auto overflow-y-hidden"
-                  onScroll={(e) => setGraphScrollX(e.currentTarget.scrollLeft)}
+                  onScroll={(e) => {
+                    if (!position.current.isShown) return;
+                    position.current.left = e.currentTarget.scrollLeft;
+                    setGraphScrollX(position.current.left);
+                  }}
                 >
                   <div
                     className="flex h-full items-center"

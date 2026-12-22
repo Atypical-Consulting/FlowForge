@@ -188,6 +188,45 @@ test("a page that fails leaves the commits, and can be asked for again", async (
   }).toPass();
 });
 
+test("keeps its place behind the commit it opened, whatever loads meanwhile", async ({
+  app,
+  page,
+  repo,
+}) => {
+  longHistory(repo, 1300);
+  await page.setViewportSize({ width: 900, height: 600 });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  app.stubs.set("get_commit_graph", async (args) => {
+    // The first page as usual; the next only once the list is hidden
+    if (args.offset) await held;
+    return app.backend.call("get_commit_graph", args);
+  });
+  await openHistory(app, page, repo);
+  await grid(page).evaluate((el) => {
+    el.scrollTop = 440 * 28;
+  });
+  const target = row(page, /number 850\b/);
+  await expect(target).toBeVisible();
+  const top = async () => Math.round((await target.boundingBox())?.y ?? 0);
+  const before = await top();
+  await target.click();
+  await expect(page.getByRole("heading", { name: "number 850" })).toBeVisible();
+  await expect(grid(page)).toBeHidden();
+
+  answer();
+  repo.git("commit", "-q", "--allow-empty", "-m", "made elsewhere");
+  await expect(page.locator('[role="grid"]')).toHaveAttribute(
+    "aria-rowcount",
+    "1302",
+  );
+  await page.getByRole("button", { name: "Return to History" }).click();
+  await expect(target).toBeInViewport({ ratio: 1 });
+  expect(await top()).toBe(before);
+});
+
 test("a commit made elsewhere leaves the view where it is", async ({
   app,
   page,
