@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { validateBranchName } from "@/extensions/branches/lib/validateBranchName";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
@@ -53,6 +54,8 @@ export function GitSettings() {
   const [userName, setUserName] = useState("");
   const [userEmail, setUserEmail] = useState("");
   const [defaultBranch, setDefaultBranch] = useState("");
+  // Git itself refuses to create a repository with such a branch
+  const branchError = defaultBranch && validateBranchName(defaultBranch);
   const [configLoading, setConfigLoading] = useState(true);
   const [configError, setConfigError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
@@ -145,7 +148,10 @@ export function GitSettings() {
   const handleBranchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setDefaultBranch(e.target.value);
-      saveGitConfig("init.defaultBranch", e.target.value);
+      if (e.target.value === "" || !validateBranchName(e.target.value))
+        return saveGitConfig("init.defaultBranch", e.target.value);
+      clearTimeout(pendingRef.current.get("init.defaultBranch")?.timer);
+      pendingRef.current.delete("init.defaultBranch");
     },
     [saveGitConfig],
   );
@@ -229,9 +235,18 @@ export function GitSettings() {
               value={defaultBranch}
               onChange={handleBranchChange}
               disabled={configLoading}
+              aria-invalid={!!branchError}
+              aria-describedby="git-default-branch-error"
               className={inputClassName}
               placeholder="main"
             />
+            <p
+              id="git-default-branch-error"
+              aria-live="polite"
+              className="text-xs text-ctp-red mt-1"
+            >
+              {branchError && `${branchError}. Not saved.`}
+            </p>
           </SettingsField>
         </div>
       </div>
