@@ -84,6 +84,8 @@ export function InlineDiffViewer({
     queryKey: ["fileDiff", debouncedFilePath, debouncedStaged, 3],
     queryFn: () => commands.getFileDiff(debouncedFilePath, debouncedStaged, 3),
     staleTime: 5000,
+    // Like the file list, follow edits made outside the app.
+    refetchInterval: 2000,
     enabled: !!debouncedFilePath,
   });
 

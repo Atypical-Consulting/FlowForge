@@ -21,6 +21,7 @@ export function useHunkStaging({
     queryFn: () => commands.getFileDiffHunks(filePath, staged),
     enabled,
     staleTime: 2000,
+    refetchInterval: 2000,
   });
 
   const invalidateAll = useCallback(() => {

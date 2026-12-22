@@ -83,3 +83,21 @@ for (const view of ["inline", "side-by-side"]) {
     await expect.poll(() => repo.git("show", ":a.txt")).toBe("a\nb\nc\nd");
   });
 }
+
+test("follows edits made outside the app", async ({ app, page, repo }) => {
+  repo.write("README.md", "# Demo\none\n");
+  await app.open(repo);
+  await page.getByText("README.md").first().click();
+  await expect(page.locator(".view-line", { hasText: "one" })).toBeVisible();
+  repo.write("README.md", "# Demo\npreview\n");
+  await expect(
+    page.locator(".view-line", { hasText: "preview" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Expand diff to full view" }).click();
+  await expect(page.getByText("Stage Hunk")).toBeVisible();
+  repo.write("README.md", "# Demo\ninserted\npreview\n");
+  await expect(
+    page.locator(".modified .view-line", { hasText: "inserted" }),
+  ).toBeVisible();
+});
