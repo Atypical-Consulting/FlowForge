@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, Clock, Copy, GitCommit, Loader2, User } from "lucide-react";
 import { useState } from "react";
+import { fullDate } from "@/core/lib/commitDate";
 import { copyText } from "@/core/lib/copyText";
 import { useBlade } from "@/framework/layout/bladeContext";
 import { toast } from "@/framework/stores/toast";
@@ -94,7 +95,7 @@ export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
 
         <div className="flex items-center gap-2 text-sm text-ctp-subtext1">
           <Clock className="w-4 h-4 shrink-0" />
-          <span>{new Date(details.authorTimestampMs).toLocaleString()}</span>
+          <span>{fullDate(details.authorTimestampMs)}</span>
         </div>
 
         <div className="flex items-center gap-2">

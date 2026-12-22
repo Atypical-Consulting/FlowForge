@@ -1,4 +1,5 @@
 import { render } from "@testing-library/react";
+import { fullDate, shortDate } from "@/core/lib/commitDate";
 import { createCommitGraph } from "@/core/test-utils/mocks/tauri-commands";
 import type { GraphRef } from "../../../bindings";
 import { GraphCell } from "../components/GraphCell";
@@ -10,7 +11,6 @@ import {
   ROW_HEIGHT,
   usualLaneCount,
 } from "../lib/columns";
-import { fullDate, shortDate } from "../lib/commitDate";
 import { layoutGraph } from "../lib/graphLayout";
 import { describeLabel, labelsByCommit } from "../lib/refLabels";
 

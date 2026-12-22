@@ -7,6 +7,7 @@ import {
   Package,
   User,
 } from "lucide-react";
+import { shortDate } from "@/core/lib/commitDate";
 import { commands } from "../../../bindings";
 import { GithubIcon } from "../../../core/components/icons/GithubIcon";
 import type { ViewerProps } from "../../../core/components/viewers/ViewerRegistry";
@@ -121,7 +122,7 @@ export function NugetPackageViewer({ file }: ViewerProps) {
                     Published
                   </div>
                   <div className="text-ctp-text font-medium">
-                    {new Date(packageInfo.published).toLocaleDateString()}
+                    {shortDate(Date.parse(packageInfo.published))}
                   </div>
                 </div>
               )}

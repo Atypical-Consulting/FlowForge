@@ -6,6 +6,7 @@
  */
 
 import { useMinute } from "@/core/hooks/useMinute";
+import { fullDate } from "@/core/lib/commitDate";
 import { cn } from "@/framework/lib/utils";
 
 interface TimeAgoProps {
@@ -46,7 +47,7 @@ export function TimeAgo({ date, className }: TimeAgoProps) {
   return (
     <time
       dateTime={date}
-      title={new Date(date).toLocaleString()}
+      title={fullDate(Date.parse(date))}
       className={cn("whitespace-nowrap text-xs text-ctp-overlay0", className)}
     >
       {relativeText}
