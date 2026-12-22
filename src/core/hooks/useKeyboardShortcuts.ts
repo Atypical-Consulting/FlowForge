@@ -40,7 +40,7 @@ function isBehindOverlay(keys: string): boolean {
  */
 function useShortcut(
   keys: string,
-  handler: () => void,
+  handler: (e: KeyboardEvent) => void,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
   const key = keys.slice(keys.lastIndexOf("+") + 1);
@@ -347,7 +347,10 @@ export function useKeyboardShortcuts() {
   // Enter - open details for selected commit in topology (only when extension active)
   useShortcut(
     "enter",
-    () => {
+    (e) => {
+      // Enter on a focused control activates that control.
+      const target = e.target as Element | null;
+      if (target?.closest('button, a, [role="button"]')) return;
       if (!useBladeRegistry.getState().items.has("topology-graph")) return;
       const ctx = getNavigationActor().getSnapshot().context;
       const topologyStore = useTopologyStore.getState();

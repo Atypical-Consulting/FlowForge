@@ -1,4 +1,6 @@
 import { usePaletteStore } from "@/framework/command-palette/paletteStore";
+import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
+import "@/core/workflows";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { useToastStore } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
@@ -147,5 +149,28 @@ describe("git operations", () => {
     press("u", "KeyU", init);
     await act(async () => {});
     expect(push).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Enter", () => {
+  it("opens the selected commit, unless a button has the focus", () => {
+    useBladeRegistry.setState({
+      items: new Map([["topology-graph", {} as never]]),
+    });
+    useGitOpsStore.setState({ topologySelectedCommit: "abc" });
+    getNavigationActor().send({
+      type: "SWITCH_WORKFLOW",
+      workflow: "topology",
+    });
+    const { getByRole } = render(
+      <>
+        <Harness />
+        <button type="button">Fetch</button>
+      </>,
+    );
+    press("Enter", "Enter", {}, getByRole("button"));
+    expect(topBlade()).not.toBe("commit-details");
+    press("Enter", "Enter", {});
+    expect(topBlade()).toBe("commit-details");
   });
 });
