@@ -252,3 +252,18 @@ test("notices a GitHub remote added while the repository is open", async ({
     "m/r",
   );
 });
+
+test("keeps the remaining requests up to date", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  await expect(ui.getByLabel(/4999 requests remaining/)).toBeVisible();
+  app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
+  app.stubs.set("github_check_rate_limit", () => ({
+    ok: { limit: 5000, remaining: 4998, reset: 0, used: 2 },
+  }));
+  await run(app, "View Pull Requests");
+  await expect(ui.getByLabel(/4998 requests remaining/)).toBeVisible();
+});

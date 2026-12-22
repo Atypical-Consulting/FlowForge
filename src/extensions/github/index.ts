@@ -313,6 +313,18 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     }
   });
 
+  // Every answer used up some of the quota: keep the figures shown (and the
+  // low-quota warning) in step. Asking for them is free.
+  const unsubQuota = queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.action.type === "success" &&
+      event.query.queryKey[0] === "ext:github"
+    )
+      useGitHubStore.getState().checkRateLimit();
+  });
+  api.onDispose(unsubQuota);
+
   // A remote may have been added in a terminal while the app was open
   const onFocus = () => {
     if (useRepositoryStore.getState().repoStatus)
