@@ -1,10 +1,12 @@
 import { Clock, Pin } from "lucide-react";
 import { useCallback } from "react";
+import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import {
   type RecentRepo,
   useRecentRepos,
 } from "../../../core/hooks/useRecentRepos";
+import { getErrorMessage } from "../../../core/lib/errors";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
 import { usePreferencesStore } from "../../../core/stores/domain/preferences";
 import { useRepoHealth } from "../hooks/useRepoHealth";
@@ -28,7 +30,9 @@ export function RecentRepos({ onRepoOpened }: RecentReposProps) {
       const terminalApp = terminal || "terminal"; // default to system Terminal
       const result = await commands.openInTerminal(path, terminalApp);
       if (result.status === "error") {
-        console.error("Failed to open terminal:", result.error);
+        toast.error(
+          `Could not open the terminal: ${getErrorMessage(result.error)}`,
+        );
       }
     },
     [terminal],

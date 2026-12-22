@@ -44,4 +44,21 @@ describe("RecentRepos", () => {
     fireEvent.keyDown(card, { key: " " });
     expect(mockCommands.openRepository).toHaveBeenCalledWith("/work/app");
   });
+
+  it("reports a terminal that could not be opened", async () => {
+    mockCommands.openInTerminal.mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "iTerm is not installed" },
+    });
+    render(<RecentRepos />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open in terminal" }),
+    );
+
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts[0]?.message).toBe(
+        "Could not open the terminal: iTerm is not installed",
+      ),
+    );
+  });
 });
