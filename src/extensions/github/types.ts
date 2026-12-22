@@ -16,9 +16,9 @@ export interface ScopeProfile {
 export const SCOPE_PROFILES: ScopeProfile[] = [
   {
     id: "basic",
-    name: "Basic (Read Only)",
+    name: "Public Repos",
     description:
-      "Read access to public repos, user profile, and organization membership",
+      "Read and write access to public repos, with user profile and organization membership",
     scopes: ["public_repo", "read:user", "user:email", "read:org"],
   },
   {
@@ -55,7 +55,7 @@ export const CUSTOM_SCOPES: CustomScope[] = [
   {
     id: "public_repo",
     label: "Public Repos Only",
-    description: "Read-only for public repos",
+    description: "Read and write access to public repos",
   },
   {
     id: "read:user",
