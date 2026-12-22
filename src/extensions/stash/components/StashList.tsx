@@ -30,7 +30,7 @@ export function StashList({
     loadStashes();
   }, [loadStashes]);
 
-  const handleDrop = async (index: number) => {
+  const handleDrop = async (oid: string) => {
     const confirmed = await confirm({
       title: "Drop stash",
       description: "Drop this stash? This cannot be undone.",
@@ -38,7 +38,7 @@ export function StashList({
       danger: true,
     });
     if (confirmed) {
-      await dropStash(index);
+      await dropStash(oid);
     }
   };
 
@@ -65,9 +65,9 @@ export function StashList({
             <StashItem
               key={stash.oid}
               stash={stash}
-              onApply={() => applyStash(stash.index)}
-              onPop={() => popStash(stash.index)}
-              onDrop={() => handleDrop(stash.index)}
+              onApply={() => applyStash(stash.oid)}
+              onPop={() => popStash(stash.oid)}
+              onDrop={() => handleDrop(stash.oid)}
               disabled={isLoading}
             />
           ))
