@@ -70,3 +70,22 @@ test("a pull request being written survives two blades opened on it", async ({
   await page.getByRole("button", { name: "Stay" }).click();
   await expect(title).toHaveValue("Typed by hand");
 });
+
+test("a pull request being written survives a branch change", async ({
+  app,
+  page,
+  repo,
+}) => {
+  const title = await writePullRequest(app, repo);
+  repo.git("checkout", "-q", "-b", "other");
+  await expect(page.getByLabel("Branch: other")).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        app.calls.filter((c) => c.cmd === "github_get_branch_info_for_pr")
+          .length,
+    )
+    .toBe(2);
+  await expect(title).toBeEnabled();
+  await expect(title).toHaveValue("Typed by hand");
+});
