@@ -1,11 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { FileChange, FileStatus } from "../../../../bindings";
-import { commands } from "../../../../bindings";
 import { FileTypeIcon } from "../../../components/icons/FileTypeIcon";
 import { cn } from "../../../lib/utils";
 import { useUIStore as useStagingStore } from "../../../stores/domain/ui-state";
+import { useStagingActions } from "../hooks/useStagingActions";
 
 interface FileItemProps {
   file: FileChange;
@@ -41,7 +40,7 @@ export function FileItem({
   onCheckChange,
   isPartiallyStaged = false,
 }: FileItemProps) {
-  const queryClient = useQueryClient();
+  const { stageFile, unstageFile } = useStagingActions();
   const { stagingSelectedFile, selectFile } = useStagingStore();
   const isSelected = stagingSelectedFile?.path === file.path;
   const itemRef = useRef<HTMLDivElement>(null);
@@ -53,18 +52,6 @@ export function FileItem({
     }
   }, [isSelected]);
 
-  const stageMutation = useMutation({
-    mutationFn: () => commands.stageFile(file.path),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
-
-  const unstageMutation = useMutation({
-    mutationFn: () => commands.unstageFile(file.path),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
-
   const statusDot = getStatusDot(file.status);
   const displayName = showFilenameOnly
     ? file.path.split("/").pop() || file.path
@@ -73,9 +60,9 @@ export function FileItem({
   const handleAction = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (section === "staged") {
-      unstageMutation.mutate();
+      unstageFile(file.path);
     } else {
-      stageMutation.mutate();
+      stageFile(file.path);
     }
   };
 

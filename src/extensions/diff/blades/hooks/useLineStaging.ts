@@ -1,5 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { orThrow } from "@/core/lib/orThrow";
+import { toast } from "@/framework/stores/toast";
 import type { DiffHunkDetail } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { changedLineIds, type LineId, selectedRanges } from "../lib/diffUtils";
@@ -64,11 +66,14 @@ export function useLineStaging({
       for (const hunk of [...hunks].reverse()) {
         const ranges = selectedRanges(hunk, selectedLines);
         if (ranges.length === 0) continue;
-        const result = await run(filePath, hunk.index, ranges);
-        if (result.status === "error") throw new Error(String(result.error));
+        await orThrow(run(filePath, hunk.index, ranges));
       }
     },
     onSuccess: clearSelection,
+    onError: (error) =>
+      toast.error(
+        `Could not ${staged ? "unstage" : "stage"}: ${error.message}`,
+      ),
     onSettled: invalidateAll,
   });
 

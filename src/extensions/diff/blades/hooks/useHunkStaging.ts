@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
+import { orThrow } from "@/core/lib/orThrow";
+import { toast } from "@/framework/stores/toast";
 import type { DiffHunkDetail } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 
@@ -34,21 +36,17 @@ export function useHunkStaging({
   }, [queryClient, filePath]);
 
   const stageHunksMutation = useMutation({
-    mutationFn: async (hunkIndices: number[]) => {
-      const result = await commands.stageHunks(filePath, hunkIndices);
-      if (result.status === "error") throw new Error(String(result.error));
-      return result.data;
-    },
-    onSuccess: invalidateAll,
+    mutationFn: (hunkIndices: number[]) =>
+      orThrow(commands.stageHunks(filePath, hunkIndices)),
+    onError: (error) => toast.error(`Could not stage: ${error.message}`),
+    onSettled: invalidateAll,
   });
 
   const unstageHunksMutation = useMutation({
-    mutationFn: async (hunkIndices: number[]) => {
-      const result = await commands.unstageHunks(filePath, hunkIndices);
-      if (result.status === "error") throw new Error(String(result.error));
-      return result.data;
-    },
-    onSuccess: invalidateAll,
+    mutationFn: (hunkIndices: number[]) =>
+      orThrow(commands.unstageHunks(filePath, hunkIndices)),
+    onError: (error) => toast.error(`Could not unstage: ${error.message}`),
+    onSettled: invalidateAll,
   });
 
   const toggleHunk = useCallback(

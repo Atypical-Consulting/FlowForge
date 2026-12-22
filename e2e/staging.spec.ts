@@ -101,3 +101,17 @@ test("follows edits made outside the app", async ({ app, page, repo }) => {
     page.locator(".modified .view-line", { hasText: "inserted" }),
   ).toBeVisible();
 });
+
+test("says so when staging fails", async ({ app, page, repo }) => {
+  repo.write("README.md", "# Demo\none\n");
+  await app.open(repo);
+  await openDiff(page, "README.md");
+  const lock = ".git/index.lock"; // as while another git command is running
+  repo.write(lock, "");
+  await page.getByText("Stage Hunk").click();
+  await expect(page.getByText(/Could not stage/)).toHaveCount(1);
+  await page.getByRole("button", { name: "Go back" }).click();
+  await page.getByText("README.md").first().hover();
+  await page.getByTitle("Stage", { exact: true }).click();
+  await expect(page.getByText(/Could not stage/)).toHaveCount(2);
+});
