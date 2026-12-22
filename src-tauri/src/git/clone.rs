@@ -69,6 +69,17 @@ fn extract_repo_name(url: &str) -> Option<String> {
     }
 }
 
+/// Replace a leading `~` with the home directory, as a shell would. The clone
+/// form proposes `~/repo/<name>`, and no shell sits in between to expand it.
+fn expand_home(path: &str, home: Option<PathBuf>) -> PathBuf {
+    match (path.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            home.join(rest.trim_start_matches(['/', '\\']))
+        }
+        _ => PathBuf::from(path),
+    }
+}
+
 /// Clone a Git repository with progress tracking.
 ///
 /// Clones a repository from a URL to a local destination path,
@@ -101,7 +112,8 @@ pub async fn clone_repository(
         return Err(GitError::InvalidUrl(url));
     }
 
-    let dest_path = PathBuf::from(&destination);
+    let dest_path = expand_home(destination.trim(), std::env::home_dir());
+    let destination = dest_path.display().to_string();
 
     // Check if destination exists and is non-empty
     if dest_path.exists() {
@@ -257,5 +269,14 @@ mod tests {
             extract_repo_name("https://github.com/user/repo/"),
             Some("repo".to_string())
         );
+    }
+
+    #[test]
+    fn test_expand_home() {
+        let home = || Some(PathBuf::from("/home/me"));
+        assert_eq!(expand_home("~/repo/x", home()), Path::new("/home/me/repo/x"));
+        assert_eq!(expand_home("~", home()), Path::new("/home/me"));
+        assert_eq!(expand_home("/srv/~x", home()), Path::new("/srv/~x"));
+        assert_eq!(expand_home("~other/x", home()), Path::new("~other/x"));
     }
 }
