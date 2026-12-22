@@ -240,3 +240,23 @@ test("a repository opens in the default view, every time", async ({
   await expect(page.getByLabel("Repository: other")).toBeVisible();
   await expect(history).toBeVisible();
 });
+
+test("the header names the local branch, whatever the name of the remote", async ({
+  app,
+  repo,
+  createRepo,
+  page,
+}) => {
+  const remote = createRepo("remote.git", { bare: true });
+  repo.git("push", "-q", remote.path, "main:topic");
+  repo.git("remote", "add", "team/fork", remote.path);
+  repo.git("fetch", "-q", "team/fork");
+  await app.open(repo);
+  await page.getByLabel("Branch: main").click();
+  await page.getByRole("switch", { name: "Toggle remote branches" }).click();
+  await page.getByRole("option", { name: /topic/ }).click();
+  await expect(
+    page.getByText("Switched to topic", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Branch: topic")).toBeVisible();
+});
