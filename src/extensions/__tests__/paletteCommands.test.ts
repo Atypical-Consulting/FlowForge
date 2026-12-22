@@ -96,6 +96,7 @@ it("lists every action", () => {
       "toggle-focus-mode",
       "toggle-sidebar",
       "toggle-theme",
+      "write-commit-message",
     ]
   `);
 });

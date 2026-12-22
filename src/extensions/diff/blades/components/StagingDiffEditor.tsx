@@ -6,6 +6,7 @@ import { WholeFileDiffEditor } from "@/core/components/diff/WholeFileDiffEditor"
 import { useMonacoTheme } from "@/core/hooks/useMonacoTheme";
 import type { DiffContentKind } from "@/core/lib/diffContent";
 import { MONACO_COMMON_OPTIONS } from "@/core/lib/monacoConfig";
+import { useUIStore } from "@/core/stores/domain/ui-state";
 import type { DiffHunkDetail } from "../../../../bindings";
 import "@/core/lib/monacoTheme";
 import type { LineSelection } from "../hooks/useLineStaging";
@@ -16,13 +17,19 @@ import {
   lineId,
 } from "../lib/diffUtils";
 
+/** Monaco context key: some lines are ticked for staging. */
+const HAS_TICKED_LINES = "flowforge.hasTickedLines";
+
 interface StagingDiffEditorProps {
+  filePath: string;
   original: string;
   modified: string;
   /** Added/deleted files are rendered single-sided (see WholeFileDiffEditor). */
   kind: DiffContentKind;
   language: string;
   inline: boolean;
+  /** Side by side even where Monaco finds the room short */
+  forceSideBySide?: boolean;
   collapseUnchanged?: boolean;
   contextLines?: number;
   hunks: DiffHunkDetail[];
@@ -33,11 +40,13 @@ interface StagingDiffEditorProps {
 }
 
 export function StagingDiffEditor({
+  filePath,
   original,
   modified,
   kind,
   language,
   inline,
+  forceSideBySide = false,
   collapseUnchanged,
   contextLines,
   hunks,
@@ -55,6 +64,7 @@ export function StagingDiffEditor({
   // Shows the old side, whose line numbers identify the deleted lines.
   const [originalEditor, setOriginalEditor] =
     useState<editor.IStandaloneCodeEditor | null>(null);
+  const [diffEditor, setDiffEditor] = useState<Parameters<DiffOnMount>[0]>();
   const viewZoneIdsRef = useRef<string[]>([]);
   const hunkDecorationRef = useRef<editor.IEditorDecorationsCollection | null>(
     null,
@@ -84,7 +94,7 @@ export function StagingDiffEditor({
       diffWordWrap: "on" as const,
       renderIndicators: true,
       renderMarginRevertIcon: false,
-      useInlineViewWhenSpaceIsLimited: true,
+      useInlineViewWhenSpaceIsLimited: !forceSideBySide,
       renderSideBySideInlineBreakpoint: 600,
       hideUnchangedRegions: {
         enabled: collapseUnchanged ?? true,
@@ -93,7 +103,7 @@ export function StagingDiffEditor({
         revealLineCount: 20,
       },
     }),
-    [inline, collapseUnchanged, contextLines],
+    [inline, forceSideBySide, collapseUnchanged, contextLines],
   );
 
   // Count selected lines in a specific hunk
@@ -125,16 +135,20 @@ export function StagingDiffEditor({
         const domNode = document.createElement("div");
         // Monaco lays its text layer over the zones, which swallows the clicks.
         domNode.style.zIndex = "1";
-        domNode.style.display = "flex";
-        domNode.style.alignItems = "center";
-        domNode.style.justifyContent = "space-between";
-        domNode.style.padding = "0 12px";
-        domNode.style.height = "28px";
         domNode.style.background = "var(--catppuccin-color-surface0)";
         domNode.style.borderBottom =
           "1px solid var(--catppuccin-color-surface1)";
         domNode.style.fontSize = "11px";
         domNode.style.fontFamily = "var(--font-mono)";
+
+        // Monaco makes the zone itself a block.
+        const row = document.createElement("div");
+        row.style.display = "flex";
+        row.style.alignItems = "center";
+        row.style.gap = "8px";
+        row.style.height = "28px";
+        row.style.padding = "0 4px";
+        domNode.appendChild(row);
 
         // Hunk header text
         const headerSpan = document.createElement("span");
@@ -143,8 +157,7 @@ export function StagingDiffEditor({
         headerSpan.style.overflow = "hidden";
         headerSpan.style.textOverflow = "ellipsis";
         headerSpan.style.whiteSpace = "nowrap";
-        headerSpan.style.marginRight = "8px";
-        domNode.appendChild(headerSpan);
+        headerSpan.style.minWidth = "0";
 
         // Stage/Unstage button with dynamic label
         const button = document.createElement("button");
@@ -153,14 +166,14 @@ export function StagingDiffEditor({
 
         if (selCount > 0) {
           button.textContent = isStaged
-            ? `Unstage ${selCount} Line${selCount > 1 ? "s" : ""}`
-            : `Stage ${selCount} Line${selCount > 1 ? "s" : ""}`;
+            ? `Unstage ${selCount} line${selCount > 1 ? "s" : ""}`
+            : `Stage ${selCount} line${selCount > 1 ? "s" : ""}`;
           button.setAttribute(
             "aria-label",
             `${isStaged ? "Unstage" : "Stage"} ${selCount} selected lines in hunk ${hunk.index + 1}`,
           );
         } else {
-          button.textContent = isStaged ? "Unstage Hunk" : "Stage Hunk";
+          button.textContent = isStaged ? "Unstage hunk" : "Stage hunk";
           button.setAttribute(
             "aria-label",
             `${isStaged ? "Unstage" : "Stage"} hunk containing lines ${hunk.newStart} through ${hunk.newStart + hunk.newLines - 1}`,
@@ -227,7 +240,9 @@ export function StagingDiffEditor({
           }
         });
 
-        domNode.appendChild(button);
+        // The button first: a narrow view cuts the text, not the action.
+        button.style.flexShrink = "0";
+        row.append(button, headerSpan);
 
         const zoneId = accessor.addZone({
           afterLineNumber: Math.max(0, hunk.newStart - 1),
@@ -328,6 +343,25 @@ export function StagingDiffEditor({
     const disposable = originalEditor.onDidChangeConfiguration(showGlyphs);
     return () => disposable.dispose();
   }, [originalEditor]);
+
+  // Coming back to a file shows it where it was left. This cleanup runs before
+  // the one of the editor below, which empties it.
+  useEffect(() => {
+    if (!modifiedEditor) return;
+    const { stagingScrollPositions, saveStagingScrollPosition } =
+      useUIStore.getState();
+    const scrollTop = stagingScrollPositions[filePath] ?? 0;
+    modifiedEditor.setScrollTop(scrollTop);
+    // Once more when the unchanged regions are folded, which moves the lines.
+    const folding = diffEditor?.onDidUpdateDiff(() => {
+      modifiedEditor.setScrollTop(scrollTop);
+      folding?.dispose();
+    });
+    return () => {
+      folding?.dispose();
+      saveStagingScrollPosition(filePath, modifiedEditor.getScrollTop());
+    };
+  }, [modifiedEditor, diffEditor, filePath]);
 
   // Update button disabled states when operation pending changes
   useEffect(() => {
@@ -485,7 +519,7 @@ export function StagingDiffEditor({
       }),
     );
 
-    // Escape: clear line selection
+    // Escape: clear line selection. Without one, the key is for the pane.
     disposables.push(
       modifiedEditor.addAction({
         id: "staging.clearSelection",
@@ -494,7 +528,7 @@ export function StagingDiffEditor({
           // KeyCode.Escape = 9
           9,
         ],
-        precondition: undefined,
+        precondition: HAS_TICKED_LINES,
         run: () => {
           const ls = lineSelectionRef.current;
           if (ls?.hasSelection) {
@@ -509,7 +543,15 @@ export function StagingDiffEditor({
     };
   }, [modifiedEditor]);
 
+  const hasSelection = lineSelection?.hasSelection ?? false;
+  useEffect(() => {
+    if (!modifiedEditor) return;
+    const key = modifiedEditor.createContextKey(HAS_TICKED_LINES, hasSelection);
+    return () => key.reset();
+  }, [modifiedEditor, hasSelection]);
+
   const handleMount: DiffOnMount = (diffEditor) => {
+    setDiffEditor(diffEditor);
     setModifiedEditor(diffEditor.getModifiedEditor());
     setOriginalEditor(diffEditor.getOriginalEditor());
   };

@@ -23,6 +23,7 @@ interface DiffContentProps {
   modified: string;
   language: string;
   inline: boolean;
+  forceSideBySide?: boolean;
   collapseUnchanged?: boolean;
   contextLines?: number;
   stagingSource?: StagingSource;
@@ -33,6 +34,7 @@ export function DiffContent({
   modified,
   language,
   inline,
+  forceSideBySide,
   collapseUnchanged,
   contextLines,
   stagingSource,
@@ -80,14 +82,17 @@ export function DiffContent({
   if (stagingSource) {
     return (
       <StagingDiffEditor
-        // Remount when switching between the two-sided and single-sided
-        // editors so hunk/line decorations are rebuilt for the new editor.
-        key={content.kind}
+        // A new editor for each file, or Monaco unfolds in one the lines that
+        // were visible in the other; and for each kind of editor, so that the
+        // hunk and line decorations are rebuilt.
+        key={`${content.kind}:${stagingSource.staged}:${stagingSource.filePath}`}
+        filePath={stagingSource.filePath}
         original={content.original}
         modified={content.modified}
         kind={content.kind}
         language={language}
         inline={inline}
+        forceSideBySide={forceSideBySide}
         collapseUnchanged={collapseUnchanged}
         contextLines={contextLines}
         hunks={stagingSource.hunks}

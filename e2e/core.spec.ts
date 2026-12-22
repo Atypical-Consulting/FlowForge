@@ -72,7 +72,7 @@ test("staging keys do nothing behind a dialog", async ({ app, repo, page }) => {
   const staged = app.calls.filter((c) => /^(un)?stage_/.test(c.cmd));
   expect(staged).toEqual([]);
   await page.keyboard.press("Space");
-  await expect(page.getByText("Unstage All")).toBeVisible();
+  await expect(page.getByText("Unstage all")).toBeVisible();
 });
 
 test("rapid switches end on the last repository, with its own data", async ({

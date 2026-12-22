@@ -12,7 +12,7 @@ test("amends the last commit", async ({ app, page, repo }) => {
   repo.git("add", "README.md");
   await expect(page.getByText("README.md").first()).toBeVisible();
   await page.getByLabel("Amend last commit").click();
-  const message = page.getByRole("textbox").first();
+  const message = page.getByPlaceholder("Commit message...");
   await expect(message).toHaveValue(/fix: second commit/);
   await message.fill("fix: amended commit");
   await page.getByRole("button", { name: /^amend/i }).click();
@@ -35,13 +35,10 @@ test("stages a bracketed file and nothing else", async ({
   repo.write("[id].tsx", "changed\n");
   repo.write("i.tsx", "changed\n");
   await app.open(repo);
-  await page.getByText("[id].tsx").first().hover();
-  await page
-    .getByText("[id].tsx")
-    .first()
-    .locator("xpath=ancestor::div[contains(@class,'group')][1]")
-    .getByTitle("Stage")
-    .click();
+  const stage = page.getByRole("button", { name: "Stage [id].tsx" });
+  // Without the pointer on the row.
+  await expect(stage).toHaveCSS("opacity", "1");
+  await stage.click();
   await expect
     .poll(() => repo.git("status", "--porcelain"))
     .toBe("M  [id].tsx\n M i.tsx");

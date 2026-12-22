@@ -4,13 +4,13 @@ import type { ComponentType } from "react";
 interface NonTextPlaceholderProps {
   icon: ComponentType<{ className?: string }>;
   message: string;
-  onExpand: () => void;
+  onOpen: () => void;
 }
 
 export function NonTextPlaceholder({
   icon: Icon,
   message,
-  onExpand,
+  onOpen,
 }: NonTextPlaceholderProps) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-ctp-mantle">
@@ -18,7 +18,7 @@ export function NonTextPlaceholder({
       <p className="text-sm text-ctp-overlay1">{message}</p>
       <button
         type="button"
-        onClick={onExpand}
+        onClick={onOpen}
         className="px-3 py-1.5 text-sm rounded bg-ctp-surface0 hover:bg-ctp-surface1 text-ctp-text transition-colors flex items-center gap-1.5"
       >
         <Maximize2 className="w-3.5 h-3.5" />

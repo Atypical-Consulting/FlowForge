@@ -16,6 +16,7 @@ import {
   useGitOpsStore as useTopologyStore,
 } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
+import { useUIStore } from "../stores/domain/ui-state";
 
 const ASCII = /^[ -~]$/;
 
@@ -87,7 +88,7 @@ function useShortcut(
  * - Cmd/Ctrl+1 / Cmd/Ctrl+2: Show changes / history
  * - Cmd/Ctrl+B: Show branches
  * - Cmd/Ctrl+Shift+N: New branch
- * - Escape: Exit focus mode (if active), else pop blade
+ * - Escape: Restore the expanded diff, else exit focus mode, else pop blade
  * - Backspace: Pop blade (navigate back)
  * - Alt+Left / Alt+Right: Move the focus to the previous / next blade
  */
@@ -103,7 +104,7 @@ export function useKeyboardShortcuts() {
         throw new Error(getErrorMessage(result.error));
     },
     onSuccess: () => {
-      toast.success("Staged all changes");
+      toast.success("Staged all files");
       queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
     },
     onError: (error) => {
@@ -188,14 +189,22 @@ export function useKeyboardShortcuts() {
 
   // Escape - exit focus mode or close current blade (pop blade stack)
   useShortcut("escape", () => {
-    // Priority 1: Exit focus mode if active
+    // Priority 1: the diff of Changes goes back beside the list
+    const { stagingDiffExpanded, setStagingDiffExpanded } =
+      useUIStore.getState();
+    if (stagingDiffExpanded) {
+      setStagingDiffExpanded(false);
+      return;
+    }
+
+    // Priority 2: Exit focus mode if active
     const { layoutState, exitFocusMode } = usePreferencesStore.getState();
     if (layoutState.focusedPanel) {
       exitFocusMode();
       return;
     }
 
-    // Priority 2: Pop blade stack
+    // Priority 3: Pop blade stack
     getNavigationActor().send({ type: "POP_BLADE" });
   });
 

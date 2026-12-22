@@ -128,24 +128,3 @@ test("a blade expands to the whole width, and its parent keeps its own", async (
   await list.getByText("second commit").first().click();
   await expect.poll(width).toBe(before - 32);
 });
-
-test("the open diff follows the selection in the changes", async ({
-  app,
-  repo,
-  page,
-}) => {
-  repo.commit("base", { "a.txt": "a\n", "b.txt": "b\n" });
-  repo.write("a.txt", "a changed\n");
-  repo.write("b.txt", "b changed\n");
-  await app.open(repo);
-  const list = blade(page, "Changes");
-  await list.getByText("a.txt").first().click();
-  await page.getByRole("button", { name: "Expand diff to full view" }).click();
-  await expect(blade(page, "a.txt")).toBeVisible();
-  await list.getByText("b.txt").first().click();
-  await expect(blade(page, "b.txt")).toBeVisible();
-  await expect(blade(page, "a.txt")).toHaveCount(0);
-  await expect(
-    page.locator(".view-line", { hasText: "b changed" }),
-  ).toBeVisible();
-});

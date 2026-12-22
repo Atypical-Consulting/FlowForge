@@ -14,7 +14,9 @@ import { TagList } from "../../extensions/tags/components/TagList";
 import { BladeContainer } from "../blades/_shared";
 import { useGitOpsStore as useRepositoryStore } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
+import { useUIStore } from "../stores/domain/ui-state";
 import { CommitForm } from "./commit/CommitForm";
+import { CommitFormSlotContext } from "./commit/CommitFormSlot";
 import { ResizablePanel, ResizablePanelLayout, ResizeHandle } from "./layout";
 import { SidebarSection } from "./sidebar";
 
@@ -95,6 +97,9 @@ export function RepositoryView() {
   const localBranchCount = useRepositoryStore((s) => s.branchList.length);
   const stashCount = useRepositoryStore((s) => s.stashList.length);
   const tagCount = useRepositoryStore((s) => s.tagList.length);
+  const [commitFormSlot, setCommitFormSlot] = useState<HTMLElement | null>(
+    null,
+  );
   const [showBranchDialog, setShowBranchDialog] = useState(false);
   const [showStashDialog, setShowStashDialog] = useState(false);
   const [showTagDialog, setShowTagDialog] = useState(false);
@@ -107,10 +112,14 @@ export function RepositoryView() {
   const setPanelSizes = usePreferencesStore((s) => s.setPanelSizes);
   const setBladeWidth = usePreferencesStore((s) => s.setBladeWidth);
 
+  const isDiffExpanded = useUIStore((s) => s.stagingDiffExpanded);
+
   // The store decides the layout: apply it whenever it changes.
   const { panelSizes, focusedPanel } = layoutState;
   const sidebarHidden =
-    focusedPanel === "blades" || layoutState.hiddenPanels.includes("sidebar");
+    focusedPanel === "blades" ||
+    layoutState.hiddenPanels.includes("sidebar") ||
+    isDiffExpanded;
   useEffect(() => {
     groupRef.current?.setLayout(
       sidebarHidden ? { sidebar: 0, blades: 100 } : panelSizes,
@@ -217,11 +226,6 @@ export function RepositoryView() {
             {/* Extension-contributed sidebar panels */}
             <DynamicSidebarPanels />
           </div>
-
-          {/* Commit form at bottom of left panel */}
-          <div className="shrink-0 border-t border-ctp-surface0">
-            <CommitForm />
-          </div>
         </div>
       </ResizablePanel>
 
@@ -229,23 +233,26 @@ export function RepositoryView() {
 
       {/* Main area - Blade Container */}
       <ResizablePanel id="blades" defaultSize={80}>
-        <BladeContainer
-          isFocusMode={layoutState.focusedPanel !== null}
-          bladeWidths={layoutState.bladeWidths}
-          onBladeResize={setBladeWidth}
-          onToggleFocusMode={() => {
-            const {
-              layoutState: ls,
-              enterFocusMode,
-              exitFocusMode,
-            } = usePreferencesStore.getState();
-            if (ls.focusedPanel) {
-              exitFocusMode();
-            } else {
-              enterFocusMode("blades");
-            }
-          }}
-        />
+        <CommitForm slot={commitFormSlot} />
+        <CommitFormSlotContext.Provider value={setCommitFormSlot}>
+          <BladeContainer
+            isFocusMode={layoutState.focusedPanel !== null}
+            bladeWidths={layoutState.bladeWidths}
+            onBladeResize={setBladeWidth}
+            onToggleFocusMode={() => {
+              const {
+                layoutState: ls,
+                enterFocusMode,
+                exitFocusMode,
+              } = usePreferencesStore.getState();
+              if (ls.focusedPanel) {
+                exitFocusMode();
+              } else {
+                enterFocusMode("blades");
+              }
+            }}
+          />
+        </CommitFormSlotContext.Provider>
       </ResizablePanel>
     </ResizablePanelLayout>
   );
