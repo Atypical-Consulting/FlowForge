@@ -31,8 +31,8 @@ Configure your global Git identity used for commits:
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| External editor | Editor used to open files from the diff view: pick one from the list or enter a custom path. | _(empty)_ |
-| External terminal | Terminal used to open a shell in the repository: pick one from the list or enter a custom path. | _(empty)_ |
+| External editor | Pick one from the list or enter a custom path. Nothing uses it yet: it is kept for a future version. | _(empty)_ |
+| External terminal | Terminal used by **Open in terminal** on a recent repository of the welcome page: pick one from the list or enter a custom path. Empty, it is the one of the system. | _(empty)_ |
 
 ## Review
 
