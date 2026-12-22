@@ -55,7 +55,9 @@ export function StashItem({ stash, onApply, onPop, onDrop }: StashItemProps) {
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
         <Archive className="w-3.5 h-3.5 shrink-0 text-ctp-overlay1" />
         <div className="min-w-0">
-          <p className="truncate text-sm text-ctp-text">{parsed.description}</p>
+          <p dir="auto" className="truncate text-left text-sm text-ctp-text">
+            {parsed.description}
+          </p>
           <span className="text-xs text-ctp-overlay0">
             stash@{`{${stash.index}}`}
             {parsed.branch && (

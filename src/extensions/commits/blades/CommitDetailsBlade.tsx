@@ -70,9 +70,14 @@ export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
     <div className="h-full overflow-y-auto p-4 space-y-4">
       {/* Commit message */}
       <div>
-        <h3 className="text-base font-medium text-ctp-text">{subject}</h3>
+        <h3 dir="auto" className="text-base font-medium text-ctp-text">
+          {subject}
+        </h3>
         {body && (
-          <p className="text-sm text-ctp-subtext0 mt-2 whitespace-pre-wrap">
+          <p
+            dir="auto"
+            className="text-sm text-ctp-subtext0 mt-2 whitespace-pre-wrap"
+          >
             {body}
           </p>
         )}
