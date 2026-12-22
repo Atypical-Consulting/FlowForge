@@ -120,4 +120,15 @@ describe("CommitHistory", () => {
     await screen.findByText("commit 99");
     expect(mockCommands.getCommitHistory).toHaveBeenCalledTimes(2);
   });
+
+  it("shows no negative age for a commit dated in the future", async () => {
+    const future = new Date(2099, 0, 2).getTime();
+    historyOf([commit(1, { timestampMs: future }), commit(2)]);
+    await renderHistory();
+    await screen.findByText("commit 1");
+    expect(screen.queryByText(/-\d+m ago/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(new Date(future).toLocaleDateString()),
+    ).toBeInTheDocument();
+  });
 });
