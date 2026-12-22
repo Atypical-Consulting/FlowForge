@@ -1,4 +1,4 @@
-import { render } from "../../../core/test-utils/render";
+import { render, screen } from "../../../core/test-utils/render";
 
 const mockCommands = vi.hoisted(() => ({
   getFileDiff: vi.fn().mockResolvedValue({
@@ -60,5 +60,18 @@ describe("DiffBlade", () => {
       />,
     );
     expect(container.firstChild).not.toBeNull();
+  });
+
+  it("says why the diff cannot be loaded", async () => {
+    mockCommands.getFileDiff.mockResolvedValueOnce({
+      status: "error",
+      error: { type: "OperationFailed", message: "unreadable" },
+    });
+    render(
+      <DiffBlade
+        source={{ mode: "staging", filePath: "broken.ts", staged: false }}
+      />,
+    );
+    expect(await screen.findByText("unreadable")).toBeInTheDocument();
   });
 });

@@ -10,6 +10,7 @@ import { BladeContentLoading } from "../../../core/blades/_shared/BladeContentLo
 import { FileTypeIcon } from "../../../core/components/icons/FileTypeIcon";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { bladeTypeForFile } from "../../../core/lib/fileDispatch";
+import { orThrow } from "../../../core/lib/orThrow";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import { formatBytes } from "../lib/formatBytes";
 
@@ -30,13 +31,7 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
     refetch,
   } = useQuery({
     queryKey: ["repoFiles", repoPath, path],
-    queryFn: async () => {
-      const result = await commands.listRepoFiles(path);
-      if (result.status === "ok") {
-        return result.data;
-      }
-      throw new Error("Failed to load directory contents");
-    },
+    queryFn: () => orThrow(commands.listRepoFiles(path)),
     // Commits and checkouts change the tree: always re-read on mount
     staleTime: 0,
   });

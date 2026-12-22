@@ -34,6 +34,15 @@ describe("GitSettings", () => {
     );
   });
 
+  it("says why the configuration cannot be read", async () => {
+    vi.mocked(commands.getGitGlobalConfig).mockResolvedValueOnce({
+      status: "error",
+      error: { type: "OperationFailed", message: "bad line 3" },
+    });
+    render(<GitSettings />);
+    expect(await screen.findByText(/bad line 3/)).toBeInTheDocument();
+  });
+
   it("lets the auto-fetch interval be cleared and retyped", () => {
     render(<GitSettings />);
     fireEvent.click(screen.getByLabelText("Enable auto-fetch"));

@@ -69,7 +69,9 @@ export function GitSettings() {
         setUserEmail(result.data.userEmail ?? "");
         setDefaultBranch(result.data.defaultBranch ?? "");
       } else {
-        setConfigError("Failed to load global git configuration.");
+        setConfigError(
+          `Failed to load global git configuration: ${getErrorMessage(result.error)}`,
+        );
       }
       setConfigLoading(false);
     }

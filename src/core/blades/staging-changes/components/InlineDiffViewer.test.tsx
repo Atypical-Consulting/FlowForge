@@ -179,6 +179,8 @@ describe("InlineDiffViewer", () => {
     });
     render(<InlineDiffViewer filePath="broken.txt" staged={false} />);
     expect(await screen.findByText("Failed to load diff")).toBeInTheDocument();
+    expect(screen.getByText("unreadable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("saves the scroll position for the file on display", async () => {
