@@ -61,3 +61,25 @@ test("stages only the ticked line", async ({ app, page, repo }) => {
   await page.getByText("Stage 1 Line").click();
   await expect.poll(() => repo.git("show", ":README.md")).toBe("# Demo\ntwo");
 });
+
+// Old line 3 is replaced by new line 3: two changes with the same number.
+for (const view of ["inline", "side-by-side"]) {
+  test(`tells a deleted line from an added one, ${view}`, async ({
+    app,
+    page,
+    repo,
+  }) => {
+    repo.commit("base", { "a.txt": "a\nb\ngone\nc\nd\n" });
+    repo.write("a.txt", "a\nb\nadded\nc\nd\n");
+    await app.open(repo);
+    await openDiff(page, "a.txt");
+    if (view === "side-by-side")
+      await page.getByRole("button", { name: "Side-by-side" }).click();
+    const deleted = page.locator(".original .line-stage-checkbox");
+    await expect(deleted).toHaveCount(1);
+    await expect(page.locator(".modified .line-stage-checkbox")).toHaveCount(1);
+    await deleted.click();
+    await page.getByText("Stage 1 Line").click();
+    await expect.poll(() => repo.git("show", ":a.txt")).toBe("a\nb\nc\nd");
+  });
+}

@@ -6,17 +6,8 @@ import { prepareDiffContent } from "@/core/lib/diffContent";
 import { MONACO_COMMON_OPTIONS } from "@/core/lib/monacoConfig";
 import type { DiffHunkDetail } from "../../../../bindings";
 import "@/core/lib/monacoTheme";
+import type { LineSelection } from "../hooks/useLineStaging";
 import { StagingDiffEditor } from "./StagingDiffEditor";
-
-interface LineSelection {
-  selectedLines: Set<number>;
-  toggleLine: (lineNumber: number) => void;
-  selectRange: (toLine: number) => void;
-  clearSelection: () => void;
-  stageSelectedLines: () => void;
-  isLineStagingPending: boolean;
-  hasSelection: boolean;
-}
 
 interface StagingSource {
   filePath: string;

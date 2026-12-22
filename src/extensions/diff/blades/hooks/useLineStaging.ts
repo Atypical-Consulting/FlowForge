@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import type { DiffHunkDetail } from "../../../../bindings";
 import { commands } from "../../../../bindings";
-import { findHunkForLine, linesToRanges } from "../lib/diffUtils";
+import { changedLineIds, type LineId, selectedRanges } from "../lib/diffUtils";
 
 interface UseLineStagingOptions {
   filePath: string;
@@ -16,8 +16,8 @@ export function useLineStaging({
   hunks,
 }: UseLineStagingOptions) {
   const queryClient = useQueryClient();
-  const [selectedLines, setSelectedLines] = useState<Set<number>>(new Set());
-  const lastClickedLine = useRef<number | null>(null);
+  const [selectedLines, setSelectedLines] = useState<Set<LineId>>(new Set());
+  const lastClickedLine = useRef<LineId | null>(null);
 
   const invalidateAll = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
@@ -25,27 +25,28 @@ export function useLineStaging({
     queryClient.invalidateQueries({ queryKey: ["fileDiffHunks", filePath] });
   }, [queryClient, filePath]);
 
-  const toggleLine = useCallback((lineNumber: number) => {
+  const toggleLine = useCallback((line: LineId) => {
     setSelectedLines((prev) => {
       const next = new Set(prev);
-      if (next.has(lineNumber)) next.delete(lineNumber);
-      else next.add(lineNumber);
+      if (next.has(line)) next.delete(line);
+      else next.add(line);
       return next;
     });
-    lastClickedLine.current = lineNumber;
+    lastClickedLine.current = line;
   }, []);
 
-  const selectRange = useCallback((toLine: number) => {
-    const fromLine = lastClickedLine.current ?? toLine;
-    const start = Math.min(fromLine, toLine);
-    const end = Math.max(fromLine, toLine);
-    setSelectedLines((prev) => {
-      const next = new Set(prev);
-      for (let i = start; i <= end; i++) next.add(i);
-      return next;
-    });
-    lastClickedLine.current = toLine;
-  }, []);
+  const selectRange = useCallback(
+    (toLine: LineId) => {
+      const all = hunks.flatMap(changedLineIds);
+      const to = all.indexOf(toLine);
+      const last = lastClickedLine.current;
+      const from = last && all.includes(last) ? all.indexOf(last) : to;
+      const range = all.slice(Math.min(from, to), Math.max(from, to) + 1);
+      setSelectedLines((prev) => new Set([...prev, ...range]));
+      lastClickedLine.current = toLine;
+    },
+    [hunks],
+  );
 
   const clearSelection = useCallback(() => {
     setSelectedLines(new Set());
@@ -54,10 +55,12 @@ export function useLineStaging({
 
   const stageLinesMutation = useMutation({
     mutationFn: async () => {
-      const hunkIndex = findHunkForLineFromSelection(selectedLines, hunks);
-      if (hunkIndex < 0) throw new Error("No hunk found for selection");
-      const ranges = linesToRanges(selectedLines);
-      const result = await commands.stageLines(filePath, hunkIndex, ranges);
+      const hunk = findHunkForSelection(selectedLines, hunks);
+      const result = await commands.stageLines(
+        filePath,
+        hunk.index,
+        selectedRanges(hunk, selectedLines),
+      );
       if (result.status === "error") throw new Error(String(result.error));
       return result.data;
     },
@@ -69,10 +72,12 @@ export function useLineStaging({
 
   const unstageLinesMutation = useMutation({
     mutationFn: async () => {
-      const hunkIndex = findHunkForLineFromSelection(selectedLines, hunks);
-      if (hunkIndex < 0) throw new Error("No hunk found for selection");
-      const ranges = linesToRanges(selectedLines);
-      const result = await commands.unstageLines(filePath, hunkIndex, ranges);
+      const hunk = findHunkForSelection(selectedLines, hunks);
+      const result = await commands.unstageLines(
+        filePath,
+        hunk.index,
+        selectedRanges(hunk, selectedLines),
+      );
       if (result.status === "error") throw new Error(String(result.error));
       return result.data;
     },
@@ -102,11 +107,15 @@ export function useLineStaging({
   };
 }
 
-function findHunkForLineFromSelection(
-  selectedLines: Set<number>,
+export type LineSelection = ReturnType<typeof useLineStaging>;
+
+function findHunkForSelection(
+  selectedLines: Set<LineId>,
   hunks: DiffHunkDetail[],
-): number {
-  if (selectedLines.size === 0) return -1;
-  const firstLine = Math.min(...selectedLines);
-  return findHunkForLine(hunks, firstLine);
+): DiffHunkDetail {
+  const hunk = hunks.find((h) =>
+    changedLineIds(h).some((id) => selectedLines.has(id)),
+  );
+  if (!hunk) throw new Error("No hunk found for selection");
+  return hunk;
 }
