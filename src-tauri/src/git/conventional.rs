@@ -339,6 +339,24 @@ pub fn infer_commit_type(staged_files: &[FileChange]) -> TypeSuggestion {
 
     let paths: Vec<&str> = staged_files.iter().map(|f| f.path.as_str()).collect();
 
+    // CI files → Ci (before the config rule, which matches any dotfile)
+    let all_ci = paths.iter().all(|p| {
+        let lower = p.to_lowercase();
+        lower.contains(".github/workflows")
+            || lower.contains(".gitlab-ci")
+            || lower.contains("jenkinsfile")
+            || lower.contains(".circleci")
+            || lower.contains(".travis")
+    });
+
+    if all_ci {
+        return TypeSuggestion {
+            suggested_type: CommitType::Ci,
+            confidence: Confidence::High,
+            reason: "All files are CI configuration".to_string(),
+        };
+    }
+
     // Rule a: Test files → Test
     let has_test_files = paths.iter().any(|p| {
         let lower = p.to_lowercase();
@@ -453,24 +471,6 @@ pub fn infer_commit_type(staged_files: &[FileChange]) -> TypeSuggestion {
             suggested_type: CommitType::Chore,
             confidence: Confidence::Medium,
             reason: "All files are configuration files".to_string(),
-        };
-    }
-
-    // CI files → Ci
-    let all_ci = paths.iter().all(|p| {
-        let lower = p.to_lowercase();
-        lower.contains(".github/workflows")
-            || lower.contains(".gitlab-ci")
-            || lower.contains("jenkinsfile")
-            || lower.contains(".circleci")
-            || lower.contains(".travis")
-    });
-
-    if all_ci {
-        return TypeSuggestion {
-            suggested_type: CommitType::Ci,
-            confidence: Confidence::High,
-            reason: "All files are CI configuration".to_string(),
         };
     }
 
@@ -909,5 +909,25 @@ mod tests {
 
         let warning = &validate_commit_message(&format!("{subject}x")).warnings[0];
         assert!(warning.message.contains("51 characters"), "{}", warning.message);
+    }
+
+    fn suggested(paths: &[&str]) -> CommitType {
+        let files: Vec<FileChange> = paths
+            .iter()
+            .map(|path| FileChange {
+                path: path.to_string(),
+                status: crate::git::staging::FileStatus::Modified,
+                additions: None,
+                deletions: None,
+            })
+            .collect();
+        infer_commit_type(&files).suggested_type
+    }
+
+    #[test]
+    fn ci_configuration_suggests_ci() {
+        assert_eq!(suggested(&[".github/workflows/build.yml"]), CommitType::Ci);
+        assert_eq!(suggested(&[".gitlab-ci.yml"]), CommitType::Ci);
+        assert_eq!(suggested(&[".editorconfig"]), CommitType::Chore);
     }
 }
