@@ -112,6 +112,12 @@ fn map_transport_error(e: git2::Error) -> GitError {
     let lower = message.to_lowercase();
     match e.class() {
         git2::ErrorClass::Net => GitError::NetworkError(message),
+        // A remote that is a folder, on a disk that is not there.
+        git2::ErrorClass::Os | git2::ErrorClass::Repository
+            if e.code() == git2::ErrorCode::NotFound =>
+        {
+            GitError::NetworkError(message)
+        }
         git2::ErrorClass::Ssh => GitError::AuthenticationFailed(message),
         _ if lower.contains("auth") || lower.contains("credential") => {
             GitError::AuthenticationFailed(message)
@@ -299,6 +305,10 @@ fn push_target(repo: &git2::Repository, remote_name: &str, branch: &str) -> (Str
     }
 }
 
+fn not_up_to_date(tracking_name: &str) -> GitError {
+    GitError::PushRejected(format!("{tracking_name} has commits you do not have"))
+}
+
 fn push_with_libgit2(
     remote: &mut git2::Remote<'_>,
     refspec: &str,
@@ -338,8 +348,8 @@ fn push_with_libgit2(
 
     remote.push(&[refspec], Some(&mut opts)).map_err(|e| {
         let lower = e.message().to_lowercase();
-        if lower.contains("non-fast-forward") || lower.contains("not present locally") {
-            GitError::PushRejected(format!("{}: {}", tracking_name, e.message()))
+        if e.code() == git2::ErrorCode::NotFastForward || lower.contains("not present locally") {
+            not_up_to_date(tracking_name)
         } else {
             map_transport_error(e)
         }
@@ -347,7 +357,11 @@ fn push_with_libgit2(
 
     match rejection.lock().ok().and_then(|slot| slot.clone()) {
         None => Ok(()),
-        Some(status) => Err(GitError::PushRejected(format!("{tracking_name}: {status}"))),
+        Some(why) if why.contains("non-fast-forward") || why.contains("fetch first") => {
+            Err(not_up_to_date(tracking_name))
+        }
+        // A server hook or a protected branch: pulling would not help.
+        Some(why) => Err(GitError::OperationFailed(format!("{tracking_name} was refused: {why}"))),
     }
 }
 
@@ -904,6 +918,35 @@ mod tests {
         fx.work.config().unwrap().set_str("push.default", "upstream").unwrap();
         push_branch(&fx.work, "origin", noop_sink()).unwrap();
         assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
+    }
+
+    #[test]
+    fn a_push_the_server_did_not_expect_says_why() {
+        let fx = fixture();
+        let other = other_clone(&fx);
+        commit_file(&other, "theirs.txt", "theirs");
+        push_branch(&other, "origin", noop_sink()).unwrap();
+        commit_file(&fx.work, "ours.txt", "ours");
+
+        // Nothing was fetched since: only the server knows. libgit2 words it
+        // differently when their commit happens to be in this repository.
+        for have_their_commit in [false, true] {
+            if have_their_commit {
+                let known = "refs/remotes/origin/main";
+                let before = fx.work.refname_to_id(known).unwrap();
+                fetch_remote(&fx.work, "origin", noop_sink()).unwrap();
+                fx.work.reference(known, before, true, "").unwrap();
+            }
+            let err = push_branch(&fx.work, "origin", noop_sink()).unwrap_err();
+            assert!(
+                matches!(err, GitError::PushRejected(ref m) if m == "origin/main has commits you do not have"),
+                "{err:?}"
+            );
+        }
+
+        fs::rename(&fx.bare, fx.bare.with_extension("gone")).unwrap();
+        let err = push_branch(&fx.work, "origin", noop_sink()).unwrap_err();
+        assert!(matches!(err, GitError::NetworkError(_)), "{err:?}");
     }
 
     #[test]
