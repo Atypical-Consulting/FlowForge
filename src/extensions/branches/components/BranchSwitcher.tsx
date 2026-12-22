@@ -162,9 +162,16 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
     [onSelectBranch, closePanels],
   );
 
+  const handleSearch = useCallback((query: string) => {
+    setSearchQuery(query);
+    // The old index points at another branch (or none) in the new list.
+    setHighlightedIndex(query ? 0 : -1);
+  }, []);
+
   const handleToggleRemote = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     setIncludeRemote((prev) => !prev);
+    setHighlightedIndex(-1);
   }, []);
 
   return (
@@ -216,7 +223,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
           >
             <SwitcherSearch
               value={searchQuery}
-              onChange={setSearchQuery}
+              onChange={handleSearch}
               inputRef={searchRef}
             />
 

@@ -115,4 +115,15 @@ describe("BranchSwitcher keyboard use", () => {
     fireEvent.keyDown(filter, { key: "Escape" });
     expect(screen.getByLabelText("Branch: main")).toHaveFocus();
   });
+
+  it("lets Enter pick the first match after typing a filter", async () => {
+    const onSelect = await open();
+    const filter = screen.getByPlaceholderText("Filter branches...");
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(filter, { key: "ArrowDown" });
+
+    fireEvent.change(filter, { target: { value: "beta" } });
+    fireEvent.keyDown(filter, { key: "Enter" });
+
+    expect(onSelect).toHaveBeenCalledWith("beta", false);
+  });
 });
