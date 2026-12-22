@@ -70,10 +70,12 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     gitHookBus.emitDid(operation);
     return true;
   } catch (error) {
-    toast.error(formatSyncException(operation, error), {
-      label: "Retry",
-      onClick: () => void runSync(operation),
-    });
+    toast.error(
+      formatSyncException(operation, error),
+      isSameRepository()
+        ? { label: "Retry", onClick: () => void runSync(operation) }
+        : undefined,
+    );
     return false;
   } finally {
     running = null;

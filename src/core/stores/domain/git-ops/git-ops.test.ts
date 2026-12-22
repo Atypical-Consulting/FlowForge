@@ -640,6 +640,25 @@ describe("useGitOpsStore", () => {
     },
   );
 
+  it("takes back the offer to push when another repository opens", async () => {
+    useGitOpsStore.setState({ repoStatus: { repoPath: "/a" } as never });
+    mockCommands.openRepository.mockResolvedValue(ok({ repoPath: "/b" }));
+    const onClick = vi.fn();
+    useToastStore.setState({ toasts: [] });
+    const { addToast } = useToastStore.getState();
+    addToast({ type: "success", message: "Committed" });
+    addToast({
+      type: "success",
+      message: "Committed",
+      action: { label: "Push now", onClick },
+    });
+
+    await useGitOpsStore.getState().openRepository("/b");
+
+    expect(useToastStore.getState().toasts).toHaveLength(1);
+    expect(useToastStore.getState().toasts[0].action).toBeUndefined();
+  });
+
   describe("Undo slice", () => {
     it("says why an undo failed", async () => {
       useGitOpsStore.setState({

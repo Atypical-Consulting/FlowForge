@@ -2,7 +2,7 @@ import type { StateCreator } from "zustand";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { confirm } from "@/framework/stores/confirm";
 import { resetAllStores } from "@/framework/stores/registry";
-import { toast } from "@/framework/stores/toast";
+import { toast, useToastStore } from "@/framework/stores/toast";
 import type { RepoStatus } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
@@ -47,6 +47,17 @@ async function mayLeaveRepository(): Promise<boolean> {
   });
 }
 
+/**
+ * Nothing of the repository being left may survive: selections, lists, open
+ * blades, or a "Push now" that would push the next repository.
+ */
+function forgetRepository() {
+  resetAllStores();
+  useToastStore.setState(({ toasts }) => ({
+    toasts: toasts.filter((t) => !t.action),
+  }));
+}
+
 /** Back to the root blade; the user has already agreed to lose the others. */
 function resetNavigation() {
   const navigation = getNavigationActor();
@@ -80,9 +91,7 @@ export const createRepositorySlice: StateCreator<
         const previousPath = get().repoStatus?.repoPath;
         const isSwitch =
           !!previousPath && previousPath !== result.data.repoPath;
-        // Nothing of the previous repository may survive: selections, lists,
-        // open blades, cached history.
-        if (isSwitch) resetAllStores();
+        if (isSwitch) forgetRepository();
         set(
           { repoStatus: result.data, repoIsLoading: false },
           undefined,
@@ -171,8 +180,7 @@ export const createRepositorySlice: StateCreator<
       console.error("Failed to close repository:", e);
       toast.error("Failed to close repository");
     }
-    // Atomically reset all registered stores (gitOps, uiState, blade stores)
-    resetAllStores();
+    forgetRepository();
     resetNavigation();
   },
 

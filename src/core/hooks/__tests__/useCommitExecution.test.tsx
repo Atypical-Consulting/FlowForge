@@ -81,6 +81,8 @@ describe("useCommitExecution", () => {
 
     expect(mocks.createCommit).toHaveBeenCalled();
     expect(mocks.pushToRemote).not.toHaveBeenCalled();
+    // Nor offer to
+    expect(useToastStore.getState().toasts[0].action).toBeUndefined();
   });
 
   it("creates one commit when submitted twice in a row", async () => {

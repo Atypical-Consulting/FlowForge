@@ -84,3 +84,17 @@ it("does not push another repository opened while reading the remotes", async ()
   expect(await runSync("push")).toBe(false);
   expect(mocks.pushToRemote).not.toHaveBeenCalled();
 });
+
+it("offers to retry a crashed push only in the repository it was for", async () => {
+  configure("origin", "origin");
+  mocks.pushToRemote.mockRejectedValue(new Error("lost"));
+  await runSync("push");
+  expect(useToastStore.getState().toasts.at(-1)?.action?.label).toBe("Retry");
+
+  mocks.pushToRemote.mockImplementation(async () => {
+    useGitOpsStore.setState({ repoStatus: { repoPath: "/c" } as never });
+    throw new Error("lost");
+  });
+  await runSync("push");
+  expect(useToastStore.getState().toasts.at(-1)?.action).toBeUndefined();
+});

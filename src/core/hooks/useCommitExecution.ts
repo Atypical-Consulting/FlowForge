@@ -42,6 +42,7 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
     }: {
       message: string;
       amend: boolean;
+      isSameRepository: () => boolean;
     }) => {
       // The binding resolves with an error status instead of rejecting.
       const result = await commands.createCommit(message, amend);
@@ -50,7 +51,7 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
       }
       return result.data;
     },
-    onSuccess: (_data, { message: commitMessage }) => {
+    onSuccess: (_data, { message: commitMessage, isSameRepository }) => {
       queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
       queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
       queryClient.invalidateQueries({ queryKey: ["repositoryStatus"] });
@@ -60,10 +61,12 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
         commitMessage.length > 50
           ? `${commitMessage.slice(0, 50)}...`
           : commitMessage;
-      toast.success(`Committed: ${shortMessage}`, {
-        label: "Push now",
-        onClick: () => void push(),
-      });
+      toast.success(
+        `Committed: ${shortMessage}`,
+        isSameRepository()
+          ? { label: "Push now", onClick: () => void push() }
+          : undefined,
+      );
       options?.onCommitSuccess?.(commitMessage);
     },
     onError: (error) => {
@@ -79,6 +82,7 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
   const commit = async (message: string, amend = false): Promise<boolean> => {
     if (inFlight.current) return false;
     inFlight.current = true;
+    const isSameRepository = trackRepository(useGitOpsStore.getState);
     try {
       const willResult = await gitHookBus.emitWill("commit", {
         commitMessage: message,
@@ -87,7 +91,7 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
         toast.warning(willResult.reason ?? "Commit cancelled by extension");
         return false;
       }
-      await commitMutation.mutateAsync({ message, amend });
+      await commitMutation.mutateAsync({ message, amend, isSameRepository });
       return true;
     } catch {
       return false; // surfaced by the onError toast
