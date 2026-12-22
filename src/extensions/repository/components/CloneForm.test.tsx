@@ -1,4 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
+import { useToastStore } from "@/framework/stores/toast";
 import {
   fireEvent,
   render,
@@ -71,5 +72,22 @@ describe("CloneForm", () => {
     render(<CloneForm />);
     typeUrl("not/an address");
     expect(screen.getByRole("button", { name: "Clone" })).toBeDisabled();
+  });
+
+  it("explains a failed clone in a sentence", async () => {
+    mockCommands.cloneRepository.mockResolvedValue({
+      status: "error",
+      error: { type: "PathExists", message: "/home/me/repo/app" },
+    });
+    render(<CloneForm />);
+    typeUrl("https://example.test/team/app.git");
+    await screen.findByDisplayValue("/home/me/repo/app");
+    fireEvent.click(screen.getByRole("button", { name: "Clone" }));
+
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts[0]?.message).toBe(
+        "Clone failed: Path '/home/me/repo/app' already exists",
+      ),
+    );
   });
 });

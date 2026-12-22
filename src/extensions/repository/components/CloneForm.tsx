@@ -12,6 +12,7 @@ import {
 } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
 import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
+import { getErrorMessage } from "../../../core/lib/errors";
 import {
   useGitOpsStore as useCloneStore,
   useGitOpsStore as useRepositoryStore,
@@ -88,11 +89,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
 
       const result = await commands.cloneRepository(url, destination, channel);
       if (result.status === "error") {
-        throw new Error(
-          typeof result.error === "object" && "message" in result.error
-            ? String(result.error.message)
-            : "Clone failed",
-        );
+        throw new Error(getErrorMessage(result.error));
       }
       return result.data;
     },
@@ -109,8 +106,8 @@ export function CloneForm({ onCancel }: CloneFormProps) {
       }
     },
     onError: (error) => {
-      setError(String(error));
-      toast.error(`Clone failed: ${String(error)}`);
+      setError(error.message);
+      toast.error(`Clone failed: ${error.message}`);
     },
   });
 
