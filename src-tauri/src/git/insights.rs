@@ -86,6 +86,124 @@ pub struct BranchHealthInfo {
     pub is_merged: Option<bool>,
 }
 
+fn repo_insights(repo: &git2::Repository, days: u32) -> Result<RepoInsights, GitError> {
+    // Handle unborn HEAD (empty repo)
+    let head_oid = match repo.head() {
+        Ok(head) => head
+            .target()
+            .ok_or_else(|| GitError::OperationFailed("HEAD has no target".to_string()))?,
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
+            // Empty repository - return zeroed insights
+            let active_branches = count_branches(repo)?;
+            return Ok(RepoInsights {
+                total_commits: 0,
+                active_branches,
+                contributor_count: 0,
+                first_commit_ms: 0.0,
+                daily_commits: Vec::new(),
+                contributors: Vec::new(),
+            });
+        }
+        Err(e) => return Err(e.into()),
+    };
+
+    let cutoff_ts = Utc::now().timestamp() - (days as i64 * 86400);
+
+    // Single-pass revwalk from HEAD sorted by time
+    let mut revwalk = repo.revwalk()?;
+    revwalk.push(head_oid)?;
+    revwalk.set_sorting(git2::Sort::TIME)?;
+
+    let mut total: u32 = 0;
+    let mut earliest_ts: i64 = i64::MAX;
+    let mut daily: HashMap<String, u32> = HashMap::new();
+    // email -> (name, count, first_ts, last_ts)
+    let mut authors: HashMap<String, (String, u32, i64, i64)> = HashMap::new();
+
+    for oid_result in revwalk {
+        let oid = oid_result?;
+        let commit = repo.find_commit(oid)?;
+        let ts = commit.time().seconds();
+
+        if ts < cutoff_ts {
+            break; // Commits are time-sorted, so we can stop early
+        }
+
+        total += 1;
+
+        if ts < earliest_ts {
+            earliest_ts = ts;
+        }
+
+        // Bucket by date
+        let date_str = chrono::DateTime::from_timestamp(ts, 0)
+            .map(|dt| dt.format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        *daily.entry(date_str).or_insert(0) += 1;
+
+        // Aggregate author stats
+        let author = commit.author();
+        let name = decode(author.name_bytes());
+        let email = decode(author.email_bytes());
+
+        authors
+            .entry(email.clone())
+            .and_modify(|(_, count, first, last)| {
+                *count += 1;
+                if ts < *first {
+                    *first = ts;
+                }
+                if ts > *last {
+                    *last = ts;
+                }
+            })
+            .or_insert((name, 1, ts, ts));
+    }
+
+    // Count active branches
+    let active_branches = count_branches(repo)?;
+
+    // Convert daily map to sorted vec
+    let mut daily_commits: Vec<DailyCommitCount> = daily
+        .into_iter()
+        .map(|(date, count)| DailyCommitCount { date, count })
+        .collect();
+    daily_commits.sort_by(|a, b| a.date.cmp(&b.date));
+
+    // Convert authors map to sorted vec
+    let mut contributors: Vec<ContributorStats> = authors
+        .into_iter()
+        .map(|(email, (name, commit_count, first_ts, last_ts))| ContributorStats {
+            name,
+            email,
+            commit_count,
+            percentage: if total > 0 {
+                (commit_count as f64 / total as f64) * 100.0
+            } else {
+                0.0
+            },
+            first_commit_ms: (first_ts as f64) * 1000.0,
+            last_commit_ms: (last_ts as f64) * 1000.0,
+        })
+        .collect();
+    contributors.sort_by_key(|b| std::cmp::Reverse(b.commit_count));
+
+    let first_commit_ms = if earliest_ts == i64::MAX {
+        0.0
+    } else {
+        (earliest_ts as f64) * 1000.0
+    };
+
+    Ok(RepoInsights {
+        total_commits: total,
+        active_branches,
+        contributor_count: contributors.len() as u32,
+        first_commit_ms,
+        daily_commits,
+        contributors,
+    })
+}
+
 /// Get aggregated repository insights for a given time period.
 #[tauri::command]
 pub async fn get_repo_insights(
@@ -100,121 +218,7 @@ pub async fn get_repo_insights(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        // Handle unborn HEAD (empty repo)
-        let head_oid = match repo.head() {
-            Ok(head) => head
-                .target()
-                .ok_or_else(|| GitError::OperationFailed("HEAD has no target".to_string()))?,
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
-                // Empty repository - return zeroed insights
-                let active_branches = count_branches(&repo)?;
-                return Ok(RepoInsights {
-                    total_commits: 0,
-                    active_branches,
-                    contributor_count: 0,
-                    first_commit_ms: 0.0,
-                    daily_commits: Vec::new(),
-                    contributors: Vec::new(),
-                });
-            }
-            Err(e) => return Err(e.into()),
-        };
-
-        let cutoff_ts = Utc::now().timestamp() - (days as i64 * 86400);
-
-        // Single-pass revwalk from HEAD sorted by time
-        let mut revwalk = repo.revwalk()?;
-        revwalk.push(head_oid)?;
-        revwalk.set_sorting(git2::Sort::TIME)?;
-
-        let mut total: u32 = 0;
-        let mut earliest_ts: i64 = i64::MAX;
-        let mut daily: HashMap<String, u32> = HashMap::new();
-        // email -> (name, count, first_ts, last_ts)
-        let mut authors: HashMap<String, (String, u32, i64, i64)> = HashMap::new();
-
-        for oid_result in revwalk {
-            let oid = oid_result?;
-            let commit = repo.find_commit(oid)?;
-            let ts = commit.time().seconds();
-
-            if ts < cutoff_ts {
-                break; // Commits are time-sorted, so we can stop early
-            }
-
-            total += 1;
-
-            if ts < earliest_ts {
-                earliest_ts = ts;
-            }
-
-            // Bucket by date
-            let date_str = chrono::DateTime::from_timestamp(ts, 0)
-                .map(|dt| dt.format("%Y-%m-%d").to_string())
-                .unwrap_or_else(|| "unknown".to_string());
-            *daily.entry(date_str).or_insert(0) += 1;
-
-            // Aggregate author stats
-            let author = commit.author();
-            let name = decode(author.name_bytes());
-            let email = decode(author.email_bytes());
-
-            authors
-                .entry(email.clone())
-                .and_modify(|(_, count, first, last)| {
-                    *count += 1;
-                    if ts < *first {
-                        *first = ts;
-                    }
-                    if ts > *last {
-                        *last = ts;
-                    }
-                })
-                .or_insert((name, 1, ts, ts));
-        }
-
-        // Count active branches
-        let active_branches = count_branches(&repo)?;
-
-        // Convert daily map to sorted vec
-        let mut daily_commits: Vec<DailyCommitCount> = daily
-            .into_iter()
-            .map(|(date, count)| DailyCommitCount { date, count })
-            .collect();
-        daily_commits.sort_by(|a, b| a.date.cmp(&b.date));
-
-        // Convert authors map to sorted vec
-        let mut contributors: Vec<ContributorStats> = authors
-            .into_iter()
-            .map(|(email, (name, commit_count, first_ts, last_ts))| ContributorStats {
-                name,
-                email,
-                commit_count,
-                percentage: if total > 0 {
-                    (commit_count as f64 / total as f64) * 100.0
-                } else {
-                    0.0
-                },
-                first_commit_ms: (first_ts as f64) * 1000.0,
-                last_commit_ms: (last_ts as f64) * 1000.0,
-            })
-            .collect();
-        contributors.sort_by_key(|b| std::cmp::Reverse(b.commit_count));
-
-        let first_commit_ms = if earliest_ts == i64::MAX {
-            0.0
-        } else {
-            (earliest_ts as f64) * 1000.0
-        };
-
-        Ok(RepoInsights {
-            total_commits: total,
-            active_branches,
-            contributor_count: contributors.len() as u32,
-            first_commit_ms,
-            daily_commits,
-            contributors,
-        })
+        repo_insights(&repo, days)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -330,8 +334,36 @@ pub async fn get_branch_health(
 fn count_branches(repo: &git2::Repository) -> Result<u32, GitError> {
     let mut count: u32 = 0;
     for branch_result in repo.branches(None)? {
-        let _ = branch_result?;
-        count += 1;
+        // "origin/HEAD" is an alias, not a branch of its own.
+        if !branch_result?.0.name_bytes()?.ends_with(b"/HEAD") {
+            count += 1;
+        }
     }
     Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gitflow::test_support::{init_repo};
+
+    /// Empty commit on HEAD at `time` (seconds, offset in minutes).
+    fn commit_at(repo: &git2::Repository, time: git2::Time) {
+        let sig = git2::Signature::new("Ann", "ann@x", &time).unwrap();
+        let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let tree = repo.find_tree(repo.index().unwrap().write_tree().unwrap()).unwrap();
+        let parents: Vec<_> = parent.iter().collect();
+        repo.commit(Some("HEAD"), &sig, &sig, "c", &tree, &parents).unwrap();
+    }
+
+    #[test]
+    fn remote_head_alias_is_not_counted_as_a_branch() {
+        let (_dir, repo) = init_repo();
+        let tip = repo.head().unwrap().target().unwrap();
+        repo.reference("refs/remotes/origin/main", tip, true, "").unwrap();
+        repo.reference_symbolic("refs/remotes/origin/HEAD", "refs/remotes/origin/main", true, "")
+            .unwrap();
+
+        assert_eq!(repo_insights(&repo, 30).unwrap().active_branches, 2);
+    }
 }
