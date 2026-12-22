@@ -4,6 +4,7 @@ import { useState } from "react";
 import { fadeInUp } from "@/framework/theme/animations";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
+import { getErrorMessage } from "../../../core/lib/errors";
 
 interface GitInitFallbackBannerProps {
   path: string;
@@ -27,7 +28,7 @@ export function GitInitFallbackBanner({
     try {
       const result = await commands.gitInit(path, "main");
       if (result.status === "error") {
-        setError(String(result.error));
+        setError(getErrorMessage(result.error));
         return;
       }
       onComplete(path);
