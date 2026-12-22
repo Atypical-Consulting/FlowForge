@@ -114,4 +114,23 @@ describe("CommitForm message", () => {
     fireEvent.click(amendBox());
     expect(box()).toHaveValue("my draft");
   });
+
+  it("leaves amend when another branch is checked out", async () => {
+    // The last commit is not the one whose message was loaded any more.
+    type("my draft");
+    fireEvent.click(amendBox());
+    await waitFor(() =>
+      expect(useConfirmStore.getState().pending).not.toBeNull(),
+    );
+    await act(async () => useConfirmStore.getState().settle(true));
+    await waitFor(() => expect(box()).toHaveValue("last commit"));
+
+    act(() =>
+      useGitOpsStore.setState({
+        repoStatus: createRepoStatus({ branchName: "other" }),
+      }),
+    );
+    expect(amendBox()).not.toBeChecked();
+    expect(box()).toHaveValue("my draft");
+  });
 });

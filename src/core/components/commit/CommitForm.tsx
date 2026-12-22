@@ -102,6 +102,14 @@ export function CommitForm() {
       hasContent: message.trim().length > 0,
     });
 
+  // On another branch "the last commit" is not the one that was loaded.
+  const headKey =
+    repoStatus && `${repoStatus.repoPath}\n${repoStatus.branchName}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: headKey is the trigger
+  useEffect(() => {
+    if (amendPrefill.amend) toggleAmend(false);
+  }, [headKey]);
+
   // Listen for toggle-amend event from keyboard shortcut
   useEffect(() => {
     const handleToggleAmend = () => {
