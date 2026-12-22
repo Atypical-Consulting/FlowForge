@@ -55,28 +55,12 @@ export function Header() {
   const [stashConfirmTarget, setStashConfirmTarget] =
     useState<StashConfirmTarget | null>(null);
 
-  // Repo switching: open new repo atomically, restore last branch, show toast
+  // Repo switching: open new repo atomically, show toast
   const handleRepoSwitch = useCallback(
     async (path: string) => {
       try {
-        if (status) {
-          await navigationStore.setNavLastActiveBranch(
-            status.repoPath,
-            status.branchName,
-          );
-        }
-
         await openRepository(path);
         await addRecentRepo(path);
-
-        const lastBranch = navigationStore.getNavLastActiveBranch(path);
-        if (lastBranch) {
-          try {
-            await checkoutBranch(lastBranch);
-          } catch {
-            // Branch may have been deleted -- stay on current
-          }
-        }
 
         await Promise.all([
           loadBranches(),
@@ -94,11 +78,8 @@ export function Header() {
       }
     },
     [
-      status,
-      navigationStore,
       openRepository,
       addRecentRepo,
-      checkoutBranch,
       loadBranches,
       loadStashes,
       loadTags,

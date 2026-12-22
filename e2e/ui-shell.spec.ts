@@ -130,3 +130,26 @@ test("the header stays usable in a narrow window", async ({
   await page.getByRole("button", { name: "More actions" }).click();
   await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 });
 });
+
+test("switching repository keeps the branch that is checked out there", async ({
+  app,
+  repo,
+  createRepo,
+  page,
+}) => {
+  const other = createRepo("other");
+  other.commit("feat: other", { "a.txt": "a\n" });
+  await app.open(repo);
+
+  app.dialogAnswers.push(other.path);
+  await page.keyboard.press("ControlOrMeta+o");
+  await expect(page.getByLabel("Repository: other")).toBeVisible();
+
+  // Another branch was checked out in the meantime, outside the app.
+  repo.git("checkout", "-q", "-b", "side");
+  app.dialogAnswers.push(repo.path);
+  await page.keyboard.press("ControlOrMeta+o");
+  await expect(page.getByText("Switched to repo")).toBeVisible();
+  await expect(page.getByLabel("Branch: side")).toBeVisible();
+  expect(repo.git("branch", "--show-current").trim()).toBe("side");
+});

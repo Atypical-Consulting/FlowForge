@@ -13,7 +13,6 @@ export interface NavigationSlice {
   // Persisted state
   navPinnedRepoPaths: string[];
   navRecentBranchesPerRepo: Record<string, string[]>;
-  navLastActiveBranchPerRepo: Record<string, string>;
 
   // Actions -- panel
   toggleNavRepoDropdown: () => void;
@@ -30,11 +29,6 @@ export interface NavigationSlice {
   getNavRecentBranches: (repoPath: string) => string[];
 
   // Actions -- last active branch
-  setNavLastActiveBranch: (
-    repoPath: string,
-    branchName: string,
-  ) => Promise<void>;
-  getNavLastActiveBranch: (repoPath: string) => string | undefined;
 
   // Initialization
   initNavigation: () => Promise<void>;
@@ -50,7 +44,6 @@ export const createNavigationSlice: StateCreator<
   navBranchDropdownOpen: false,
   navPinnedRepoPaths: [],
   navRecentBranchesPerRepo: {},
-  navLastActiveBranchPerRepo: {},
 
   toggleNavRepoDropdown: () => {
     const { navRepoDropdownOpen } = get();
@@ -139,27 +132,6 @@ export const createNavigationSlice: StateCreator<
     return get().navRecentBranchesPerRepo[repoPath] || [];
   },
 
-  setNavLastActiveBranch: async (repoPath: string, branchName: string) => {
-    const { navLastActiveBranchPerRepo } = get();
-    const newMap = { ...navLastActiveBranchPerRepo, [repoPath]: branchName };
-    try {
-      const store = await getStore();
-      await store.set("nav-last-active-branch", newMap);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist last active branch:", e);
-    }
-    set(
-      { navLastActiveBranchPerRepo: newMap },
-      false,
-      "preferences:nav/setLastActiveBranch",
-    );
-  },
-
-  getNavLastActiveBranch: (repoPath: string) => {
-    return get().navLastActiveBranchPerRepo[repoPath];
-  },
-
   initNavigation: async () => {
     try {
       const store = await getStore();
@@ -168,14 +140,10 @@ export const createNavigationSlice: StateCreator<
       const navRecentBranchesPerRepo =
         (await store.get<Record<string, string[]>>("nav-recent-branches")) ||
         {};
-      const navLastActiveBranchPerRepo =
-        (await store.get<Record<string, string>>("nav-last-active-branch")) ||
-        {};
       set(
         {
           navPinnedRepoPaths,
           navRecentBranchesPerRepo,
-          navLastActiveBranchPerRepo,
         },
         false,
         "preferences:nav/init",
