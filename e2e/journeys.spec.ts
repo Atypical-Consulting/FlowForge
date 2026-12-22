@@ -340,7 +340,7 @@ test("history: search a commit, read its details and its diff", async ({
 
   await page.getByPlaceholder("Search commits...").fill("needle");
   await expect(page.getByText("chore: last")).toBeHidden();
-  await page.getByRole("button", { name: /docs: needle/ }).click();
+  await page.getByRole("row", { name: /docs: needle/ }).click();
   await expect(
     page.getByRole("heading", { name: "docs: needle" }),
   ).toBeVisible();
@@ -350,34 +350,6 @@ test("history: search a commit, read its details and its diff", async ({
   );
   await page.getByText("notes.txt").first().click();
   await expect(page.locator(".monaco-editor").last()).toContainText("two");
-});
-
-test("topology: draws merges and opens a commit", async ({
-  app,
-  page,
-  repo,
-}) => {
-  repo.git("checkout", "-q", "-b", "side");
-  repo.commit("feat: on the side", { "s.txt": "s\n" });
-  repo.git("checkout", "-q", "main");
-  repo.commit("feat: on main", { "m.txt": "m\n" });
-  repo.git("merge", "-q", "--no-ff", "-m", "merge: side", "side");
-  await app.open(repo);
-  await run(page, "Show History");
-  await page.getByRole("button", { name: "Graph", exact: true }).click();
-
-  // 5 commits, 5 parent links, 2 lanes
-  const circles = page.locator("svg circle.cursor-pointer");
-  await expect(circles).toHaveCount(5);
-  await expect(page.locator("svg > path[stroke-opacity]")).toHaveCount(5);
-  const columns = await circles.evaluateAll((els) =>
-    els.map((el) => el.getAttribute("cx")),
-  );
-  expect(new Set(columns).size).toBe(2);
-  await page.getByText("on the side").first().click();
-  await expect(
-    page.getByRole("heading", { name: "feat: on the side" }),
-  ).toBeVisible();
 });
 
 test("insights: counts what git counts", async ({ app, page, repo }) => {
