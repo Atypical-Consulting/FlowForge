@@ -263,3 +263,42 @@ test("side by side takes the room it needs", async ({ app, page, repo }) => {
   ).toBeVisible();
   await expect(page.locator(".monaco-diff-editor.side-by-side")).toBeVisible();
 });
+
+test("the focus goes from file to file, and stays in the list", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.commit("base", { "a.txt": "a\n", "b.txt": "b\n" });
+  for (const f of ["a", "b"]) repo.write(`${f}.txt`, `${f}${f}\n`);
+  await app.open(repo);
+  const row = (name: string) => page.getByRole("button", { name, exact: true });
+  await row("a.txt").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(row("b.txt")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() => repo.git("diff", "--cached", "--name-only"))
+    .toBe("b.txt");
+  await expect(row("b.txt")).toHaveAttribute("aria-current", "true");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => !!document.activeElement?.closest('[aria-label="Changed files"]'),
+      ),
+    )
+    .toBe(true);
+});
+
+test("the command palette opens from within the diff", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.write("README.md", "# Demo\none\n");
+  await app.open(repo);
+  await page.locator(".modified .view-line", { hasText: "one" }).click();
+  const mac = test.info().project.use.userAgent?.includes("Mac");
+  await page.keyboard.press(mac ? "Meta+k" : "Control+k");
+  await expect(page.getByLabel("Search commands")).toBeFocused();
+});

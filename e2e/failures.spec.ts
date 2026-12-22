@@ -160,7 +160,7 @@ const showDiff = async (app: App) => {
 };
 const fullDiff = async (app: App) => {
   await showDiff(app);
-  await press(app, "Expand diff to full view");
+  await press(app, "Expand diff");
 };
 const conflictFile = async ({ page }: App, name: RegExp) =>
   page
@@ -220,14 +220,17 @@ const table: Record<string, Row> = {
     setup: changed,
     act: async (app) => {
       await app.page.getByText("README.md").first().hover();
-      await app.page.getByTitle("Stage", { exact: true }).first().click();
+      await app.page.getByTitle("Stage file", { exact: true }).first().click();
     },
   },
   unstage_files: {
     setup: staged,
     act: async (app) => {
       await app.page.getByText("README.md").first().hover();
-      await app.page.getByTitle("Unstage", { exact: true }).first().click();
+      await app.page
+        .getByTitle("Unstage file", { exact: true })
+        .first()
+        .click();
     },
   },
   stage_all: { setup: changed, act: (app) => run(app, "Stage All") },
@@ -237,14 +240,14 @@ const table: Record<string, Row> = {
     setup: changed,
     act: async (app) => {
       await fullDiff(app);
-      await app.page.getByText("Stage Hunk").first().click();
+      await app.page.getByText("Stage hunk").first().click();
     },
   },
   unstage_hunks: {
     setup: staged,
     act: async (app) => {
       await fullDiff(app);
-      await app.page.getByText("Unstage Hunk").first().click();
+      await app.page.getByText("Unstage hunk").first().click();
     },
   },
   create_commit: {

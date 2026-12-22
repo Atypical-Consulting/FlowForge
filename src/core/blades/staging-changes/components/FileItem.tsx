@@ -47,11 +47,15 @@ export function FileItem({
     stagingSelectedFile?.path === file.path &&
     stagingSelectedSection === section;
   const itemRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLButtonElement>(null);
 
   // Scroll into view when programmatically selected (keyboard navigation)
   useEffect(() => {
     if (isSelected) {
       itemRef.current?.scrollIntoView({ block: "nearest" });
+      // From row to row, the focus goes along.
+      if (document.activeElement?.hasAttribute("data-file-row"))
+        nameRef.current?.focus({ preventScroll: true });
     }
   }, [isSelected]);
 
@@ -139,7 +143,10 @@ export function FileItem({
       </div>
       {/* For the keyboard and screen readers; a click bubbles to the row. */}
       <button
+        ref={nameRef}
         type="button"
+        data-file-row
+        onFocus={handleSelect}
         aria-current={isSelected}
         className="min-w-0 flex-1 truncate text-left text-sm text-ctp-text cursor-pointer"
       >

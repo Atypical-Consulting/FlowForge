@@ -13,13 +13,14 @@ interface UseStagingKeyboardOptions {
 }
 
 /**
+ * On the name of a file, Enter and Space are for that file, as in the list.
  * Folder rows and buttons handle Enter and Space themselves. The library's
  * `enableOnFormTags` filter covers neither, so without this check activating
  * one would also open or stage the selected file.
  */
 function isOnButton(e: KeyboardEvent): boolean {
   const focused = (e.target ?? document.activeElement) as Element | null;
-  return !!focused?.closest('button, [role="button"]');
+  return !!focused?.closest('button:not([data-file-row]), [role="button"]');
 }
 
 export function useStagingKeyboard({

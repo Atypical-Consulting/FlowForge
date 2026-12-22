@@ -79,6 +79,13 @@ export function StagingChangesBlade() {
     [allFiles, selectedFile?.path, selectedSection],
   );
 
+  // The row with the focus may have left with its file: stay in the list.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: allFiles is the trigger
+  useEffect(() => {
+    if (fileListFocused && document.activeElement === document.body)
+      fileListRef.current?.focus();
+  }, [allFiles, fileListFocused]);
+
   const toggleExpanded = () => setExpanded(!isExpanded);
   // Another blade takes the place of the diff, and so does another view.
   const isDiffShown = !child;
