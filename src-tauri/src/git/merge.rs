@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use tauri::State;
 
 use crate::git::branch::{changed_paths, checkout_tree_safe, ensure_no_operation_in_progress};
+use crate::git::cli::{commit_with_git, signs_commits};
 use crate::git::commit::conflicted_paths;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
@@ -267,14 +268,21 @@ pub(crate) fn merge_branch_in_repo(
     let tree_oid = index.write_tree()?;
     let tree = repo.find_tree(tree_oid)?;
 
-    let merge_commit_oid = repo.commit(
-        Some("HEAD"),
-        &sig,
-        &sig,
-        &subject,
-        &tree,
-        &[&head_commit, &source_commit],
-    )?;
+    let merge_commit_oid = if signs_commits(repo) {
+        // The hooks of `git commit` are not for a merge without conflicts.
+        commit_with_git(repo, &subject, None, &["--no-verify"]).inspect_err(|_| {
+            let _ = abort_merge_in_repo(repo);
+        })?
+    } else {
+        repo.commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            &subject,
+            &tree,
+            &[&head_commit, &source_commit],
+        )?
+    };
 
     // Clean up merge state
     repo.cleanup_state()?;

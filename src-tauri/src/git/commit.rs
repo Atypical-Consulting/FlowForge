@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
+use crate::git::cli::{commit_needs_git, commit_with_git};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -328,7 +329,20 @@ pub(crate) fn create_commit_in_repo(
         return Err(GitError::NoStagedChanges);
     }
 
-    let oid = if amend {
+    // A picked commit still belongs to whoever wrote it.
+    let picked = match pending {
+        PendingOperation::CherryPick => {
+            Some(repo.revparse_single("CHERRY_PICK_HEAD")?.peel_to_commit()?)
+        }
+        PendingOperation::RebaseStep => Some(repo.revparse_single("REBASE_HEAD")?.peel_to_commit()?),
+        _ => None,
+    };
+    let picked_author = picked.as_ref().map(|commit| commit.author());
+
+    let oid = if commit_needs_git(repo) {
+        let options: &[&str] = if amend { &["--amend"] } else { &[] };
+        commit_with_git(repo, message, picked_author.as_ref(), options)?
+    } else if amend {
         // Like git, amending changes the committer but keeps the author.
         let head = repo.head()?.peel_to_commit()?;
         head.amend(Some("HEAD"), None, Some(&sig), None, Some(message), Some(&tree))?
@@ -344,18 +358,8 @@ pub(crate) fn create_commit_in_repo(
                     }
                 }
                 let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
-                // A picked commit still belongs to whoever wrote it.
-                let picked = match pending {
-                    PendingOperation::CherryPick => {
-                        Some(repo.revparse_single("CHERRY_PICK_HEAD")?.peel_to_commit()?)
-                    }
-                    PendingOperation::RebaseStep => {
-                        Some(repo.revparse_single("REBASE_HEAD")?.peel_to_commit()?)
-                    }
-                    _ => None,
-                };
-                let author = picked.as_ref().map_or_else(|| sig.clone(), |c| c.author().to_owned());
-                repo.commit(Some("HEAD"), &author, &sig, message, &tree, &parent_refs)?
+                let author = picked_author.as_ref().unwrap_or(&sig);
+                repo.commit(Some("HEAD"), author, &sig, message, &tree, &parent_refs)?
             }
             Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
                 // First commit - no parent
@@ -803,6 +807,78 @@ mod tests {
         assert_eq!(repo.state(), git2::RepositoryState::Clean);
         let head = repo.head().unwrap().peel_to_commit().unwrap();
         assert_eq!((head.message().unwrap().trim(), head.parent_id(0).unwrap()), ("second", find_commit(&repo, &info).id()));
+    }
+
+    #[cfg(unix)]
+    fn install_script(path: &std::path::Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_hooks_are_run_and_obeyed() {
+        let (_dir, repo) = init_repo();
+        let hooks = repo.path().join("hooks");
+        let before = head_oid(&repo);
+        write_file(&repo, "a.txt", "one\n");
+        stage_file(&repo, "a.txt");
+
+        install_script(&hooks.join("pre-commit"), "echo lint failed >&2; exit 1");
+        let err = create_commit_in_repo(&repo, "work", false).unwrap_err();
+        assert!(err.to_string().ends_with("Git refused the commit: lint failed"), "{err}");
+        assert_eq!(head_oid(&repo), before);
+
+        std::fs::remove_file(hooks.join("pre-commit")).unwrap();
+        install_script(&hooks.join("commit-msg"), "echo 'Ticket: 1' >> \"$1\"");
+        let info = create_commit_in_repo(&repo, "work\n\n# 1 kept", false).unwrap();
+        let commit = find_commit(&repo, &info);
+        assert_eq!(commit.message().unwrap(), "work\n\n# 1 kept\nTicket: 1\n");
+        assert_eq!(commit.parent_ids().collect::<Vec<_>>(), [before]);
+
+        let info = create_commit_in_repo(&repo, "reworded", true).unwrap();
+        assert_eq!(find_commit(&repo, &info).parent_ids().collect::<Vec<_>>(), [before]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commits_and_merges_are_signed_when_configured() {
+        let (dir, repo) = init_repo();
+        let gpg = dir.path().join(".git/fake-gpg");
+        let mut config = repo.config().unwrap();
+        config.set_bool("commit.gpgsign", true).unwrap();
+        config.set_str("gpg.program", gpg.to_str().unwrap()).unwrap();
+        config.set_str("user.signingkey", "test").unwrap();
+        install_script(&gpg, "cat > /dev/null; echo '[GNUPG:] SIG_CREATED ' >&2; echo SIGNED");
+        let signed = |repo: &git2::Repository, oid| repo.extract_signature(&oid, None).is_ok();
+        let theirs = {
+            create_and_checkout(&repo, "topic");
+            commit_file(&repo, "t.txt", "t\n", "topic")
+        };
+        checkout(&repo, "main");
+        write_file(&repo, "a.txt", "one\n");
+        stage_file(&repo, "a.txt");
+        create_commit_in_repo(&repo, "work", false).unwrap();
+        let ours = head_oid(&repo);
+        assert!(signed(&repo, ours));
+
+        install_script(&gpg, "exit 2");
+        crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap_err();
+        assert_eq!((head_oid(&repo), repo.state()), (ours, git2::RepositoryState::Clean));
+        assert!(!dir.path().join("t.txt").exists());
+        crate::gitflow::merge::merge_no_ff(&repo, "topic", "main", "m").unwrap_err();
+        assert_eq!((head_oid(&repo), repo.state()), (ours, git2::RepositoryState::Clean));
+        assert!(!dir.path().join("t.txt").exists());
+
+        install_script(&gpg, "cat > /dev/null; echo '[GNUPG:] SIG_CREATED ' >&2; echo SIGNED");
+        crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
+        let merge = repo.head().unwrap().peel_to_commit().unwrap();
+        assert!(signed(&repo, merge.id()));
+        assert_eq!(merge.parent_ids().collect::<Vec<_>>(), [ours, theirs]);
+        assert_eq!(merge.message().unwrap().trim(), "Merge branch 'topic' into main");
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use git2::{BranchType, Oid, Repository};
 
+use crate::git::cli::{commit_with_git, signs_commits};
 use crate::git::merge::merge_into_working_tree;
 use crate::gitflow::checkout::{checkout_branch_safe, ensure_clean_working_tree};
 use crate::gitflow::error::GitflowError;
@@ -83,14 +84,22 @@ pub fn merge_no_ff(
     let tree_oid = index.write_tree()?;
     let tree = repo.find_tree(tree_oid)?;
 
-    let commit_oid = repo.commit(
-        Some("HEAD"),
-        &sig,
-        &sig,
-        message,
-        &tree,
-        &[&target, &source],
-    )?;
+    let commit_oid = if signs_commits(repo) {
+        commit_with_git(repo, message, None, &["--no-verify"]).inspect_err(|_| {
+            // As for a conflict: the tree was clean before the merge.
+            let _ = repo.cleanup_state();
+            let _ = repo.reset(target.as_object(), git2::ResetType::Hard, None);
+        })?
+    } else {
+        repo.commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            message,
+            &tree,
+            &[&target, &source],
+        )?
+    };
 
     // 9. Clean up merge state
     repo.cleanup_state()?;

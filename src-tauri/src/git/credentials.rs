@@ -4,7 +4,9 @@
 //! SSH agent, git2 credential helper, and a `git credential fill` subprocess fallback.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+
+use crate::git::cli::git_command;
 
 /// Create credential callback for git operations (push, pull, fetch, clone).
 ///
@@ -77,11 +79,8 @@ fn git_credential_fill(url: &str) -> Option<(String, String)> {
     }
     input.push('\n');
 
-    let mut child = Command::new("git")
+    let mut child = git_command()
         .args(["credential", "fill"])
-        // Never prompt on the terminal the app was started from: nobody is
-        // looking there and the operation would hang.
-        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

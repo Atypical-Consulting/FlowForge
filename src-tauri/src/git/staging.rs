@@ -539,43 +539,17 @@ fn has_external_filter(repo: &git2::Repository, path: &Path) -> bool {
 
 /// Stage files whose content must go through an external filter with git itself.
 fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let failed = |e: String| {
-        GitError::OperationFailed(format!(
-            "Staging files that use a Git filter (such as Git LFS) failed: {e}"
-        ))
-    };
-    let mut command = Command::new("git");
-    if cfg!(target_os = "macos") {
-        // An app started from the Finder does not get the shell's PATH.
-        let path = std::env::var("PATH").unwrap_or_default();
-        command.env("PATH", format!("{path}:/opt/homebrew/bin:/usr/local/bin"));
-    }
-    let mut child = command
-        .args(["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"])
-        .current_dir(repo.workdir().unwrap_or(repo.path()))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| failed(e.to_string()))?;
     let list = paths
         .iter()
         .map(|path| path.to_string_lossy())
         .collect::<Vec<_>>()
         .join("\0");
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(list.as_bytes())
-            .map_err(|e| failed(e.to_string()))?;
-    }
-    let output = child.wait_with_output().map_err(|e| failed(e.to_string()))?;
-    if !output.status.success() {
-        return Err(failed(String::from_utf8_lossy(&output.stderr).trim().to_string()));
-    }
-    Ok(())
+    let args = ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"];
+    crate::git::cli::run_git(repo, &args, &[], list.as_bytes()).map_err(|e| {
+        GitError::OperationFailed(format!(
+            "Staging files that use a Git filter (such as Git LFS) failed: {e}"
+        ))
+    })
 }
 
 /// Stage `paths` with a single write of the index.
