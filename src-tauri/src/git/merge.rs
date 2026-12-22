@@ -1,6 +1,8 @@
 use git2::BranchType;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::io::ErrorKind;
+use std::path::PathBuf;
 use tauri::State;
 
 use crate::git::commit::conflicted_paths;
@@ -298,35 +300,84 @@ pub async fn get_merge_status(state: State<'_, RepositoryState>) -> Result<Merge
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Undo a merge in progress, like `git merge --abort`.
+///
+/// Only what the merge touched goes back to HEAD. A merge may start with
+/// uncommitted edits in unrelated files, so a hard reset would destroy them.
+fn abort_merge_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+    if repo.state() != git2::RepositoryState::Merge {
+        return Err(GitError::NoMergeInProgress);
+    }
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| GitError::OperationFailed("This repository is bare".to_string()))?;
+    let head_tree = repo.head()?.peel_to_tree()?;
+    let mut index = repo.index()?;
+
+    let mut touched: std::collections::BTreeSet<PathBuf> =
+        conflicted_paths(&index)?.into_iter().map(PathBuf::from).collect();
+    let diff = repo.diff_tree_to_index(Some(&head_tree), Some(&index), None)?;
+    for delta in diff.deltas() {
+        touched.extend([delta.old_file().path(), delta.new_file().path()].into_iter().flatten().map(PathBuf::from));
+    }
+
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force().disable_pathspec_match(true).update_index(false);
+    let mut restore = false;
+    for path in &touched {
+        if head_tree.get_path(path).is_ok() {
+            checkout.path(path);
+            restore = true;
+            continue;
+        }
+        // Brought in by the merge.
+        let file = workdir.join(path);
+        match std::fs::remove_file(&file) {
+            Ok(()) => {
+                // Only succeeds on directories this leaves empty.
+                let mut dir = file.parent();
+                while let Some(parent) = dir.filter(|d| *d != workdir) {
+                    if std::fs::remove_dir(parent).is_err() {
+                        break;
+                    }
+                    dir = parent.parent();
+                }
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            // A submodule's directory stays, as with git.
+            Err(_) if file.is_dir() => {}
+            Err(e) => {
+                return Err(GitError::OperationFailed(format!(
+                    "Failed to remove {}: {e}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    // An empty path list would mean "everything".
+    if restore {
+        repo.checkout_tree(head_tree.as_object(), Some(&mut checkout))?;
+    }
+    index.read_tree(&head_tree)?;
+    index.write()?;
+
+    // Clean up merge state (MERGE_HEAD, MERGE_MSG, etc.)
+    repo.cleanup_state()?;
+    Ok(())
+}
+
 /// Abort an in-progress merge.
 #[tauri::command]
 pub async fn abort_merge(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    state
-        .with_index(move |repo| {
-            // Check if merge is in progress
-            if repo.state() != git2::RepositoryState::Merge {
-                return Err(GitError::NoMergeInProgress);
-            }
-
-            // Hard-reset to HEAD to restore both the index and working tree,
-            // discarding merge-produced staged changes and conflict-stage entries.
-            // A force checkout_head alone does not reset the index, so leftover
-            // staged/conflict entries would remain. This matches `git merge --abort`.
-            let head_commit = repo.head()?.peel_to_commit()?;
-            repo.reset(head_commit.as_object(), git2::ResetType::Hard, None)?;
-
-            // Clean up merge state (MERGE_HEAD, MERGE_MSG, etc.)
-            repo.cleanup_state()?;
-
-            Ok(())
-        })
-        .await
+    state.with_index(abort_merge_in_repo).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitflow::test_support::{checkout, commit_file, create_and_checkout, init_repo};
+    use crate::gitflow::test_support::{
+        checkout, commit_file, create_and_checkout, init_repo, read_file, write_file,
+    };
 
     /// `main` and `topic` both edit `shared.txt` (conflict) on top of a shared base.
     fn diverge_with_conflict(repo: &git2::Repository) {
@@ -452,6 +503,41 @@ mod tests {
         assert_eq!(
             merge_message_with_conflicts("Merge branch 'a' into b", &[]),
             "Merge branch 'a' into b\n"
+        );
+    }
+
+    #[test]
+    fn aborting_a_merge_keeps_unrelated_local_edits() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "notes.txt", "old\n", "notes");
+        diverge_with_conflict(&repo);
+        checkout(&repo, "topic");
+        std::fs::create_dir(dir.path().join("new")).unwrap();
+        commit_file(&repo, "new/topic.txt", "topic\n", "new file");
+        checkout(&repo, "main");
+        write_file(&repo, "notes.txt", "precious\n");
+        write_file(&repo, "untracked.txt", "mine\n");
+        assert!(merge_branch_in_repo(&repo, "topic").unwrap().has_conflicts);
+
+        abort_merge_in_repo(&repo).unwrap();
+
+        assert_eq!(read_file(&repo, "notes.txt"), "precious\n");
+        assert_eq!(read_file(&repo, "untracked.txt"), "mine\n");
+        assert_eq!(read_file(&repo, "shared.txt"), "main\n");
+        assert!(!dir.path().join("new").exists());
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
+        let status: Vec<_> = repo
+            .statuses(Some(git2::StatusOptions::new().include_untracked(true)))
+            .unwrap()
+            .iter()
+            .map(|e| (e.path().unwrap().to_string(), e.status()))
+            .collect();
+        assert_eq!(
+            status,
+            [
+                ("notes.txt".to_string(), git2::Status::WT_MODIFIED),
+                ("untracked.txt".to_string(), git2::Status::WT_NEW),
+            ]
         );
     }
 }
