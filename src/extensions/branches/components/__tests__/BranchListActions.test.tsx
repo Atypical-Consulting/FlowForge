@@ -113,24 +113,31 @@ describe("BranchList actions", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("switches to a remote branch through a local tracking branch", async () => {
-    mockCommands.checkoutRemoteBranch.mockResolvedValue({
-      status: "ok",
-      data: null,
-    });
-    await renderWith([main, originTopic]);
-    await showScope("Remote");
+  it.each(["origin", "team/fork"])(
+    "switches to a branch of the remote %s through a local one",
+    async (remote) => {
+      const remoteBranch = `${remote}/topic`;
+      await renderWith([main, { ...originTopic, name: remoteBranch }]);
+      mockCommands.checkoutRemoteBranch.mockImplementation(async () => {
+        mockCommands.listBranches.mockResolvedValue({
+          status: "ok",
+          data: [createBranchInfo({ name: "topic", isHead: true })],
+        });
+        return { status: "ok", data: null };
+      });
+      await showScope("Remote");
 
-    await click(screen.getByTitle("Switch to branch"));
+      await click(screen.getByTitle("Switch to branch"));
 
-    expect(mockCommands.checkoutRemoteBranch).toHaveBeenCalledWith(
-      "origin/topic",
-    );
-    // The visit is remembered under the branch that is now checked out.
-    expect(
-      usePreferencesStore.getState().metaRecentBranches["/repo"]?.[0].name,
-    ).toBe("topic");
-  });
+      expect(mockCommands.checkoutRemoteBranch).toHaveBeenCalledWith(
+        remoteBranch,
+      );
+      // The visit is remembered under the branch that is now checked out.
+      expect(
+        usePreferencesStore.getState().metaRecentBranches["/repo"]?.[0].name,
+      ).toBe("topic");
+    },
+  );
 
   it("says unmerged branches are kept by a clean-up, and why", async () => {
     const reason = "Branch 'topic' is not fully merged";

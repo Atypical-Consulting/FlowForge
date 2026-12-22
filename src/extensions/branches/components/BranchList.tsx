@@ -13,6 +13,7 @@ import {
   getProtectedBranches,
 } from "../../../core/lib/bulkBranchOps";
 import {
+  selectCurrentBranchName,
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useGitflowStore,
 } from "../../../core/stores/domain/git-ops";
@@ -135,10 +136,11 @@ export function BranchList({
     const success = isRemote
       ? await checkoutRemoteBranch(name)
       : await checkoutBranch(name);
-    // Switching to `origin/x` checks out the local branch `x`.
-    const branchName = isRemote ? name.replace(/^[^/]+\//, "") : name;
     if (success) {
       if (repoPath) {
+        // Switching to `origin/x` checks out the local branch `x`, but the
+        // name of a remote may contain slashes too: ask where HEAD is now.
+        const branchName = selectCurrentBranchName(useBranchStore.getState());
         await useBranchMetadataStore
           .getState()
           .recordBranchVisit(repoPath, branchName);
