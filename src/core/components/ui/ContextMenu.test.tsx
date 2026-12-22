@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useEffect, useState } from "react";
 import {
   type ContextMenuItem,
   useContextMenuRegistry,
 } from "@/framework/extension-system/contextMenuRegistry";
 import { ContextMenuPortal, clampMenuPosition } from "./ContextMenu";
+import { Dialog, DialogContent } from "./dialog";
 
 const makeItem = (
   overrides: Partial<ContextMenuItem> & { id: string },
@@ -84,6 +86,39 @@ describe("ContextMenuPortal", () => {
     press("ArrowUp");
     expect(screen.getByRole("menuitem", { name: "Second" })).toHaveFocus();
     press("Escape");
+    expect(screen.getByRole("button", { name: "row" })).toHaveFocus();
+  });
+
+  it("gives the focus back after the dialog an item opened", () => {
+    function Page() {
+      const [isOpen, setIsOpen] = useState(false);
+      useEffect(() => {
+        useContextMenuRegistry.getState().register(
+          makeItem({
+            id: "one",
+            label: "Ask",
+            execute: () => setIsOpen(true),
+          }),
+        );
+      }, []);
+      return (
+        <>
+          <button type="button">row</button>
+          <ContextMenuPortal />
+          <Dialog open={isOpen} onOpenChange={setIsOpen}>
+            <DialogContent>
+              <button type="button">Cancel</button>
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+    render(<Page />);
+    screen.getByRole("button", { name: "row" }).focus();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.getByRole("button", { name: "row" })).toHaveFocus();
   });
 
