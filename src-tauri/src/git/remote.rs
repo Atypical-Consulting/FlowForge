@@ -405,6 +405,55 @@ fn pull_source(repo: &git2::Repository, remote_name: &str, branch_name: &str) ->
         .unwrap_or_else(|| format!("refs/remotes/{}/{}", remote_name, branch_name))
 }
 
+/// Name of the branch HEAD points at when it has no commit yet.
+fn unborn_branch(repo: &git2::Repository) -> Option<String> {
+    match repo.head() {
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {}
+        _ => return None,
+    }
+    let head = repo.find_reference("HEAD").ok()?;
+    let target = head.symbolic_target().ok().flatten()?;
+    Some(target.strip_prefix("refs/heads/")?.to_string())
+}
+
+/// First pull into a repository without commits (a clone of a then empty
+/// repository, or `git init` plus a remote): there is nothing to merge, the
+/// branch simply starts at the remote one.
+fn pull_into_unborn(
+    repo: &git2::Repository,
+    remote_name: &str,
+    branch_name: &str,
+    progress: ProgressSink,
+) -> Result<SyncResult, GitError> {
+    let fetched = fetch_remote(repo, remote_name, progress)?;
+    let tracking_ref = pull_source(repo, remote_name, branch_name);
+    let tracking_name = tracking_ref.trim_start_matches("refs/remotes/");
+    let tip = repo
+        .find_reference(&tracking_ref)
+        .map_err(|_| {
+            GitError::OperationFailed(format!("No tracking branch found for {}", tracking_name))
+        })?
+        .peel_to_commit()?;
+
+    crate::git::branch::checkout_tree_safe(repo, tip.as_object())?;
+    repo.reference(
+        &format!("refs/heads/{}", branch_name),
+        tip.id(),
+        false,
+        "pull: initial pull",
+    )?;
+    Ok(SyncResult {
+        success: true,
+        message: format!("Fast-forwarded {} to {}", branch_name, tracking_name),
+        commits_transferred: count_new_commits(repo, &[tip.id()], &[])?,
+        remote: remote_name.to_string(),
+        branch: Some(branch_name.to_string()),
+        updated_refs: fetched.updated_refs,
+        up_to_date: false,
+        upstream_set: false,
+    })
+}
+
 /// Fetch from `remote_name` and merge the upstream of the current branch into
 /// it. Fast-forward merges are preferred; a clean non-fast-forward merge
 /// is left staged for the user to review and commit.
@@ -413,6 +462,9 @@ pub fn pull_branch(
     remote_name: &str,
     progress: ProgressSink,
 ) -> Result<SyncResult, GitError> {
+    if let Some(branch_name) = unborn_branch(repo) {
+        return pull_into_unborn(repo, remote_name, &branch_name, progress);
+    }
     let (branch_name, local_oid) = current_branch(repo, "pull")?;
     ensure_no_operation_in_progress(repo, "pull")?;
 
@@ -964,5 +1016,28 @@ mod tests {
         assert!(fx.work.find_reference("refs/tags/v1").is_ok());
         assert!(!result.up_to_date);
         assert_eq!(result.updated_refs, 0);
+    }
+
+    #[test]
+    fn first_pull_into_a_repository_without_commits() {
+        let fx = fixture();
+        let path = fx._dir.path().join("fresh");
+        let mut opts = git2::RepositoryInitOptions::new();
+        opts.initial_head("main");
+        let fresh = git2::Repository::init_opts(&path, &opts).unwrap();
+        fresh.remote("origin", fx.bare.to_str().unwrap()).unwrap();
+        fs::write(path.join("a.txt"), "mine").unwrap();
+
+        let err = pull_branch(&fresh, "origin", noop_sink()).unwrap_err();
+        assert!(matches!(err, GitError::CheckoutWouldOverwrite(_)), "{err:?}");
+        assert_eq!(fs::read_to_string(path.join("a.txt")).unwrap(), "mine");
+
+        fs::remove_file(path.join("a.txt")).unwrap();
+        let result = pull_branch(&fresh, "origin", noop_sink()).unwrap();
+
+        assert_eq!(result.commits_transferred, 1);
+        assert_eq!(fresh.head().unwrap().target(), fx.work.head().unwrap().target());
+        assert_eq!(fs::read_to_string(path.join("a.txt")).unwrap(), "a");
+        assert!(fresh.statuses(None).unwrap().is_empty());
     }
 }
