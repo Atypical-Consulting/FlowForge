@@ -79,7 +79,7 @@ async function signedIn(app: App, repo: Repo) {
 /** Run a command from the palette. */
 async function run(app: App, command: string) {
   await app.page.keyboard.press("ControlOrMeta+k");
-  await app.page.getByRole("combobox").fill(command);
+  await app.page.getByLabel("Search commands").fill(command);
   await app.page
     .getByRole("list", { name: "Commands" })
     .getByText(command, { exact: true })
@@ -94,8 +94,8 @@ test("shows a new pull request instead of the form", async ({
   page,
   repo,
 }) => {
-  await signedIn(app, repo);
   repo.git("checkout", "-q", "-b", "feature/add-login");
+  await signedIn(app, repo);
   app.stubs.set("github_create_pull_request", (args) => ({
     ok: { number: 7, htmlUrl: "", title: args.title, state: "open" },
   }));
@@ -199,9 +199,13 @@ test("keeps the list when the next page fails", async ({
       : page([pull(99)]);
   });
   await run(app, "View Pull Requests");
-  const retry = ui.getByRole("button", { name: /retry/i });
+  const retry = ui.getByRole("button", { name: "Retry" });
   await expect(retry).toBeVisible();
   await expect(ui.getByText("Pull 1", { exact: true })).toBeVisible();
+  // One attempt and one automatic retry, not a request loop
+  expect(
+    sent(app, "github_list_pull_requests").filter((a) => a.page === 2),
+  ).toHaveLength(2);
   broken = false;
   await retry.click();
   await expect(ui.getByText("Pull 99")).toBeVisible();
@@ -222,10 +226,11 @@ test("names the remote selector", async ({ app, page: ui, repo }) => {
   await signedIn(app, repo);
   app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
   app.stubs.set("github_list_issues", () => page([issue(1)]));
+  const selector = ui.getByRole("combobox", { name: "Repository" });
   await run(app, "View Pull Requests");
-  await expect(ui.getByRole("combobox", { name: "Repository" })).toBeVisible();
+  await expect(selector).toHaveCount(1);
   await run(app, "View Issues");
-  await expect(ui.getByRole("combobox", { name: "Repository" })).toBeVisible();
+  await expect(selector).toHaveCount(2);
   await run(app, "Create Pull Request");
   await expect(ui.getByLabel("Base branch")).toBeVisible();
 });
