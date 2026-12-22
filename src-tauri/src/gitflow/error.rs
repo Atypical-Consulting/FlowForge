@@ -91,6 +91,6 @@ impl From<GitError> for GitflowError {
 
 impl From<git2::Error> for GitflowError {
     fn from(err: git2::Error) -> Self {
-        GitflowError::Git(err.message().to_string())
+        GitflowError::Git(crate::git::error::explain(err.message()))
     }
 }
