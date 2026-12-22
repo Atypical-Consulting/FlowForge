@@ -77,9 +77,9 @@ describe("formatPullSuccess", () => {
     ).toBe("Pulled 1 commit into main");
   });
 
-  it("reports already up to date with the tracking branch", () => {
+  it("reports nothing to pull, without claiming both sides are equal", () => {
     expect(formatPullSuccess(result({ branch: "main", upToDate: true }))).toBe(
-      "Already up to date — main matches origin/main",
+      "Already up to date — nothing new on origin for main",
     );
   });
 
@@ -116,6 +116,12 @@ describe("formatFetchSuccess", () => {
   it("reports already up to date", () => {
     expect(formatFetchSuccess(result({ branch: null, upToDate: true }))).toBe(
       "Fetched origin — already up to date",
+    );
+  });
+
+  it("does not count zero commits when only tags or stale branches changed", () => {
+    expect(formatFetchSuccess(result({ branch: null }))).toBe(
+      "Fetched origin: tags updated or stale branches removed",
     );
   });
 

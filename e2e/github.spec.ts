@@ -83,7 +83,7 @@ async function run(app: App, command: string) {
   await app.page.keyboard.press(mac ? "Meta+k" : "Control+k");
   await app.page.getByLabel("Search commands").fill(command);
   await app.page
-    .getByRole("listbox", { name: "Commands" })
+    .getByLabel("Commands", { exact: true })
     .getByText(command, { exact: true })
     .click();
 }
@@ -235,4 +235,70 @@ test("names the remote selector", async ({ app, page: ui, repo }) => {
   await expect(selector).toHaveCount(2);
   await run(app, "Create Pull Request");
   await expect(ui.getByLabel("Base branch")).toBeVisible();
+});
+
+test("notices a GitHub remote added while the repository is open", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
+  repo.git("remote", "add", "mirror", "https://github.com/m/r.git");
+  // Back from the terminal
+  await ui.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await run(app, "View Pull Requests");
+  await expect(ui.getByLabel("Repository", { exact: true })).toContainText(
+    "m/r",
+  );
+});
+
+test("keeps the remaining requests up to date", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  // Wide enough for the toolbar to show the GitHub button
+  await ui.setViewportSize({ width: 2000, height: 900 });
+  await signedIn(app, repo);
+  await expect(ui.getByLabel(/4999 requests remaining/)).toBeVisible();
+  app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
+  app.stubs.set("github_check_rate_limit", () => ({
+    ok: { limit: 5000, remaining: 4998, reset: 0, used: 2 },
+  }));
+  await run(app, "View Pull Requests");
+  await expect(ui.getByLabel(/4998 requests remaining/)).toBeVisible();
+});
+
+test("does not offer a detached commit as a pull request", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.git("checkout", "-q", "--detach");
+  await signedIn(app, repo);
+  await run(app, "Create Pull Request");
+  await expect(page.getByText(/No branch is checked out/)).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText("no branch", { exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Title").fill("Anything");
+  await expect(
+    page.getByRole("main").getByRole("button", { name: "Create Pull Request" }),
+  ).toBeDisabled();
+});
+
+test("says why the pull request form could not be prepared", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.git("checkout", "-q", "-b", "feature/add-login");
+  await signedIn(app, repo);
+  app.stubs.set("github_get_branch_info_for_pr", () => ({
+    err: { type: "Internal", message: "object not found" },
+  }));
+  await run(app, "Create Pull Request");
+  await expect(page.getByRole("alert")).toContainText("object not found");
+  await expect(page.getByLabel("Title")).toHaveValue("Add login");
 });

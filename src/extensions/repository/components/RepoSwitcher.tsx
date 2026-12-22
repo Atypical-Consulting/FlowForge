@@ -169,7 +169,10 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
         aria-label={`Repository: ${currentName}`}
       >
         <FolderGit className="w-4 h-4 text-ctp-subtext0" />
-        <span className="text-sm text-ctp-subtext1 font-medium">
+        <span
+          className="max-w-60 truncate text-sm text-ctp-subtext1 font-medium"
+          title={currentName}
+        >
           {currentName}
         </span>
         <ChevronDown

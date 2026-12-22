@@ -1,5 +1,4 @@
 import { listen } from "@tauri-apps/api/event";
-import { History } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { showTopologyView } from "../../core/lib/topologyNavigation";
@@ -24,23 +23,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     coreOverride: true,
   });
 
-  // 2. Register "Show History" command
-  api.registerCommand({
-    id: "show-topology",
-    title: "Show History",
-    description:
-      "Switch to the topology view on its History tab (Ctrl/Cmd+2; Ctrl/Cmd+1 shows Changes)",
-    category: "Navigation",
-    shortcut: "mod+2",
-    icon: History,
-    keywords: ["topology", "history", "graph", "commits"],
-    action: () => {
-      showTopologyView("history");
-    },
-    enabled: () => !!useGitOpsStore.getState().repoStatus,
-  });
-
-  // 3. File watcher: auto-refresh topology when repository files change externally
+  // 2. File watcher: auto-refresh topology when repository files change externally
   const unlisten = await listen<{ paths: string[] }>(
     "repository-changed",
     () => {
@@ -52,7 +35,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   );
   api.onDispose(() => unlisten());
 
-  // 4. Apply defaultTab setting: if user prefers topology as default, switch to it
+  // 3. Apply defaultTab setting: if user prefers topology as default, switch to it
   try {
     const { Store } = await import("@tauri-apps/plugin-store");
     const store = await Store.load("settings.json");
@@ -71,6 +54,6 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 }
 
 export function onDeactivate(): void {
-  // api.cleanup() handles all unregistrations (blade, commands, disposables)
+  // api.cleanup() handles all unregistrations (blade, disposables)
   // Topology data stays in GitOpsStore (TOPO-08) -- no store cleanup needed
 }

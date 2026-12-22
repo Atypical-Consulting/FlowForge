@@ -123,6 +123,8 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
       switch (e.key) {
         case "Escape":
           e.preventDefault();
+          // Or the global shortcut closes the blade beneath as well.
+          e.stopPropagation();
           closePanels();
           triggerRef.current?.focus();
           break;
@@ -192,7 +194,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
         aria-haspopup="listbox"
         aria-label={`Branch: ${currentBranch}`}
       >
-        <GitBranch className="w-4 h-4 text-ctp-subtext0" />
+        <GitBranch className="w-4 h-4 shrink-0 text-ctp-subtext0" />
         <span
           className="text-sm text-ctp-subtext1 font-mono font-medium truncate"
           title={currentBranch || undefined}
@@ -204,7 +206,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
         )}
         <ChevronDown
           className={cn(
-            "w-3.5 h-3.5 text-ctp-overlay0 transition-all",
+            "w-3.5 h-3.5 shrink-0 text-ctp-overlay0 transition-all",
             "opacity-0 group-hover:opacity-100",
             isOpen && "opacity-100 rotate-180",
           )}

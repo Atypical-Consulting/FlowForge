@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { cn } from "@/framework/lib/utils";
 
 interface BreakingChangeSectionProps {
@@ -13,6 +14,7 @@ export function BreakingChangeSection({
   description,
   onDescriptionChange,
 }: BreakingChangeSectionProps) {
+  const id = useId();
   return (
     <div className="space-y-3">
       <label className="flex items-center gap-2 cursor-pointer">
@@ -29,10 +31,11 @@ export function BreakingChangeSection({
 
       {isBreaking && (
         <div className="pl-6 space-y-2">
-          <label className="text-sm text-ctp-overlay1">
+          <label htmlFor={id} className="text-sm text-ctp-overlay1">
             Describe the breaking change *
           </label>
           <textarea
+            id={id}
             value={description}
             onChange={(e) => onDescriptionChange(e.target.value)}
             placeholder="What breaks and how to migrate..."

@@ -116,6 +116,15 @@ describe("BranchSwitcher keyboard use", () => {
     expect(screen.getByLabelText("Branch: main")).toHaveFocus();
   });
 
+  it("keeps Escape from also reaching the global shortcuts", async () => {
+    await open();
+    const onDocument = vi.fn();
+    document.addEventListener("keydown", onDocument);
+    fireEvent.keyDown(screen.getByRole("switch"), { key: "Escape" });
+    document.removeEventListener("keydown", onDocument);
+    expect(onDocument).not.toHaveBeenCalled();
+  });
+
   it("lets Enter pick the first match after typing a filter", async () => {
     const onSelect = await open();
     const filter = screen.getByPlaceholderText("Filter branches...");

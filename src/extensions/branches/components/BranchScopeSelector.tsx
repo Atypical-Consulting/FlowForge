@@ -44,7 +44,7 @@ export function BranchScopeSelector({
             onKeyDown={(e) => handleKeyDown(e, idx)}
             tabIndex={active ? 0 : -1}
             className={cn(
-              "flex-1 text-xs font-medium rounded-sm py-1 px-2 transition-all",
+              "flex-auto min-w-0 truncate text-xs font-medium rounded-sm py-1 px-0.5 transition-all",
               active
                 ? "bg-ctp-surface1 text-ctp-text shadow-sm"
                 : "text-ctp-overlay1 hover:text-ctp-subtext0",

@@ -66,7 +66,7 @@ export function WelcomeContent() {
       if (isRepo.status === "error") {
         console.error("Could not inspect repository:", isRepo.error);
       }
-      await openRepository(path);
+      if (!(await openRepository(path))) return;
       await addRecentRepo(path);
     },
     [openRepository, addRecentRepo],
@@ -152,7 +152,7 @@ export function WelcomeContent() {
             directoryPath={pendingInitPath}
             onCancel={() => setShowInitRepo(false)}
             onComplete={async (path: string) => {
-              await openRepository(path);
+              if (!(await openRepository(path))) return;
               await addRecentRepo(path);
               setShowInitRepo(false);
               setPendingInitPath(null);
@@ -275,7 +275,7 @@ export function WelcomeContent() {
               path={pendingInitPath}
               onDismiss={() => setPendingInitPath(null)}
               onComplete={async (path) => {
-                await openRepository(path);
+                if (!(await openRepository(path))) return;
                 await addRecentRepo(path);
                 setPendingInitPath(null);
               }}

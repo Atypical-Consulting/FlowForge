@@ -1,5 +1,9 @@
 # Extension Manifest Schema
 
+::: warning Not available yet
+FlowForge only runs its built-in extensions for now. An extension found in a repository is listed in the extension manager, but its code is never loaded. This page describes the format that is read today.
+:::
+
 Extensions ship a `flowforge.extension.json` file in their root directory. The ExtensionHost discovers and parses these manifests during extension discovery.
 
 Rust source: `src-tauri/src/extensions/manifest.rs`
@@ -55,7 +59,7 @@ The `apiVersion` field must match the host's current API version (currently `"1"
 The `trustLevel` field controls what API methods the extension can call:
 
 - `"built-in"` -- Set automatically by `registerBuiltIn()` for bundled extensions. Full API access.
-- `"user-trusted"` -- User-installed extensions loaded via the asset protocol. Full API access.
+- `"user-trusted"` -- Reserved for extensions the user installed and trusts. Not used yet.
 - `"sandboxed"` -- Default for third-party extensions. Restricted to sandbox-safe methods only (future Worker isolation).
 
 When the field is omitted from the manifest JSON, it defaults to `"sandboxed"`.
@@ -103,4 +107,4 @@ The `permissions` array declares what system capabilities the extension needs. T
 
 ## Discovery
 
-Extensions are discovered from `{repoPath}/.flowforge/extensions/`. The host scans for `flowforge.extension.json` files, parses them, validates the API version, and registers them in the `discovered` state. Activation happens separately via `activateExtension()` or `activateAll()`.
+Extensions are discovered from `{repoPath}/.flowforge/extensions/`. The host scans for `flowforge.extension.json` files, parses them, validates the API version, and lists them. Only built-in extensions are activated; one from a repository is shown as not running.

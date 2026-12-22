@@ -5,7 +5,7 @@ import {
   GitCommitHorizontal,
   Loader2,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
@@ -33,6 +33,7 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
   const { addRecentRepo } = useRecentRepos();
   const navigation = useBladeNavigation();
 
+  const initialized = useRef<string | null>(null);
   const [gitignoreOpen, setGitignoreOpen] = useState(true);
   const [readmeOpen, setReadmeOpen] = useState(false);
   const [commitOpen, setCommitOpen] = useState(false);
@@ -69,13 +70,17 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
       }
 
       // Step 1: git init
-      const initResult = await commands.gitInit(
-        store.directoryPath,
-        store.defaultBranch,
-      );
-      if (initResult.status === "error") {
-        store.setInitError(getErrorMessage(initResult.error));
-        return;
+      // (not again when only the steps after it are tried again)
+      if (initialized.current !== store.directoryPath) {
+        const initResult = await commands.gitInit(
+          store.directoryPath,
+          store.defaultBranch,
+        );
+        if (initResult.status === "error") {
+          store.setInitError(getErrorMessage(initResult.error));
+          return;
+        }
+        initialized.current = store.directoryPath;
       }
 
       // Step 2: Compose the files to write
@@ -100,7 +105,13 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
       if (onComplete) {
         await onComplete(store.directoryPath);
       } else {
-        await openRepository(store.directoryPath);
+        if (!(await openRepository(store.directoryPath))) {
+          // The next steps write to the open repository, still the other one.
+          store.setInitError(
+            "The new repository is not open yet, as you stayed on the current one. Initialize again to finish.",
+          );
+          return;
+        }
         await addRecentRepo(store.directoryPath);
         // Leave the wizard, and any blade of the repository open before
         navigation.resetStack();
