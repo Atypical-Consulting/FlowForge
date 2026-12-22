@@ -40,7 +40,9 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<SceneRefs | null>(null);
   // Ref to pass the loaded ArrayBuffer to the Three.js setup effect
-  const bufferRef = useRef<ArrayBuffer | null>(null);
+  // State, not a ref: each load builds the scene again, even when React sees
+  // the start and the end of the load at once.
+  const [buffer, setBuffer] = useState<ArrayBuffer | null>(null);
   // Version counter to prevent stale async results (handles StrictMode double-invoke)
   const loadVersionRef = useRef(0);
 
@@ -119,7 +121,7 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
       }
 
       // Store the buffer for the Three.js effect to pick up
-      bufferRef.current = arrayBuffer;
+      setBuffer(arrayBuffer);
       console.log("[Viewer3dBlade] Buffer ready, setting loading=false");
       setLoading(false);
     } catch (err) {
@@ -139,17 +141,16 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
 
   // Three.js scene setup and model parsing
   useEffect(() => {
-    if (loading || fetchError || !bufferRef.current) return;
+    if (loading || fetchError || !buffer) return;
 
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
 
     let disposed = false;
-    const arrayBuffer = bufferRef.current;
     console.log(
       "[Viewer3dBlade] Three.js setup starting, buffer byteLength:",
-      arrayBuffer.byteLength,
+      buffer.byteLength,
     );
 
     // Create renderer
@@ -236,7 +237,7 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
     loader.register(avoidFetch);
     try {
       loader.parse(
-        arrayBuffer,
+        buffer,
         "",
         (gltf) => {
           if (disposed) return;
@@ -322,7 +323,7 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
       canvas.removeEventListener("webglcontextrestored", handleContextRestored);
       sceneRef.current = null;
     };
-  }, [loading, fetchError, loadModel]);
+  }, [loading, fetchError, buffer, loadModel]);
 
   // Auto-hide interaction hint
   useEffect(() => {
@@ -365,7 +366,7 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
       sceneRef.current = null;
     }
 
-    bufferRef.current = null;
+    setBuffer(null);
     loadModel();
   }, [loadModel]);
 
@@ -383,7 +384,7 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
     );
   }
 
-  if (!bufferRef.current) {
+  if (!buffer) {
     return (
       <BladeContentEmpty
         icon={Box}

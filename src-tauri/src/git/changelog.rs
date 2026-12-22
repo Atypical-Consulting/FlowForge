@@ -242,6 +242,10 @@ fn get_commits_in_range(
     from: Option<&str>,
     to: Option<&str>,
 ) -> Result<Vec<ParsedCommitInfo>, ChangelogError> {
+    let unborn = repo.head().is_err_and(|e| e.code() == git2::ErrorCode::UnbornBranch);
+    if unborn && to.is_none_or(|to| to == "HEAD") {
+        return Ok(Vec::new()); // no commits yet
+    }
     let mut revwalk = repo.revwalk()?;
 
     // Set the starting point
@@ -454,6 +458,15 @@ pub async fn generate_changelog_cmd(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_without_commits_has_an_empty_changelog() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        // What the form asks for.
+        let options = ChangelogOptions { to_ref: Some("HEAD".to_string()), ..Default::default() };
+        assert_eq!(generate_changelog(&repo, options).unwrap().commit_count, 0);
+    }
 
     #[test]
     fn test_type_order() {

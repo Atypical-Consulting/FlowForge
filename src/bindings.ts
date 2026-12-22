@@ -356,7 +356,7 @@ export const commands = {
 	/**
 	 * Stop the clone in progress; it then fails with "Clone cancelled".
 	 * 
-	 * ponytail: libgit2 offers no way to interrupt a connection attempt.
+	 * ponytail: without git, a connection attempt cannot be interrupted.
 	 */
 	cancelClone: (options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("cancel_clone", undefined, options)),
 	/**

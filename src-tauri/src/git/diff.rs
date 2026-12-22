@@ -4,9 +4,10 @@ use specta::Type;
 use std::path::Path;
 use tauri::State;
 
-use crate::git::cli::download_missing_files;
+use crate::git::cli::{download_missing_files, git_available, run_git};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
+use crate::git::staging::has_external_filter;
 
 /// Origin type of a diff line.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -161,7 +162,7 @@ pub fn extract_hunks_from_diff(
 /// path as a glob pattern, and `[id].tsx` selects `i.tsx` but not itself.
 pub(crate) fn file_diff_options(path: &str) -> Result<git2::DiffOptions, git2::Error> {
     let mut opts = git2::DiffOptions::new();
-    opts.pathspec(path)?.disable_pathspec_match(true);
+    opts.pathspec(path)?.disable_pathspec_match(true).update_index(false);
     Ok(opts)
 }
 
@@ -330,7 +331,7 @@ pub async fn get_file_diff(
             get_staged_diff(&repo, &file_path, &mut diff_opts)?
         } else {
             // Unstaged diff: index -> workdir
-            get_unstaged_diff(&repo, &file_path, &mut diff_opts)?
+            get_unstaged_diff(&repo, &file_path, &mut diff_opts, context_lines)?
         };
 
         Ok(FileDiff {
@@ -377,7 +378,7 @@ pub async fn get_file_diff_hunks(
             repo.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut diff_opts))?
         } else {
             // Unstaged diff: index -> workdir
-            repo.diff_index_to_workdir(None, Some(&mut diff_opts))?
+            workdir_diff(&repo, &file_path, &mut diff_opts, 3)?
         };
 
         let (_hunks, mut detailed_hunks, is_binary) = extract_hunks_from_diff(&diff, true)?;
@@ -444,18 +445,41 @@ fn get_staged_diff(
     Ok((old_content, new_content, hunks, false))
 }
 
+/// Changes of `path` that are not staged. What git would store for a file that
+/// goes through a filter or has another encoding is only known to git.
+fn workdir_diff<'r>(
+    repo: &'r git2::Repository,
+    path: &str,
+    diff_opts: &mut git2::DiffOptions,
+    context_lines: u32,
+) -> Result<git2::Diff<'r>, GitError> {
+    if repo.index()?.get_path(Path::new(path), 0).is_some()
+        && has_external_filter(repo, Path::new(path))
+        && git_available()
+    {
+        let context = format!("-U{context_lines}");
+        let options = ["--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
+        let args = [&["--literal-pathspecs", "diff", &context], &options[..], &["--", path]].concat();
+        let patch = run_git(repo, &args, &[("GIT_OPTIONAL_LOCKS", "0".to_string())], &[])
+            .map_err(GitError::OperationFailed)?;
+        return Ok(git2::Diff::from_buffer(&patch)?);
+    }
+    Ok(repo.diff_index_to_workdir(None, Some(diff_opts))?)
+}
+
 /// Get diff for unstaged changes (index -> workdir).
 fn get_unstaged_diff(
     repo: &git2::Repository,
     file_path: &str,
     diff_opts: &mut git2::DiffOptions,
+    context_lines: u32,
 ) -> Result<(String, String, Vec<DiffHunk>, bool), GitError> {
     diff_opts
         .include_untracked(true)
         .recurse_untracked_dirs(true)
         .show_untracked_content(true)
         .include_typechange(true);
-    let diff = repo.diff_index_to_workdir(None, Some(diff_opts))?;
+    let diff = workdir_diff(repo, file_path, diff_opts, context_lines)?;
 
     let (hunks, _detailed, is_binary) = extract_hunks_from_diff(&diff, false)?;
 
@@ -484,6 +508,10 @@ fn get_unstaged_diff(
     let conflicted = index.conflict_get(Path::new(file_path)).is_ok();
     let new_content = match file_patch(&diff, file_path)? {
         // Nor any for a conflicted file: its markers are only on disk.
+        _ if conflicted && repo.workdir().is_some_and(|dir| dir.join(file_path).is_dir()) => {
+            let commit = repo.find_submodule(file_path).ok().and_then(|sub| sub.workdir_id());
+            commit.map(submodule_text).unwrap_or_default().into_bytes()
+        }
         _ if conflicted => match std::fs::read(repo.workdir().unwrap_or(repo.path()).join(file_path)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             content => content.map_err(|e| {
@@ -821,7 +849,7 @@ mod tests {
     /// `(old, new, is_binary)` as the unstaged diff viewer gets them.
     fn unstaged(repo: &git2::Repository, path: &str) -> (String, String, bool) {
         let (old, new, _, binary) =
-            get_unstaged_diff(repo, path, &mut file_diff_options(path).unwrap()).unwrap();
+            get_unstaged_diff(repo, path, &mut file_diff_options(path).unwrap(), 3).unwrap();
         (old, new, binary)
     }
 
@@ -835,9 +863,27 @@ mod tests {
         commit_file(&repo, "a.txt", "ours\n", "ours");
         crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
 
-        let (_, new, _, _) =
-            get_unstaged_diff(&repo, "a.txt", &mut file_diff_options("a.txt").unwrap()).unwrap();
+        let (_, new, _) = unstaged(&repo, "a.txt");
         assert!(new.contains("<<<<<<<") && new.contains("theirs\n"), "{new}");
+    }
+
+    #[test]
+    fn a_file_with_a_filter_or_another_encoding_is_compared_as_git_stores_it() {
+        use crate::gitflow::test_support::{commit_filter, write_file};
+        let (_dir, repo) = init_repo();
+        commit_filter(&repo);
+        let attributes = "*.up filter=up\n*.txt working-tree-encoding=UTF-16LE\n";
+        commit_file(&repo, ".gitattributes", attributes, "utf-16");
+        // As stored: in lower case, and in UTF-8.
+        commit_file(&repo, "a.up", "one\ntwo\n", "up");
+        commit_file(&repo, "a.txt", "one\ntwo\n", "txt");
+        write_file(&repo, "a.up", "ONE\nNEW\n");
+        write_file(&repo, "a.txt", "o\0n\0e\0\n\0n\0e\0w\0\n\0");
+
+        for path in ["a.up", "a.txt"] {
+            let expected = ("one\ntwo\n".to_string(), "one\nnew\n".to_string(), false);
+            assert_eq!(unstaged(&repo, path), expected);
+        }
     }
 
     #[test]
@@ -886,6 +932,27 @@ mod tests {
             unstaged(&repo, "file"),
             ("text\n".to_string(), "gone".to_string(), false)
         );
+    }
+
+    #[test]
+    fn a_submodule_in_conflict_is_shown_as_the_commit_checked_out_in_it() {
+        let (dir, repo) = init_repo();
+        let head = repo.head().unwrap().peel_to_commit().unwrap().id();
+        let sub = git2::Repository::init(dir.path().join("sub")).unwrap();
+        let sig = repo.signature().unwrap();
+        let tree = sub.find_tree(sub.index().unwrap().write_tree().unwrap()).unwrap();
+        let checked_out = sub.commit(Some("HEAD"), &sig, &sig, "sub", &tree, &[]).unwrap();
+        std::fs::write(dir.path().join(".gitmodules"), "[submodule \"sub\"]\npath = sub\nurl = ./sub\n").unwrap();
+        let mut index = repo.index().unwrap();
+        for stage in 1..=3u16 {
+            let mut entry = crate::git::staging::index_entry("sub", head, 0o160000);
+            entry.flags = stage << 12;
+            index.add(&entry).unwrap();
+        }
+        index.write().unwrap();
+
+        let (_, new, _) = unstaged(&repo, "sub");
+        assert_eq!(new, submodule_text(checked_out));
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::git::cli::run_git;
+use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
 use crate::git::staging::has_external_filter;
 
@@ -140,14 +140,21 @@ pub(crate) fn file_statuses(
 
     let index = repo.index()?;
     let mut opts = git2::StatusOptions::new();
-    opts.include_ignored(false)
+    // Looking must not take the lock of the index, which the git of a terminal
+    // may need, nor record there a file whose name only changed case.
+    opts.update_index(false)
+        .include_ignored(false)
         .include_untracked(untracked != Untracked::No)
         .recurse_untracked_dirs(untracked == Untracked::Files);
-    let mut files: Vec<(String, Status)> = repo
-        .statuses(Some(&mut opts))?
-        .iter()
-        .map(|entry| (entry.path().unwrap_or("").to_string(), entry.status()))
-        .collect();
+    let mut files: Vec<(String, Status)> = match repo.statuses(Some(&mut opts)) {
+        Ok(statuses) => statuses
+            .iter()
+            .map(|entry| (entry.path().unwrap_or("").to_string(), entry.status()))
+            .collect(),
+        // One file that may not be read is enough for libgit2 to give up.
+        Err(e) if git_available() => git_statuses(repo, untracked).ok_or(e)?,
+        Err(e) => return Err(e.into()),
+    };
 
     let mut filtered = HashSet::new();
     let mut conflicted = HashSet::new();
@@ -186,7 +193,7 @@ pub(crate) fn file_statuses(
             }
         }
     }
-    if untracked != Untracked::No && has_nested_unignore(repo, &index) {
+    if untracked != Untracked::No && has_nested_unignore(repo, &index, &files) {
         let args = ["ls-files", "--others", "--exclude-standard", "-z"];
         let output = run_git(repo, &args, &[], &[]).unwrap_or_default();
         let known: HashSet<String> = files.iter().map(|(path, _)| path.clone()).collect();
@@ -208,14 +215,63 @@ pub(crate) fn file_statuses(
     Ok(files)
 }
 
-/// Whether a tracked `.gitignore` below the root has a `!pattern`.
-fn has_nested_unignore(repo: &git2::Repository, index: &git2::Index) -> bool {
+/// The status according to git itself.
+fn git_statuses(
+    repo: &git2::Repository,
+    untracked: Untracked,
+) -> Option<Vec<(String, git2::Status)>> {
+    use git2::Status;
+    let untracked = match untracked {
+        Untracked::No => "--untracked-files=no",
+        Untracked::Folders => "--untracked-files=normal",
+        Untracked::Files => "--untracked-files=all",
+    };
+    let args = ["status", "--porcelain", "-z", "--no-renames", untracked];
+    let output = run_git(repo, &args, &[("GIT_OPTIONAL_LOCKS", "0".to_string())], &[]).ok()?;
+    let output = String::from_utf8_lossy(&output);
+    let files = output.split('\0').filter_map(|line| {
+        let (state, path) = line.split_at_checked(3)?;
+        let status = match &state[..2] {
+            "??" => Status::WT_NEW,
+            "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => Status::CONFLICTED,
+            state => {
+                let staged = match &state[..1] {
+                    "A" => Status::INDEX_NEW,
+                    "M" => Status::INDEX_MODIFIED,
+                    "D" => Status::INDEX_DELETED,
+                    "T" => Status::INDEX_TYPECHANGE,
+                    _ => Status::empty(),
+                };
+                staged
+                    | match &state[1..] {
+                        "A" => Status::INDEX_NEW | Status::WT_MODIFIED, // git add -N
+                        "M" => Status::WT_MODIFIED,
+                        "D" => Status::WT_DELETED,
+                        "T" => Status::WT_TYPECHANGE,
+                        _ => Status::empty(),
+                    }
+            }
+        };
+        Some((path.to_string(), status))
+    });
+    Some(files.collect())
+}
+
+/// Whether a `.gitignore` below the root, tracked or among the changed `files`,
+/// has a `!pattern`.
+fn has_nested_unignore(
+    repo: &git2::Repository,
+    index: &git2::Index,
+    files: &[(String, git2::Status)],
+) -> bool {
     let Some(workdir) = repo.workdir() else { return false };
-    index.iter().any(|entry| {
-        entry.path.ends_with(b"/.gitignore")
-            && std::fs::read_to_string(workdir.join(&*String::from_utf8_lossy(&entry.path)))
+    let unignores = |path: &str| {
+        path.ends_with("/.gitignore")
+            && std::fs::read_to_string(workdir.join(path))
                 .is_ok_and(|rules| rules.lines().any(|line| line.starts_with('!')))
-    })
+    };
+    index.iter().any(|entry| unignores(&String::from_utf8_lossy(&entry.path)))
+        || files.iter().any(|(path, _)| unignores(path))
 }
 
 /// Keep edits made in the same second as the last index write visible to git.
@@ -240,7 +296,7 @@ pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Err
     }
 
     let edited: Vec<_> = repo
-        .diff_index_to_workdir(Some(&index), None)?
+        .diff_index_to_workdir(Some(&index), Some(git2::DiffOptions::new().update_index(false)))?
         .deltas()
         .filter(|delta| delta.status() == git2::Delta::Modified)
         .filter_map(|delta| index.get_path(delta.old_file().path()?, 0))
@@ -575,6 +631,61 @@ mod index_lock_tests {
 
         let size = |name| repo.index().unwrap().get_path(Path::new(name), 0).unwrap().file_size;
         assert_eq!((size("edited.txt"), size("clean.txt")), (0, 4));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_may_not_be_read_does_not_hide_the_other_changes() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = init_repo();
+        for name in ["secret", "edited", "gone"] {
+            commit_file(&repo, name, "a\n", name);
+        }
+        let names = ["staged", "new"].map(|name| dir.path().join(name));
+        names.iter().for_each(|path| std::fs::write(path, "n\n").unwrap());
+        crate::gitflow::test_support::stage_file(&repo, "staged");
+        std::fs::write(dir.path().join("edited"), "edited\n").unwrap();
+        std::fs::remove_file(dir.path().join("gone")).unwrap();
+        let mode = std::fs::Permissions::from_mode(0o0);
+        std::fs::set_permissions(dir.path().join("secret"), mode).unwrap();
+        if std::fs::read(dir.path().join("secret")).is_ok() {
+            return; // root may read everything
+        }
+
+        let mut files = file_statuses(&repo, Untracked::Files).unwrap();
+
+        files.sort();
+        let file = |name: &str, status| (name.to_string(), status);
+        assert_eq!(files, [
+            file("edited", git2::Status::WT_MODIFIED),
+            file("gone", git2::Status::WT_DELETED),
+            file("new", git2::Status::WT_NEW),
+            file("secret", git2::Status::WT_MODIFIED),
+            file("staged", git2::Status::INDEX_NEW),
+        ]);
+    }
+
+    #[test]
+    fn looking_at_changes_does_not_write_the_index() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "Readme.md", "a\n", "a");
+        commit_file(&repo, "touched.txt", "b\n", "b");
+        std::fs::rename(dir.path().join("Readme.md"), dir.path().join("README.md")).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(dir.path().join("touched.txt"))
+            .and_then(|file| file.set_modified(std::time::UNIX_EPOCH))
+            .unwrap();
+        let index = || std::fs::read(repo.path().join("index")).unwrap();
+        let before = index();
+
+        for _ in 0..2 {
+            let repo = git2::Repository::open(dir.path()).unwrap();
+            file_statuses(&repo, Untracked::Files).unwrap();
+            let mut opts = crate::git::diff::file_diff_options("touched.txt").unwrap();
+            repo.diff_index_to_workdir(None, Some(&mut opts)).unwrap();
+        }
+        assert!(before == index());
     }
 
     #[tokio::test]

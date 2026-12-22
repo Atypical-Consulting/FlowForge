@@ -5,12 +5,14 @@
 //! directory, and uninstalling them.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use tauri::ipc::Channel;
 
 use super::manifest::ExtensionManifest;
-use crate::git::credentials::create_credentials_callback;
+use crate::git::clone::clone_into;
 
 /// Validate an extension `id` before it is used to build a filesystem path.
 ///
@@ -58,6 +60,18 @@ fn fetched_clone(temp_path: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// A folder of its own for each clone. The clock alone is not enough: on macOS
+/// it is only precise to the microsecond.
+fn new_clone_path() -> PathBuf {
+    static CLONES: AtomicU32 = AtomicU32::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let clone = CLONES.fetch_add(1, Ordering::Relaxed);
+    clone_dir().join(format!("ext-{now}-{}-{clone}", std::process::id()))
+}
+
 /// Result of fetching an extension manifest from a Git URL.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -77,26 +91,15 @@ pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchR
         .await
         .map_err(|e| format!("Failed to create temp directory: {}", e))?;
 
-    // Generate a unique temp path for this clone
-    let unique_id = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp_path = temp_base.join(format!("ext-{}", unique_id));
+    let temp_path = new_clone_path();
 
     let url_clone = git_url.clone();
     let path_clone = temp_path.clone();
 
-    // Clone the repository (blocking git2 operation)
+    // Clone the repository (blocking)
     tokio::task::spawn_blocking(move || {
-        let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.credentials(create_credentials_callback());
-        let mut options = git2::FetchOptions::new();
-        options.remote_callbacks(callbacks);
-        git2::build::RepoBuilder::new()
-            .fetch_options(options)
-            .clone(&url_clone, &path_clone)
-            .map_err(|e| format!("Failed to clone repository '{}': {}", url_clone, e))
+        clone_into(&url_clone, &path_clone, Channel::new(|_| Ok(())), || false)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("Clone task failed: {}", e))??;
@@ -407,6 +410,15 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(copied, ["index.js"]);
+    }
+
+    #[test]
+    fn extensions_fetched_at_once_do_not_share_a_folder() {
+        let fetch = || (0..1_000).map(|_| new_clone_path()).collect::<Vec<_>>();
+        let fetches: Vec<_> = (0..8).map(|_| std::thread::spawn(fetch)).collect();
+        let paths: std::collections::HashSet<_> =
+            fetches.into_iter().flat_map(|fetch| fetch.join().unwrap()).collect();
+        assert_eq!(paths.len(), 8_000);
     }
 
     #[tokio::test]
