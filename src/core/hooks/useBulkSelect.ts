@@ -1,7 +1,13 @@
 import { useCallback, useState } from "react";
 
+/**
+ * Multi-selection over `branchNames`. Names that leave the list (scope change,
+ * branch deleted elsewhere) drop out of the selection, so a bulk action never
+ * touches something the user can no longer see.
+ */
 export function useBulkSelect(branchNames: string[]) {
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [picked, setSelected] = useState<Set<string>>(new Set());
+  const selected = new Set(branchNames.filter((name) => picked.has(name)));
   const [selectionMode, setSelectionMode] = useState(false);
   const [lastSelected, setLastSelected] = useState<string | null>(null);
 

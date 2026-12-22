@@ -51,6 +51,7 @@ export function CommitSearch({
             setLocalValue("");
             onChange("");
           }}
+          aria-label="Clear search"
           className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 hover:bg-ctp-surface1 rounded"
         >
           <X className="w-3 h-3 text-ctp-overlay0" />

@@ -5,6 +5,7 @@ import type { CommitSummary } from "../../../bindings";
 
 interface AuthorFilterProps {
   commits: CommitSummary[];
+  /** `Name <email>`, or only the email. */
   value: string;
   onChange: (value: string) => void;
   className?: string;
@@ -29,7 +30,9 @@ export function AuthorFilter({
       .map(([key, info]) => ({ key, ...info }));
   }, [commits]);
 
-  if (authors.length <= 1) {
+  const selected = authors.find((a) => a.key === value || a.email === value);
+
+  if (authors.length <= 1 && !value) {
     return null;
   }
 
@@ -37,7 +40,8 @@ export function AuthorFilter({
     <div className={cn("relative flex items-center gap-1.5", className)}>
       <Users className="w-3.5 h-3.5 text-ctp-overlay0 shrink-0" />
       <select
-        value={value}
+        aria-label="Filter by author"
+        value={selected?.key ?? value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
           "w-full py-1.5 pl-1 pr-6 text-sm appearance-none",
@@ -48,6 +52,7 @@ export function AuthorFilter({
         )}
       >
         <option value="">All Authors ({authors.length} contributors)</option>
+        {value && !selected && <option value={value}>{value}</option>}
         {authors.map((author) => (
           <option key={author.key} value={author.key}>
             {author.name} &lt;{author.email}&gt;

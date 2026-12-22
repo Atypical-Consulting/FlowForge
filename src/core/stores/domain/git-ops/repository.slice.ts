@@ -5,6 +5,7 @@ import { toast } from "@/framework/stores/toast";
 import type { RepoStatus } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
+import { queryClient } from "../../../lib/queryClient";
 import type { GitOpsStore } from "./index";
 import type { GitOpsMiddleware } from "./types";
 
@@ -13,6 +14,10 @@ export interface RepositorySlice {
   repoIsLoading: boolean;
   repoError: string | null;
 
+  /**
+   * Rejects when the repository cannot be opened. The one already open stays
+   * open then, in the backend as well as here.
+   */
   openRepository: (path: string) => Promise<void>;
   /**
    * Adopt a repository the backend already has open (e.g. after a webview
@@ -44,15 +49,36 @@ export const createRepositorySlice: StateCreator<
     try {
       const result = await commands.openRepository(path);
       if (result.status === "ok") {
+        const previousPath = get().repoStatus?.repoPath;
+        const isSwitch =
+          !!previousPath && previousPath !== result.data.repoPath;
+        // Nothing of the previous repository may survive: selections, lists,
+        // open blades, cached history.
+        if (isSwitch) resetAllStores();
         set(
           { repoStatus: result.data, repoIsLoading: false },
           undefined,
           "gitOps:repo/openOk",
         );
+        if (previousPath !== result.data.repoPath) {
+          void queryClient.resetQueries();
+        }
+        if (isSwitch) {
+          getNavigationActor().send({ type: "RESET_STACK" });
+          // The panels stay mounted, so nobody else reloads their lists.
+          void Promise.allSettled([
+            get().reloadBranchLists(),
+            get().loadTags(),
+            get().loadStashes(),
+            get().loadWorktrees(),
+            get().loadUndoInfo(),
+            get().refreshGitflow(),
+          ]);
+        }
       } else {
         const errorMsg = getErrorMessage(result.error);
         set(
-          { repoError: errorMsg, repoIsLoading: false, repoStatus: null },
+          { repoError: errorMsg, repoIsLoading: false },
           undefined,
           "gitOps:repo/openFail",
         );
@@ -64,7 +90,6 @@ export const createRepositorySlice: StateCreator<
         set({
           repoError: errorMessage,
           repoIsLoading: false,
-          repoStatus: null,
         });
       }
       throw e;
@@ -95,7 +120,13 @@ export const createRepositorySlice: StateCreator<
 
     try {
       const result = await commands.getRepositoryStatus();
-      if (result.status === "ok") {
+      if (get().repoStatus?.repoPath !== repoStatus.repoPath) return;
+      // Refreshed on every file change: keep the object when nothing moved, so
+      // its many subscribers do not re-run for nothing.
+      if (
+        result.status === "ok" &&
+        JSON.stringify(result.data) !== JSON.stringify(get().repoStatus)
+      ) {
         set({ repoStatus: result.data }, undefined, "gitOps:repo/refreshOk");
       }
     } catch (e) {

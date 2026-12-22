@@ -7,6 +7,7 @@ import { cn } from "@/framework/lib/utils";
 import { type CommitSummary, commands } from "../../../bindings";
 import { EmptyState } from "../../../core/components/ui/EmptyState";
 import { Skeleton } from "../../../core/components/ui/Skeleton";
+import { getErrorMessage } from "../../../core/lib/errors";
 import { GravatarAvatar } from "../../git-insights/components/GravatarAvatar";
 import { useInsightsStore } from "../../git-insights/insightsStore";
 import { AuthorFilter } from "./AuthorFilter";
@@ -28,6 +29,8 @@ export function CommitHistory({
 }: CommitHistoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [authorFilter, setAuthorFilter] = useState("");
+  // How many rows the list needs; grows as the user scrolls to the end.
+  const [wantedRows, setWantedRows] = useState(PAGE_SIZE);
   const externalContributor = useInsightsStore((s) => s.selectedContributor);
 
   // Regular paginated history (when not searching)
@@ -38,11 +41,7 @@ export function CommitHistory({
       if (result.status === "ok") {
         return result.data;
       }
-      throw new Error(
-        result.error && "message" in result.error
-          ? String(result.error.message)
-          : "Unknown error",
-      );
+      throw new Error(getErrorMessage(result.error));
     },
     getNextPageParam: (lastPage, allPages) =>
       lastPage.length === PAGE_SIZE ? allPages.flat().length : undefined,
@@ -58,11 +57,7 @@ export function CommitHistory({
       if (result.status === "ok") {
         return result.data;
       }
-      throw new Error(
-        result.error && "message" in result.error
-          ? String(result.error.message)
-          : "Unknown error",
-      );
+      throw new Error(getErrorMessage(result.error));
     },
     enabled: !!searchQuery,
   });
@@ -72,26 +67,18 @@ export function CommitHistory({
   const allCommits = isSearching
     ? (searchQueryResult.data ?? [])
     : (historyQuery.data?.pages.flat() ?? []);
-  const isLoading = isSearching
-    ? searchQueryResult.isLoading
-    : historyQuery.isLoading;
   const error = isSearching ? searchQueryResult.error : historyQuery.error;
 
-  // Sync external contributor selection from insights dashboard
+  // Start from the contributor selected in the insights dashboard (an email).
   useEffect(() => {
-    if (externalContributor) {
-      const match = allCommits.find(
-        (c) => c.authorEmail === externalContributor,
-      );
-      if (match) {
-        setAuthorFilter(`${match.authorName} <${match.authorEmail}>`);
-      } else {
-        setAuthorFilter(externalContributor);
-      }
-    } else {
-      setAuthorFilter("");
-    }
-  }, [externalContributor, allCommits]);
+    if (externalContributor) setAuthorFilter(externalContributor);
+  }, [externalContributor]);
+
+  const handleAuthorChange = useCallback((author: string) => {
+    setAuthorFilter(author);
+    setWantedRows(PAGE_SIZE);
+    useInsightsStore.getState().selectContributor(null);
+  }, []);
 
   // Apply author filter
   const commits = useMemo(() => {
@@ -102,6 +89,19 @@ export function CommitHistory({
         c.authorEmail === authorFilter,
     );
   }, [allCommits, authorFilter]);
+
+  // The author filter only sees loaded commits, so a page can add few rows or
+  // none: keep loading until the list is long enough or the history ends.
+  const { hasNextPage, isFetching, isError, fetchNextPage } = historyQuery;
+  const needsMore =
+    !isSearching && hasNextPage && !isError && commits.length < wantedRows;
+  useEffect(() => {
+    if (needsMore && !isFetching) fetchNextPage();
+  });
+
+  const isLoading = isSearching
+    ? searchQueryResult.isLoading
+    : historyQuery.isLoading || (needsMore && commits.length === 0);
 
   // Auto-select first commit when data loads and no selection exists (old mode only)
   useEffect(() => {
@@ -127,7 +127,7 @@ export function CommitHistory({
         <AuthorFilter
           commits={allCommits}
           value={authorFilter}
-          onChange={setAuthorFilter}
+          onChange={handleAuthorChange}
         />
       </div>
 
@@ -150,7 +150,7 @@ export function CommitHistory({
           </div>
         ) : error ? (
           <div className="flex items-center justify-center h-full text-ctp-red text-sm">
-            Failed to load history
+            Failed to load history: {error.message}
           </div>
         ) : commits.length === 0 ? (
           <div className="flex items-center justify-center h-full">
@@ -171,15 +171,7 @@ export function CommitHistory({
         ) : (
           <Virtuoso
             data={commits}
-            endReached={() => {
-              if (
-                !isSearching &&
-                historyQuery.hasNextPage &&
-                !historyQuery.isFetchingNextPage
-              ) {
-                historyQuery.fetchNextPage();
-              }
-            }}
+            endReached={() => setWantedRows(commits.length + PAGE_SIZE)}
             itemContent={(_, commit) => (
               <button
                 type="button"
@@ -250,6 +242,9 @@ function formatTimestamp(timestampMs: number): string {
   const hours = Math.floor(diff / 3600000);
   const days = Math.floor(diff / 86400000);
 
+  // Clocks drift by a few minutes; anything further ahead gets its real date.
+  if (minutes < -5) return date.toLocaleDateString();
+  if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes}m ago`;
   if (hours < 24) return `${hours}h ago`;
   if (days < 7) return `${days}d ago`;

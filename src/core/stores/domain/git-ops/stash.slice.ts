@@ -3,6 +3,7 @@ import type { StashEntry } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface StashSlice {
@@ -15,9 +16,11 @@ export interface StashSlice {
     message: string | null,
     includeUntracked: boolean,
   ) => Promise<boolean>;
-  applyStash: (index: number) => Promise<boolean>;
-  popStash: (index: number) => Promise<boolean>;
-  dropStash: (index: number) => Promise<boolean>;
+  // Stashes are addressed by oid: `stash@{n}` shifts whenever another stash is
+  // saved or dropped, here or in a terminal.
+  applyStash: (oid: string) => Promise<boolean>;
+  popStash: (oid: string) => Promise<boolean>;
+  dropStash: (oid: string) => Promise<boolean>;
   clearStashError: () => void;
 }
 
@@ -26,89 +29,112 @@ export const createStashSlice: StateCreator<
   GitOpsMiddleware,
   [],
   StashSlice
-> = (set, get) => ({
-  stashList: [],
-  stashIsLoading: false,
-  stashError: null,
+> = (set, get) => {
+  /** Run an index-based stash command on the stash's current position. */
+  const onStash = async (
+    oid: string,
+    run: (index: number) => ReturnType<typeof commands.stashDrop>,
+  ): ReturnType<typeof commands.stashDrop> => {
+    const list = await commands.listStashes();
+    if (list.status === "error") return list;
+    const entry = list.data.find((s) => s.oid === oid);
+    if (entry) return run(entry.index);
+    set({ stashList: list.data });
+    return {
+      status: "error",
+      error: { type: "NotFound", message: "This stash no longer exists" },
+    };
+  };
 
-  loadStashes: async () => {
-    set(
-      { stashIsLoading: true, stashError: null },
-      undefined,
-      "gitOps:stash/load",
-    );
-    const result = await commands.listStashes();
-    if (result.status === "ok") {
+  return {
+    stashList: [],
+    stashIsLoading: false,
+    stashError: null,
+
+    loadStashes: async () => {
       set(
-        { stashList: result.data, stashIsLoading: false },
+        { stashIsLoading: true, stashError: null },
         undefined,
-        "gitOps:stash/loadOk",
+        "gitOps:stash/load",
       );
-    } else {
+      const isSameRepository = trackRepository(get);
+      const result = await commands.listStashes();
+      if (!isSameRepository()) return;
+      if (result.status === "ok") {
+        set(
+          { stashList: result.data, stashIsLoading: false },
+          undefined,
+          "gitOps:stash/loadOk",
+        );
+      } else {
+        set({
+          stashError: getErrorMessage(result.error),
+          stashIsLoading: false,
+        });
+      }
+    },
+
+    saveStash: async (message, includeUntracked) => {
+      set(
+        { stashIsLoading: true, stashError: null },
+        undefined,
+        "gitOps:stash/save",
+      );
+      const result = await commands.stashSave(message, includeUntracked);
+      if (result.status === "ok") {
+        await get().loadStashes();
+        return true;
+      }
       set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
-    }
-  },
+      return false;
+    },
 
-  saveStash: async (message, includeUntracked) => {
-    set(
-      { stashIsLoading: true, stashError: null },
-      undefined,
-      "gitOps:stash/save",
-    );
-    const result = await commands.stashSave(message, includeUntracked);
-    if (result.status === "ok") {
-      await get().loadStashes();
-      return true;
-    }
-    set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
-    return false;
-  },
+    applyStash: async (oid) => {
+      set(
+        { stashIsLoading: true, stashError: null },
+        undefined,
+        "gitOps:stash/apply",
+      );
+      const result = await onStash(oid, commands.stashApply);
+      if (result.status === "ok") {
+        set({ stashIsLoading: false }, undefined, "gitOps:stash/applyOk");
+        return true;
+      }
+      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      return false;
+    },
 
-  applyStash: async (index) => {
-    set(
-      { stashIsLoading: true, stashError: null },
-      undefined,
-      "gitOps:stash/apply",
-    );
-    const result = await commands.stashApply(index);
-    if (result.status === "ok") {
-      set({ stashIsLoading: false }, undefined, "gitOps:stash/applyOk");
-      return true;
-    }
-    set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
-    return false;
-  },
+    popStash: async (oid) => {
+      set(
+        { stashIsLoading: true, stashError: null },
+        undefined,
+        "gitOps:stash/pop",
+      );
+      const result = await onStash(oid, commands.stashPop);
+      if (result.status === "ok") {
+        await get().loadStashes();
+        return true;
+      }
+      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      return false;
+    },
 
-  popStash: async (index) => {
-    set(
-      { stashIsLoading: true, stashError: null },
-      undefined,
-      "gitOps:stash/pop",
-    );
-    const result = await commands.stashPop(index);
-    if (result.status === "ok") {
-      await get().loadStashes();
-      return true;
-    }
-    set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
-    return false;
-  },
+    dropStash: async (oid) => {
+      set(
+        { stashIsLoading: true, stashError: null },
+        undefined,
+        "gitOps:stash/drop",
+      );
+      const result = await onStash(oid, commands.stashDrop);
+      if (result.status === "ok") {
+        await get().loadStashes();
+        return true;
+      }
+      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      return false;
+    },
 
-  dropStash: async (index) => {
-    set(
-      { stashIsLoading: true, stashError: null },
-      undefined,
-      "gitOps:stash/drop",
-    );
-    const result = await commands.stashDrop(index);
-    if (result.status === "ok") {
-      await get().loadStashes();
-      return true;
-    }
-    set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
-    return false;
-  },
-
-  clearStashError: () =>
-    set({ stashError: null }, undefined, "gitOps:stash/clearError"),
-});
+    clearStashError: () =>
+      set({ stashError: null }, undefined, "gitOps:stash/clearError"),
+  };
+};

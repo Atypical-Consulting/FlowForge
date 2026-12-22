@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { registerStoreForReset } from "@/framework/stores/registry";
 import { commands } from "../../bindings";
+import { getErrorMessage } from "../../core/lib/errors";
 import type { BranchHealthInfo, RepoInsights, TimeRange } from "./types";
 
 interface InsightsState {
@@ -24,6 +26,9 @@ interface InsightsState {
 
 const STALE_DAYS = 30;
 
+/** Identifies the latest load; the reply of an older one is dropped. */
+let loadToken = 0;
+
 export const useInsightsStore = create<InsightsState>()(
   devtools(
     (set, get) => ({
@@ -35,16 +40,19 @@ export const useInsightsStore = create<InsightsState>()(
       selectedContributor: null,
 
       loadInsights: async () => {
-        set({ isLoading: true, error: null }, false, "insights/load-start");
+        const token = ++loadToken;
+        // Data already on screen stays there while it is refreshed.
+        set(
+          { isLoading: !get().insights, error: null },
+          false,
+          "insights/load-start",
+        );
         try {
           const result = await commands.getRepoInsights(get().timeRange);
+          if (token !== loadToken) return;
           if (result.status === "error") {
-            const errMsg =
-              "message" in result.error
-                ? String(result.error.message)
-                : result.error.type;
             set(
-              { error: errMsg, isLoading: false },
+              { error: getErrorMessage(result.error), isLoading: false },
               false,
               "insights/load-error",
             );
@@ -56,6 +64,7 @@ export const useInsightsStore = create<InsightsState>()(
             "insights/load-success",
           );
         } catch (e) {
+          if (token !== loadToken) return;
           set(
             {
               error: e instanceof Error ? e.message : String(e),
@@ -82,7 +91,11 @@ export const useInsightsStore = create<InsightsState>()(
       },
 
       setTimeRange: (range) => {
-        set({ timeRange: range }, false, "insights/set-time-range");
+        set(
+          { timeRange: range, insights: null },
+          false,
+          "insights/set-time-range",
+        );
         get().loadInsights();
       },
 
@@ -112,3 +125,7 @@ export const useInsightsStore = create<InsightsState>()(
     { name: "git-insights", enabled: import.meta.env.DEV },
   ),
 );
+
+// The selected contributor also filters the commit history: it must not leak
+// into the next repository.
+registerStoreForReset(useInsightsStore);

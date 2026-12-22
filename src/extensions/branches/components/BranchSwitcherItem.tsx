@@ -1,4 +1,5 @@
 import { Check, GitBranch } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { cn } from "@/framework/lib/utils";
 import type { BranchInfo } from "../../../bindings";
 import { BranchName } from "./BranchName";
@@ -16,8 +17,14 @@ export function BranchSwitcherItem({
   isHighlighted,
   onSelect,
 }: BranchSwitcherItemProps) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isHighlighted) rowRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [isHighlighted]);
+
   return (
     <div
+      ref={rowRef}
       role="option"
       aria-selected={isHighlighted}
       className={cn(
@@ -37,7 +44,7 @@ export function BranchSwitcherItem({
       <div className="flex-1 min-w-0 flex items-center gap-1.5">
         <BranchName name={branch.name} className="text-sm text-ctp-text" />
         {branch.isRemote && (
-          <span className="text-xs text-ctp-overlay0 bg-ctp-surface1 px-1.5 py-0.5 rounded shrink-0">
+          <span className="text-xs text-ctp-subtext0 bg-ctp-surface1 px-1.5 py-0.5 rounded shrink-0">
             remote
           </span>
         )}

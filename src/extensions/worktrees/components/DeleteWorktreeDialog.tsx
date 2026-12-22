@@ -26,7 +26,7 @@ export function DeleteWorktreeDialog({
     worktreeList: worktrees,
     deleteWorktree,
     worktreeIsLoading: isLoading,
-    worktreeError: error,
+    worktreeMutationError: error,
     clearWorktreeError: clearError,
   } = useWorktreeStore();
   const { branchList: branches } = useBranchStore();
@@ -135,13 +135,20 @@ export function DeleteWorktreeDialog({
               />
               <span className={!canDeleteBranch ? "text-ctp-overlay0" : ""}>
                 Also delete branch "{worktree.branch}"
-                {!canDeleteBranch && " (not fully merged)"}
+                {!canDeleteBranch &&
+                  (branchInfo?.isMerged === false
+                    ? " (not fully merged)"
+                    : " (merge state unknown)")}
               </span>
             </label>
           )}
 
           {/* Error Display */}
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="text-ctp-red text-sm">
+              {error}
+            </p>
+          )}
         </div>
 
         <DialogFooter>

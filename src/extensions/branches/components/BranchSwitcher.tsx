@@ -32,6 +32,7 @@ interface BranchSwitcherProps {
 
 export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [searchQuery, setSearchQuery] = useState("");
@@ -59,6 +60,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
       loadAllBranches(true);
       setSearchQuery("");
       setHighlightedIndex(-1);
+      searchRef.current?.focus();
     }
   }, [isOpen, loadAllBranches]);
 
@@ -122,6 +124,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
         case "Escape":
           e.preventDefault();
           closePanels();
+          triggerRef.current?.focus();
           break;
         case "ArrowDown":
           e.preventDefault();
@@ -132,6 +135,8 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
           setHighlightedIndex((i) => Math.max(i - 1, 0));
           break;
         case "Enter":
+          // A focused button (remote toggle, clear, trigger) handles its own.
+          if ((e.target as HTMLElement).closest("button")) return;
           e.preventDefault();
           if (highlightedIndex >= 0 && allItems[highlightedIndex]) {
             const item = allItems[highlightedIndex];
@@ -159,14 +164,22 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
     [onSelectBranch, closePanels],
   );
 
+  const handleSearch = useCallback((query: string) => {
+    setSearchQuery(query);
+    // The old index points at another branch (or none) in the new list.
+    setHighlightedIndex(query ? 0 : -1);
+  }, []);
+
   const handleToggleRemote = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     setIncludeRemote((prev) => !prev);
+    setHighlightedIndex(-1);
   }, []);
 
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={toggleBranchDropdown}
         onKeyDown={handleKeyDown}
@@ -212,7 +225,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
           >
             <SwitcherSearch
               value={searchQuery}
-              onChange={setSearchQuery}
+              onChange={handleSearch}
               inputRef={searchRef}
             />
 
@@ -280,7 +293,9 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
               {/* No results */}
               {filteredBranches.length === 0 && (
                 <div className="px-3 py-4 text-center text-sm text-ctp-overlay0">
-                  No branches match &ldquo;{searchQuery}&rdquo;
+                  {searchQuery
+                    ? `No branches match “${searchQuery}”`
+                    : "No branches yet"}
                 </div>
               )}
             </div>

@@ -1,14 +1,19 @@
 import type { StateCreator } from "zustand";
+import { toast } from "@/framework/stores/toast";
 import type { CreateWorktreeOptions, WorktreeInfo } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface WorktreeSlice {
   worktreeList: WorktreeInfo[];
   worktreeIsLoading: boolean;
+  /** Why the list could not be loaded. Reset whenever a reload starts. */
   worktreeError: string | null;
+  /** Why the last create / delete failed. Survives list reloads. */
+  worktreeMutationError: string | null;
   worktreeSelected: string | null;
 
   loadWorktrees: () => Promise<void>;
@@ -35,6 +40,7 @@ export const createWorktreeSlice: StateCreator<
   worktreeList: [],
   worktreeIsLoading: false,
   worktreeError: null,
+  worktreeMutationError: null,
   worktreeSelected: null,
 
   loadWorktrees: async () => {
@@ -43,7 +49,9 @@ export const createWorktreeSlice: StateCreator<
       undefined,
       "gitOps:worktree/load",
     );
+    const isSameRepository = trackRepository(get);
     const result = await commands.listWorktrees();
+    if (!isSameRepository()) return;
     if (result.status === "ok") {
       set(
         { worktreeList: result.data, worktreeIsLoading: false },
@@ -60,7 +68,7 @@ export const createWorktreeSlice: StateCreator<
 
   createWorktree: async (options) => {
     set(
-      { worktreeIsLoading: true, worktreeError: null },
+      { worktreeIsLoading: true, worktreeMutationError: null },
       undefined,
       "gitOps:worktree/create",
     );
@@ -70,7 +78,7 @@ export const createWorktreeSlice: StateCreator<
       return result.data;
     }
     set({
-      worktreeError: getErrorMessage(result.error),
+      worktreeMutationError: getErrorMessage(result.error),
       worktreeIsLoading: false,
     });
     return null;
@@ -78,7 +86,7 @@ export const createWorktreeSlice: StateCreator<
 
   deleteWorktree: async (name, force, deleteBranch) => {
     set(
-      { worktreeIsLoading: true, worktreeError: null },
+      { worktreeIsLoading: true, worktreeMutationError: null },
       undefined,
       "gitOps:worktree/delete",
     );
@@ -88,7 +96,7 @@ export const createWorktreeSlice: StateCreator<
       return true;
     }
     set({
-      worktreeError: getErrorMessage(result.error),
+      worktreeMutationError: getErrorMessage(result.error),
       worktreeIsLoading: false,
     });
     return false;
@@ -98,19 +106,32 @@ export const createWorktreeSlice: StateCreator<
     set({ worktreeSelected: name }, undefined, "gitOps:worktree/select"),
 
   openInExplorer: async (path) => {
-    const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
-    await revealItemInDir(path);
+    try {
+      const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+      await revealItemInDir(path);
+    } catch (e) {
+      toast.error(
+        `Could not open the folder: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   },
 
   switchToWorktree: async (path) => {
     try {
       await get().openRepository(path);
       return true;
-    } catch {
+    } catch (e) {
+      toast.error(
+        `Could not switch to this worktree: ${e instanceof Error ? e.message : String(e)}`,
+      );
       return false;
     }
   },
 
   clearWorktreeError: () =>
-    set({ worktreeError: null }, undefined, "gitOps:worktree/clearError"),
+    set(
+      { worktreeError: null, worktreeMutationError: null },
+      undefined,
+      "gitOps:worktree/clearError",
+    ),
 });
