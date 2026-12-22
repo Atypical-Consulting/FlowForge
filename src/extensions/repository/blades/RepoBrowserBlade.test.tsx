@@ -54,4 +54,14 @@ describe("RepoBrowserBlade", () => {
     expect(await screen.findByText("content of second")).toBeInTheDocument();
     expect(await screen.findByText("second.txt")).toBeInTheDocument();
   });
+
+  it("focuses the first entry once the directory has loaded", async () => {
+    mockCommands.listRepoFiles.mockResolvedValue({
+      status: "ok",
+      data: [file("a.txt"), file("b.txt")],
+    });
+    render(<RepoBrowserBlade path="src" />);
+    const first = await screen.findByRole("option", { name: /a\.txt/ });
+    await waitFor(() => expect(first).toHaveFocus());
+  });
 });

@@ -40,15 +40,11 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
     staleTime: 0,
   });
 
-  // Reset focus when path changes
-  useEffect(() => {
-    setFocusedIndex(0);
-  }, []);
-
-  // Focus the item when focusedIndex changes
+  // Focus the current item when it changes and once the directory has loaded
+  // biome-ignore lint/correctness/useExhaustiveDependencies: isLoading is the trigger, the rows only exist after it
   useEffect(() => {
     itemRefs.current[focusedIndex]?.focus();
-  }, [focusedIndex]);
+  }, [focusedIndex, isLoading]);
 
   const navigateToDirectory = useCallback(
     (dirPath: string) => {
