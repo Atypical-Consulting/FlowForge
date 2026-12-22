@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
 import { withDefaults } from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import type { PreferencesStore } from "./index";
@@ -33,13 +34,7 @@ export const createDiffSlice: StateCreator<
     // Before saving, or a second change would start from the old values.
     const diffPreferences = { ...get().diffPreferences, ...change };
     set({ diffPreferences }, false, `preferences:diff/${action}`);
-    try {
-      const store = await getStore();
-      await store.set("diff-preferences", diffPreferences);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to save the diff preferences:", e);
-    }
+    await savePreference("diff-preferences", diffPreferences);
   };
 
   return {

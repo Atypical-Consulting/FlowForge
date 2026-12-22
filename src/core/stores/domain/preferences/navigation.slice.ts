@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
 import {
   isString,
   listOf,
@@ -88,26 +89,14 @@ export const createNavigationSlice: StateCreator<
     if (navPinnedRepoPaths.includes(path)) return;
     const updated = [...navPinnedRepoPaths, path];
     set({ navPinnedRepoPaths: updated }, false, "preferences:nav/pinRepo");
-    try {
-      const store = await getStore();
-      await store.set("nav-pinned-repos", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist pinned repos:", e);
-    }
+    await savePreference("nav-pinned-repos", updated);
   },
 
   unpinRepo: async (path: string) => {
     const { navPinnedRepoPaths } = get();
     const updated = navPinnedRepoPaths.filter((p) => p !== path);
     set({ navPinnedRepoPaths: updated }, false, "preferences:nav/unpinRepo");
-    try {
-      const store = await getStore();
-      await store.set("nav-pinned-repos", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist pinned repos:", e);
-    }
+    await savePreference("nav-pinned-repos", updated);
   },
 
   isRepoPinned: (path: string) => {
@@ -125,13 +114,7 @@ export const createNavigationSlice: StateCreator<
       false,
       "preferences:nav/addRecentBranch",
     );
-    try {
-      const store = await getStore();
-      await store.set("nav-recent-branches", newMap);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist recent branches:", e);
-    }
+    await savePreference("nav-recent-branches", newMap);
   },
 
   getNavRecentBranches: (repoPath: string) => {

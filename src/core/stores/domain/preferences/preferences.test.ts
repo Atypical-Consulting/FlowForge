@@ -430,6 +430,20 @@ describe("Preferences store", () => {
     });
   });
 
+  it("says once that nothing can be saved, not at each choice", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockStore.save.mockRejectedValue(new Error("disk full"));
+    const store = () => usePreferencesStore.getState();
+    await store().setTheme("dark");
+    await store().pinRepo("/full");
+    await store().setDiffViewMode("inline");
+    expect(toast.error).toHaveBeenCalledTimes(1);
+
+    mockStore.save.mockResolvedValue(undefined);
+    await store().unpinRepo("/full");
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps both of two changes made in a row", async () => {
     const store = () => usePreferencesStore.getState();
     await store().unpinRepo("/a");

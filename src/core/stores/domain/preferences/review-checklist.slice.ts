@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
 import { listsOf } from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import { toast } from "@/framework/stores/toast";
@@ -95,14 +96,7 @@ export const createReviewChecklistSlice: StateCreator<
       false,
       "preferences:checklist/update",
     );
-    try {
-      const store = await getStore();
-      await store.set("review-checklist-items", updated);
-      await store.save();
-    } catch (e) {
-      toast.error("Failed to save checklist changes");
-      console.error("Failed to persist review checklist:", e);
-    }
+    await savePreference("review-checklist-items", updated);
   },
 
   resetChecklistToDefaults: async (flowType: FlowType) => {
@@ -116,13 +110,6 @@ export const createReviewChecklistSlice: StateCreator<
       false,
       "preferences:checklist/reset",
     );
-    try {
-      const store = await getStore();
-      await store.set("review-checklist-items", updated);
-      await store.save();
-    } catch (e) {
-      toast.error("Failed to reset checklist to defaults");
-      console.error("Failed to persist review checklist reset:", e);
-    }
+    await savePreference("review-checklist-items", updated);
   },
 });

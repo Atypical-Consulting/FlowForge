@@ -4,6 +4,7 @@ import {
   getPresetById,
   type PresetId,
 } from "@/framework/layout/layoutPresets";
+import { savePreference } from "@/framework/stores/persistence/save";
 import {
   isBoolean,
   isNumber,
@@ -51,11 +52,8 @@ function mergeLayoutState(saved: Partial<LayoutState>): LayoutState {
   };
 }
 
-async function persistLayoutState(state: LayoutState): Promise<void> {
-  const store = await getStore();
-  await store.set("layout", state);
-  await store.save();
-}
+const persistLayoutState = (state: LayoutState) =>
+  savePreference("layout", state);
 
 export interface LayoutSlice {
   layoutState: LayoutState;
@@ -119,11 +117,7 @@ export const createLayoutSlice: StateCreator<
         : { hiddenPanels: visible, panelSizes: sizes }),
     };
     set({ layoutState: newState }, false, "preferences:layout/setPanelSizes");
-    try {
-      await persistLayoutState(newState);
-    } catch (e) {
-      console.error("Failed to set panel sizes:", e);
-    }
+    await persistLayoutState(newState);
   },
 
   togglePanel: async (panelId) => {
@@ -141,11 +135,7 @@ export const createLayoutSlice: StateCreator<
         : [...current.hiddenPanels, panelId],
     };
     set({ layoutState: newState }, false, "preferences:layout/togglePanel");
-    try {
-      await persistLayoutState(newState);
-    } catch (e) {
-      console.error("Failed to persist panel visibility:", e);
-    }
+    await persistLayoutState(newState);
   },
 
   setSidebarSectionOpen: async (sectionId, open) => {
@@ -164,11 +154,7 @@ export const createLayoutSlice: StateCreator<
       "preferences:layout/setSidebarSectionOpen",
     );
 
-    try {
-      await persistLayoutState(newState);
-    } catch (e) {
-      console.error("Failed to persist sidebar section state:", e);
-    }
+    await persistLayoutState(newState);
   },
 
   setBladeWidth: async (bladeType, width) => {
@@ -179,11 +165,7 @@ export const createLayoutSlice: StateCreator<
       bladeWidths: width === null ? others : { ...others, [bladeType]: width },
     };
     set({ layoutState: newState }, false, "preferences:layout/setBladeWidth");
-    try {
-      await persistLayoutState(newState);
-    } catch (e) {
-      console.error("Failed to persist blade width:", e);
-    }
+    await persistLayoutState(newState);
   },
 
   enterFocusMode: (panelId) => {

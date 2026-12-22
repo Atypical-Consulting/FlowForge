@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
@@ -87,12 +88,6 @@ export const createThemeSlice: StateCreator<
       false,
       "preferences:theme/set",
     );
-    try {
-      const store = await getStore();
-      await store.set("theme", theme);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to save the theme:", e);
-    }
+    await savePreference("theme", theme);
   },
 });
