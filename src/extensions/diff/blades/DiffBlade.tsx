@@ -45,8 +45,10 @@ export function DiffBlade({ source, pane }: DiffBladeProps) {
 
   const { data: result, isLoading, error, refetch } = useDiffQuery(source);
 
-  const isStagingMode = source.mode === "staging";
-  const staged = isStagingMode && source.staged;
+  const staged = source.mode === "staging" && source.staged;
+  // A file in conflict is resolved, not staged piece by piece.
+  const canStage =
+    source.mode === "staging" && (!pane || pane.onToggleStage !== undefined);
 
   const {
     hunks,
@@ -56,7 +58,7 @@ export function DiffBlade({ source, pane }: DiffBladeProps) {
   } = useHunkStaging({
     filePath: source.filePath,
     staged,
-    enabled: isStagingMode,
+    enabled: canStage,
   });
 
   const lineSelection = useLineStaging({
@@ -120,7 +122,7 @@ export function DiffBlade({ source, pane }: DiffBladeProps) {
         forceSideBySide={pane?.isExpanded}
         collapseUnchanged={collapseUnchanged}
         stagingSource={
-          isStagingMode
+          canStage
             ? {
                 filePath: source.filePath,
                 staged,

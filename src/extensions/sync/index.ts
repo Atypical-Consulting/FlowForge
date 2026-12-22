@@ -11,6 +11,7 @@ import type { ToolbarActionStatus } from "@/framework/extension-system/toolbarRe
 import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
 import { commands as tauriCommands } from "../../bindings";
+import { confirmConflicts } from "../../core/lib/confirmConflicts";
 import { getErrorMessage } from "../../core/lib/errors";
 import { queryClient } from "../../core/lib/queryClient";
 import { getRunningSync, runSync } from "../../core/lib/syncRemote";
@@ -18,6 +19,7 @@ import {
   isRepositoryOpen,
   useGitOpsStore as useRepositoryStore,
 } from "../../core/stores/domain/git-ops";
+import { pinRepository } from "../../core/stores/domain/git-ops/trackRepository";
 
 const whenRepoOpen = isRepositoryOpen;
 
@@ -119,6 +121,9 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: FileCheck,
     action: async () => {
       try {
+        const pinned = pinRepository(useRepositoryStore.getState);
+        if (!(await confirmConflicts())) return;
+        pinned();
         const result = await tauriCommands.stageAll();
         if (result.status === "error") {
           toast.error(`Failed to stage: ${getErrorMessage(result.error)}`);

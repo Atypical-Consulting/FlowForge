@@ -1,16 +1,20 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/framework/stores/toast";
 import { commands, type FileChange } from "../../../../bindings";
+import { confirmConflicts } from "../../../lib/confirmConflicts";
 import { orThrow } from "../../../lib/orThrow";
 import { INDEX_SCOPE } from "../../../lib/queryClient";
 import { useGitOpsStore } from "../../../stores/domain/git-ops";
 import { pinRepository } from "../../../stores/domain/git-ops/trackRepository";
+import { isConflicted } from "../utils/listedFiles";
 import { getSectionPaths } from "../utils/sectionPaths";
 
 interface StagingAction {
   verb: string;
   pinned: () => void;
   run: () => Promise<null>;
+  /** Of the files in conflict that this would mark as resolved */
+  conflicts?: string[];
 }
 
 /** Stage/unstage files: failures are reported and stale queries refreshed. */
@@ -19,8 +23,12 @@ export function useStagingActions() {
 
   const { mutate } = useMutation({
     scope: INDEX_SCOPE,
-    mutationFn: async ({ pinned, run }: StagingAction) => {
+    mutationFn: async ({ pinned, run, conflicts = [] }: StagingAction) => {
       pinned();
+      if (conflicts.length > 0) {
+        if (!(await confirmConflicts(conflicts))) return null;
+        pinned();
+      }
       return run();
     },
     onError: (error, { verb }) =>
@@ -39,6 +47,7 @@ export function useStagingActions() {
         verb: "stage",
         pinned: pinRepository(useGitOpsStore.getState),
         run: () => orThrow(commands.stageFiles(paths)),
+        conflicts: files.filter(isConflicted).map((f) => f.path),
       });
     },
     unstageFiles: (files: FileChange[]) => {

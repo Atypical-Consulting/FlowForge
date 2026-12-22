@@ -12,6 +12,7 @@ const mockCommands = vi.hoisted(() => ({
   fetchFromRemote: vi.fn(),
   getRemotes: vi.fn(),
   stageAll: vi.fn(),
+  listConflictFiles: vi.fn(async () => ({ status: "ok", data: [] })),
 }));
 vi.mock("../../../bindings", () => ({ commands: mockCommands }));
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));

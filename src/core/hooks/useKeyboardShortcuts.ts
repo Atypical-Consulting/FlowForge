@@ -8,7 +8,8 @@ import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { focusAdjacentBlade } from "@/framework/layout/useBladeFocus";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
-import { getErrorMessage } from "../lib/errors";
+import { confirmConflicts } from "../lib/confirmConflicts";
+import { orThrow } from "../lib/orThrow";
 import { INDEX_SCOPE } from "../lib/queryClient";
 import { runSync } from "../lib/syncRemote";
 import { showTopologyView } from "../lib/topologyNavigation";
@@ -103,11 +104,13 @@ export function useKeyboardShortcuts() {
     scope: INDEX_SCOPE,
     mutationFn: async (pinned: () => void) => {
       pinned();
-      const result = await commands.stageAll();
-      if (result.status === "error")
-        throw new Error(getErrorMessage(result.error));
+      if (!(await confirmConflicts())) return false;
+      pinned();
+      await orThrow(commands.stageAll());
+      return true;
     },
-    onSuccess: () => {
+    onSuccess: (isStaged) => {
+      if (!isStaged) return;
       toast.success("Staged all files");
       queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
     },
