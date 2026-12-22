@@ -238,7 +238,14 @@ fn terminal_commands(terminal: &str, _path: &str) -> Result<Vec<std::process::Co
         "xfce4-terminal", "kitty", "alacritty", "xterm",
     ];
     let programs = if terminal == "terminal" { &OF_THE_SYSTEM[..] } else { &[terminal] };
-    Ok(programs.iter().map(std::process::Command::new).collect())
+    Ok(programs
+        .iter()
+        .map(|program| {
+            let mut command = std::process::Command::new(program);
+            crate::git::cli::without_app_image(&mut command);
+            command
+        })
+        .collect())
 }
 
 /// What opens `terminal`, the first that exists. "terminal" is that of the system.
