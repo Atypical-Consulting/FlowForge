@@ -111,6 +111,18 @@ describe("GitflowPanel", () => {
     });
   });
 
+  // A button disabled between press and release swallows the click.
+  it("keeps its buttons clickable while the status refreshes", async () => {
+    render(<GitflowPanel />);
+    const feature = await screen.findByRole("button", { name: "Feature" });
+    await waitFor(() => expect(feature).toBeEnabled());
+
+    mockCommands.getGitflowStatus.mockReturnValue(new Promise(() => {}));
+    act(() => void useGitOpsStore.getState().refreshGitflow());
+
+    expect(feature).toBeEnabled();
+  });
+
   it("refreshes repository state and enables Finish Feature after starting a feature", async () => {
     render(<GitflowPanel />);
 
