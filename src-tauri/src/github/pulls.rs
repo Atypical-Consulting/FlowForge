@@ -49,10 +49,7 @@ pub async fn github_list_pull_requests(
         .and_then(|v| v.to_str().ok())
         .map(String::from);
 
-    let prs: Vec<GitHubPullRequest> = resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(format!("Failed to parse PR list: {}", e)))?;
+    let prs: Vec<GitHubPullRequest> = client::read_json(resp).await?;
 
     let items: Vec<PullRequestSummary> = prs
         .into_iter()
@@ -110,10 +107,7 @@ pub async fn github_get_pull_request(
     // Fetch PR detail
     let pr_path = format!("/repos/{}/{}/pulls/{}", owner, repo, number);
     let pr_resp = client::github_get(&pr_path).await?;
-    let pr: GitHubPullRequest = pr_resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(format!("Failed to parse PR detail: {}", e)))?;
+    let pr: GitHubPullRequest = client::read_json(pr_resp).await?;
 
     // Fetch comments via issues endpoint (general discussion comments)
     let comments_path = format!("/repos/{}/{}/issues/{}/comments", owner, repo, number);
@@ -191,10 +185,7 @@ pub async fn github_merge_pull_request(
 
     let resp = client::github_put(&path, &body).await?;
 
-    let merge_resp: GitHubMergeResponse = resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(format!("Failed to parse merge response: {}", e)))?;
+    let merge_resp: GitHubMergeResponse = client::read_json(resp).await?;
 
     Ok(MergePullRequestResult {
         merged: merge_resp.merged,
@@ -278,10 +269,7 @@ pub async fn github_create_pull_request(
 
     let resp = client::github_post(&path, &req_body).await?;
 
-    let pr: GitHubPullRequest = resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(format!("Failed to parse create PR response: {}", e)))?;
+    let pr: GitHubPullRequest = client::read_json(resp).await?;
 
     Ok(CreatePullRequestResult {
         number: pr.number,

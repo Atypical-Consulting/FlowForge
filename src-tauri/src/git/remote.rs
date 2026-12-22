@@ -765,6 +765,40 @@ fn pull_into_unborn(
     })
 }
 
+/// Download the Git LFS files of `source` before the working tree is touched. The
+/// checkout would do it, but there nobody can be asked for a password, and git
+/// stops at the first file it cannot get, with the old one deleted.
+fn fetch_large_files(
+    repo: &git2::Repository,
+    remote: &str,
+    source: &str,
+    progress: ProgressSink,
+) -> Result<(), GitError> {
+    let config = repo.config()?.snapshot()?;
+    let filter = |name: &str| config.get_string(&format!("filter.lfs.{name}")).ok();
+    let filters: Vec<String> = [filter("process"), filter("smudge")].into_iter().flatten().collect();
+    // `git lfs install --skip-smudge` leaves them for later.
+    let skipped = std::env::var_os("GIT_LFS_SKIP_SMUDGE").is_some()
+        || filters.iter().any(|command| command.contains("--skip"));
+    let uses_lfs = || {
+        let attributes = repo.revparse_single(&format!("{source}:.gitattributes")).ok();
+        repo.commondir().join("lfs").is_dir()
+            || attributes
+                .and_then(|file| file.into_blob().ok())
+                .is_some_and(|file| String::from_utf8_lossy(file.content()).contains("filter=lfs"))
+    };
+    let up_to_date = repo.refname_to_id(source).ok() == repo.head()?.target();
+    if up_to_date || filters.is_empty() || skipped || !git_available() || !uses_lfs() {
+        return Ok(());
+    }
+    let (fetched, _, said) = sync_with_git(repo, &["lfs", "fetch", remote, source], progress)?;
+    match transport::error(&said) {
+        e @ GitError::AuthenticationFailed(_) if !fetched => Err(e),
+        // One that the server lost may not be needed: the checkout tells.
+        _ => Ok(()),
+    }
+}
+
 /// Fetch from `remote_name` and merge the upstream of the current branch into
 /// it. Fast-forward merges are preferred; a clean non-fast-forward merge
 /// is left staged for the user to review and commit.
@@ -786,7 +820,12 @@ pub fn pull_branch(
             fetch_with_git(repo, &[remote, merge], progress)?;
             0
         }
-        None => fetch_remote(repo, remote_name, progress)?.updated_refs,
+        None => {
+            let fetched = fetch_remote(repo, remote_name, progress.clone())?;
+            let source = pull_source(repo, remote_name, &branch_name);
+            fetch_large_files(repo, remote_name, &source, progress)?;
+            fetched.updated_refs
+        }
     };
 
     // Fetching can take minutes, during which the app stays usable: look again
@@ -1111,6 +1150,39 @@ mod tests {
             branch.upstream().unwrap().name().unwrap(),
             "origin/feature/payments"
         );
+    }
+
+    /// The filter here can download nothing, as when the server wants a password.
+    #[test]
+    fn a_pull_downloads_the_large_files_before_the_checkout() {
+        let fx = fixture();
+        let git = |repo: &git2::Repository, args: &[&str]| crate::gitflow::test_support::git(repo, args);
+        if !crate::git::cli::git_command().args(["lfs", "version"]).output().unwrap().status.success() {
+            return; // Git LFS is not installed
+        }
+        let other = other_clone(&fx);
+        // Three slashes on every platform: file:///home/x, file:///C:/x
+        let path = fx.bare.display().to_string().replace('\\', "/");
+        let server = format!("file:///{}", path.trim_start_matches('/'));
+        for repo in [&fx.work, &other] {
+            git(repo, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+            git(repo, &["config", "filter.lfs.required", "true"]);
+            git(repo, &["remote", "set-url", "origin", &server]);
+        }
+        git(&fx.work, &["config", "filter.lfs.smudge", "git -c lfs.url=file:///nowhere lfs smudge -- %f"]);
+        git(&other, &["config", "user.name", "Test"]);
+        git(&other, &["config", "user.email", "test@example.com"]);
+        let folder = other.workdir().unwrap();
+        fs::write(folder.join(".gitattributes"), "*.bin filter=lfs -text\n").unwrap();
+        fs::write(folder.join("x.bin"), "large\n").unwrap();
+        git(&other, &["add", "-A"]);
+        git(&other, &["commit", "-q", "-m", "large"]);
+        git(&other, &["lfs", "push", "origin", "main"]);
+        git(&other, &["push", "-q", "--no-verify", "origin", "main"]);
+
+        pull_branch(&fx.work, "origin", noop_sink()).unwrap();
+
+        assert_eq!(fs::read_to_string(fx.work.workdir().unwrap().join("x.bin")).unwrap(), "large\n");
     }
 
     #[test]

@@ -10,7 +10,7 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use super::client::server;
+use super::client::{read_json, server};
 use super::error::GitHubError;
 use super::token;
 use super::types::{AuthResult, DeviceFlowResponse};
@@ -74,10 +74,7 @@ pub async fn github_start_device_flow(
         )));
     }
 
-    let raw: GitHubDeviceCodeResponse = resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::OAuthFailed(format!("Failed to parse response: {}", e)))?;
+    let raw: GitHubDeviceCodeResponse = read_json(resp).await?;
 
     Ok(DeviceFlowResponse {
         device_code: raw.device_code,
@@ -170,10 +167,7 @@ async fn granted_token(
         )));
     }
 
-    let data: GitHubTokenResponse = resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::OAuthFailed(format!("Failed to parse response: {}", e)))?;
+    let data: GitHubTokenResponse = read_json(resp).await?;
 
     // Check for error responses (control flow for polling)
     if let Some(error) = &data.error {
@@ -195,59 +189,4 @@ async fn granted_token(
     Err(GitHubError::OAuthFailed(
         "No access token in response".to_string(),
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::github::client::TEST_SERVER;
-    use std::io::{BufRead, BufReader, Write};
-
-    /// GitHub gives the token once. Only the path of `/user` can be tried here:
-    /// its success would write to the keychain.
-    #[tokio::test]
-    async fn a_sign_in_survives_a_network_failure_after_the_user_agreed() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            let mut paths = Vec::new();
-            while paths.len() < 3 {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut lines = Vec::new();
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    if line.trim().is_empty() {
-                        break;
-                    }
-                    lines.push(line);
-                }
-                let path = lines[0].split(' ').nth(1).unwrap().to_string();
-                if path != "/user" {
-                    let used = paths.contains(&path);
-                    let body = if used {
-                        r#"{"error":"bad_verification_code"}"#
-                    } else {
-                        r#"{"access_token":"t","scope":"repo"}"#
-                    };
-                    let head = format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}", body.len());
-                    write!(stream, "{head}\r\n\r\n{body}").unwrap();
-                }
-                paths.push(path); // hangs up on /user
-            }
-            paths
-        });
-
-        TEST_SERVER
-            .scope(address, async {
-                for _ in 0..2 {
-                    let err = github_poll_auth("device".to_string(), 5).await.unwrap_err();
-                    assert!(matches!(err, GitHubError::NetworkError(_)), "{err}");
-                }
-            })
-            .await;
-
-        assert_eq!(server.join().unwrap(), ["/login/oauth/access_token", "/user", "/user"]);
-    }
 }

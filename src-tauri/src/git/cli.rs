@@ -13,7 +13,12 @@ const COMMIT_HOOKS: [&str; 4] = ["pre-commit", "prepare-commit-msg", "commit-msg
 
 /// `git`, set up to run without a terminal.
 pub(crate) fn git_command() -> Command {
-    let mut command = Command::new("git");
+    without_terminal("git")
+}
+
+/// `program`, which is git or what it runs, set up to run without a terminal.
+pub(crate) fn without_terminal(program: &str) -> Command {
+    let mut command = Command::new(program);
     // Nobody could answer a prompt: the operation would hang.
     command.env("GIT_TERMINAL_PROMPT", "0");
     // Messages are read here. Not LC_ALL: hooks and filters may need UTF-8.

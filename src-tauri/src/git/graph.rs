@@ -12,7 +12,7 @@ use tauri::State;
 
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::history::{commit_summary, commit_text, decode, shown_commit, CommitSummary};
+use crate::git::history::{commit_summary, commit_text, decode, shown_commit, uses_replace_refs, CommitSummary};
 use crate::git::repository::RepositoryState;
 
 /// Most commits returned per call.
@@ -138,6 +138,9 @@ fn collect_refs(repo: &git2::Repository) -> Result<Refs, GitError> {
             })
             .flatten();
         refs.push(GraphRef { name, kind, remote, oid: commit.id().to_string() });
+    }
+    if !uses_replace_refs(repo) {
+        replaced.clear();
     }
     Ok((refs, replaced))
 }
@@ -632,6 +635,10 @@ mod tests {
         run(&["replace", &commits[1], &other]);
         assert_eq!(shown(), log());
         assert!(shown().contains("reworded"));
+        run(&["config", "core.useReplaceRefs", "false"]);
+        assert_eq!(shown(), log());
+        let details = crate::git::history::commit_details(&repo, &commits[1]).unwrap();
+        assert_eq!(details.message.trim_end(), "c1");
         run(&["replace", "-d", &commits[1]]);
 
         std::fs::create_dir_all(repo.path().join("info")).unwrap();

@@ -7,7 +7,7 @@ use tauri::State;
 use crate::git::cli::{download_missing_files, git_available, run_git};
 use crate::git::error::GitError;
 use crate::git::history::shown_commit;
-use crate::git::repository::{RepositoryState, is_there_under_another_form, real_paths};
+use crate::git::repository::{RepositoryState, entry_of, is_there_under_another_form, real_paths};
 use crate::git::staging::has_external_filter;
 
 /// Origin type of a diff line.
@@ -415,7 +415,7 @@ pub async fn get_file_diff_hunks(
 }
 
 /// Get diff for staged changes (HEAD -> index).
-fn get_staged_diff(
+pub(crate) fn get_staged_diff(
     repo: &git2::Repository,
     file_path: &str,
     diff_opts: &mut git2::DiffOptions,
@@ -444,7 +444,7 @@ fn get_staged_diff(
 
     // Get new content from index
     let index = repo.index()?;
-    let new_content = if let Some(entry) = index.get_path(Path::new(file_path), 0) {
+    let new_content = if let Some(entry) = entry_of(&index, file_path) {
         if entry.mode == 0o160000 {
             return Ok((old_content, submodule_text(entry.id), hunks, false));
         }
@@ -470,7 +470,7 @@ pub(crate) fn workdir_diff<'r>(
 ) -> Result<git2::Diff<'r>, GitError> {
     let diff = repo.diff_index_to_workdir(None, Some(diff_opts))?;
     let deleted = diff.deltas().any(|delta| delta.status() == git2::Delta::Deleted);
-    let filtered = repo.index()?.get_path(Path::new(path), 0).is_some()
+    let filtered = entry_of(&repo.index()?, path).is_some()
         && has_external_filter(repo, Path::new(path));
     if (filtered || deleted && is_there_under_another_form(repo, path)) && git_available() {
         let context = format!("-U{context_lines}");
@@ -486,7 +486,7 @@ pub(crate) fn workdir_diff<'r>(
 }
 
 /// Get diff for unstaged changes (index -> workdir).
-fn get_unstaged_diff(
+pub(crate) fn get_unstaged_diff(
     repo: &git2::Repository,
     file_path: &str,
     diff_opts: &mut git2::DiffOptions,
@@ -507,11 +507,11 @@ fn get_unstaged_diff(
 
     // Get old content from index
     let index = repo.index()?;
-    let old_content = if let Some(entry) = index.get_path(Path::new(file_path), 0)
+    let old_content = if let Some(entry) = entry_of(&index, file_path)
         && entry.mode == 0o160000
     {
         submodule_text(entry.id).into_bytes()
-    } else if let Some(entry) = index.get_path(Path::new(file_path), 0) {
+    } else if let Some(entry) = entry_of(&index, file_path) {
         let blob = repo.find_blob(entry.id)?;
         if blob.is_binary() {
             return Ok((String::new(), String::new(), hunks, true));
@@ -668,11 +668,15 @@ pub async fn get_file_base64(
     read_file_base64(&repo_path, &file_path).await
 }
 
-async fn read_file_base64(repo_path: &Path, file_path: &str) -> Result<String, GitError> {
+pub(crate) async fn read_file_base64(repo_path: &Path, file_path: &str) -> Result<String, GitError> {
     let abs_path = resolve_within_repo(repo_path, file_path)?;
     let failed = |e| GitError::OperationFailed(format!("Failed to read file: {}", e));
-    let size = tokio::fs::metadata(&abs_path).await.map_err(failed)?.len();
-    refuse_too_large(size)?;
+    let metadata = tokio::fs::metadata(&abs_path).await.map_err(failed)?;
+    if !metadata.is_file() {
+        // Reading a pipe waits for somebody to write to it.
+        return Err(GitError::OperationFailed(format!("{file_path} is not a file")));
+    }
+    refuse_too_large(metadata.len())?;
     let data = tokio::fs::read(&abs_path).await.map_err(failed)?;
 
     let mime = mime_from_extension(file_path);

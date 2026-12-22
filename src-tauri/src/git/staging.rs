@@ -8,7 +8,7 @@ use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id, workdir_diff};
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, Untracked, file_statuses, fresh_index, patiently, real_paths, write_paths};
+use crate::git::repository::{RepositoryState, Untracked, file_statuses, entry_of, fresh_index, patiently, real_paths, write_paths};
 
 /// Status of a file in the working directory or index.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -188,7 +188,7 @@ fn write_staged_content(
     content: &[u8],
 ) -> Result<(), GitError> {
     let (mut index, version) = fresh_index(repo)?;
-    let mode = match index.get_path(Path::new(path), 0) {
+    let mode = match entry_of(&index, path) {
         Some(entry) => entry.mode,
         None => head_mode.unwrap_or(0o100644) as u32,
     };
@@ -276,7 +276,7 @@ fn stage_lines_in_repo(
     let diff = workdir_diff(repo, path, &mut diff_opts, 3)?;
     let patch = text_patch(&diff, path, &[hunk_index])?;
 
-    let base = match repo.index()?.get_path(Path::new(path), 0) {
+    let base = match entry_of(&repo.index()?, path) {
         Some(entry) => repo.find_blob(entry.id)?.content().to_vec(),
         None => Vec::new(),
     };
@@ -489,7 +489,14 @@ fn stage_path(
             true
         }
         Ok(meta) if meta.is_dir() => {
-            index.get_path(path, 0).is_some_and(|e| e.mode == 0o160000)
+            entry_of(index, path).is_some_and(|e| e.mode == 0o160000)
+        }
+        // Reading a pipe waits for somebody to write to it.
+        Ok(meta) if !meta.is_file() && !meta.is_symlink() => {
+            return Err(GitError::OperationFailed(format!(
+                "'{}' is not a file but a pipe, a socket or a device, which Git does not store",
+                path.display()
+            )));
         }
         Ok(_) => true,
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => false,
@@ -1813,5 +1820,55 @@ mod tests {
 
         let index = git2::Repository::open(dir.path()).unwrap().index().unwrap();
         assert!(["big", "small"].iter().all(|name| index.get_path(Path::new(name), 0).is_some()));
+    }
+
+    /// Opening a pipe waits for a writer, with the lock on the index held.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_does_not_hang() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let pipe = dir.path().join("pipe");
+        std::fs::write(&pipe, "tracked\n").unwrap();
+        stage_paths(&repo, &["pipe"]).unwrap();
+        std::fs::remove_file(&pipe).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+
+        let (done, finished) = std::sync::mpsc::channel();
+        let path = dir.path().to_path_buf();
+        std::thread::spawn(move || {
+            let repo = git2::Repository::open(&path).unwrap();
+            let staged = stage_all_in_repo(&repo).map_err(|e| e.to_string());
+            let browsed = crate::git::browse::read_from_workdir(&repo, "pipe").map(|_| ()).map_err(|e| e.to_string());
+            let image = crate::git::diff::read_file_base64(&path, "pipe");
+            let image = tauri::async_runtime::block_on(image).map(|_| ()).map_err(|e| e.to_string());
+            done.send([staged, browsed, image]).unwrap();
+        });
+        let results = finished.recv_timeout(std::time::Duration::from_secs(20)).expect("it hangs");
+        for result in results {
+            assert!(result.unwrap_err().contains("not a file"));
+        }
+    }
+
+    /// Paths no repository has. git2 panics on some of them.
+    #[test]
+    fn an_impossible_path_is_refused() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let folder = dir.path().to_path_buf();
+        let outside = tempfile::NamedTempFile::new_in(folder.parent().unwrap()).unwrap();
+        let absolute = outside.path().to_str().unwrap();
+        let above = format!("../{}", outside.path().file_name().unwrap().to_str().unwrap());
+        for path in ["", ".", "..", "/", "a\0b", "../", absolute, &above] {
+            if let Ok(mut options) = file_diff_options(path) {
+                let _ = crate::git::diff::get_staged_diff(&repo, path, &mut options);
+                let _ = crate::git::diff::get_unstaged_diff(&repo, path, &mut options, 3);
+            }
+            assert!(stage_hunks_in_repo(&repo, path, &[0]).is_err(), "{path:?}");
+            assert!(unstage_hunks_in_repo(&repo, path, &[0]).is_err(), "{path:?}");
+            assert!(stage_lines_in_repo(&repo, path, 0, &[]).is_err(), "{path:?}");
+            let _ = stage_paths(&repo, &[path]);
+            let _ = unstage_paths(&repo, &[path]);
+        }
+        let status = staging_status(&repo).unwrap();
+        assert!(status.staged.is_empty() && status.unstaged.is_empty());
     }
 }

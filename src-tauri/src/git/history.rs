@@ -134,6 +134,11 @@ pub(crate) fn commit_day(time: git2::Time) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+/// Whether git looks at what `git replace` made, unless told not to.
+pub(crate) fn uses_replace_refs(repo: &git2::Repository) -> bool {
+    repo.config().and_then(|config| config.get_bool("core.useReplaceRefs")).unwrap_or(true)
+}
+
 /// The commit `oid`, or what `git replace` put in its place, like git shows it.
 pub(crate) fn shown_commit(
     repo: &git2::Repository,
@@ -143,8 +148,8 @@ pub(crate) fn shown_commit(
     // Git gives up on a longer chain too.
     for _ in 0..5 {
         match repo.refname_to_id(&format!("refs/replace/{shown}")) {
-            Ok(replacement) => shown = replacement,
-            Err(_) => break,
+            Ok(replacement) if uses_replace_refs(repo) => shown = replacement,
+            _ => break,
         }
     }
     repo.find_commit(shown)
