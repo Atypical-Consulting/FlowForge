@@ -43,6 +43,16 @@ test("a 3D model comes back after the graphics context was lost", async ({
     .toBeGreaterThan(300);
 });
 
+test("says so when a 3D model is damaged", async ({ app, page, repo }) => {
+  repo.commit("model", { "cube.glb": "glTF\u0002\0\0\0damaged" });
+  await browseTo({ app, page }, repo, "cube.glb");
+  await expect(
+    page.getByText("This file is not a valid 3D model"),
+  ).toBeVisible();
+  await expect(page.getByText(/console/)).toHaveCount(0);
+  app.problems = [];
+});
+
 /** The app's "Mod" key; the chromium project claims to be Windows on any host. */
 const mod = (page: Page) =>
   page.evaluate(() => (/Mac/.test(navigator.userAgent) ? "Meta" : "Control"));

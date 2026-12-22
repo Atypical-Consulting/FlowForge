@@ -27,6 +27,15 @@ interface SceneRefs {
   resizeObserver: ResizeObserver;
 }
 
+/** A damaged file trips the parser, whose words then mean nothing to a reader. */
+const parseErrorMessage = (error: unknown) =>
+  error instanceof RangeError ||
+  error instanceof SyntaxError ||
+  error instanceof TypeError ||
+  !(error instanceof Error)
+    ? "This file is not a valid 3D model"
+    : error.message;
+
 export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -271,18 +280,12 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
         (error) => {
           if (disposed) return;
           console.error("[Viewer3dBlade] GLTF parse error:", error);
-          setFetchError(
-            error instanceof Error ? error.message : "Failed to parse 3D model",
-          );
+          setFetchError(parseErrorMessage(error));
         },
       );
     } catch (syncError) {
       console.error("[Viewer3dBlade] GLTF parse sync error:", syncError);
-      setFetchError(
-        syncError instanceof Error
-          ? syncError.message
-          : "Failed to parse 3D model",
-      );
+      setFetchError(parseErrorMessage(syncError));
     }
 
     // Keep animFrameId up to date in the ref
@@ -378,7 +381,7 @@ export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
     return (
       <BladeContentError
         message={fetchError}
-        detail="Failed to load 3D model — check browser console for details"
+        detail="Failed to load 3D model"
         onRetry={handleRetry}
       />
     );
