@@ -142,33 +142,54 @@ pub(super) async fn check_response_status(resp: reqwest::Response) -> Result<req
                     "GitHub API rate limit exceeded".to_string(),
                 ))
             } else {
-                let body = resp.text().await.unwrap_or_default();
-                Err(GitHubError::Forbidden(body))
+                Err(GitHubError::Forbidden(error_text(resp).await))
             }
         }
-        404 => {
-            let body = resp.text().await.unwrap_or_default();
-            Err(GitHubError::NotFound(body))
-        }
-        405 => {
-            let body = resp.text().await.unwrap_or_default();
-            Err(GitHubError::MergeNotAllowed(body))
-        }
-        409 => {
-            let body = resp.text().await.unwrap_or_default();
-            Err(GitHubError::HeadChanged(body))
-        }
-        422 => {
-            let body = resp.text().await.unwrap_or_default();
-            Err(GitHubError::ValidationFailed(body))
-        }
-        _ => {
-            let body = resp.text().await.unwrap_or_default();
-            Err(GitHubError::ApiError(format!(
-                "HTTP {}: {}",
-                status, body
-            )))
-        }
+        404 => Err(GitHubError::NotFound(error_text(resp).await)),
+        405 => Err(GitHubError::MergeNotAllowed(error_text(resp).await)),
+        409 => Err(GitHubError::HeadChanged(error_text(resp).await)),
+        422 => Err(GitHubError::ValidationFailed(error_text(resp).await)),
+        _ => Err(GitHubError::ApiError(error_text(resp).await)),
+    }
+}
+
+/// What went wrong, in words. GitHub answers errors with a JSON object holding
+/// a `message` and, for validation failures, a list of `errors`.
+async fn error_text(resp: reqwest::Response) -> String {
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
+        // An HTML page from a proxy or an outage is of no use to the user.
+        return format!("GitHub answered {status}");
+    };
+
+    let details: Vec<String> = json["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|error| {
+            let text = |key: &str| error[key].as_str();
+            match (error.as_str().or(text("message")), text("field"), text("code")) {
+                (Some(message), ..) => Some(message.to_string()),
+                (None, Some("head"), Some("invalid")) => {
+                    Some("the branch does not exist on GitHub, push it first".to_string())
+                }
+                (None, Some("base"), Some("invalid")) => {
+                    Some("the base branch does not exist on GitHub".to_string())
+                }
+                (None, Some(field), Some(code)) => {
+                    Some(format!("{field} is {}", code.replace('_', " ")))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+
+    let message = json["message"].as_str().unwrap_or_default();
+    match (message, details.is_empty()) {
+        ("", true) => format!("GitHub answered {status}"),
+        (message, true) => message.to_string(),
+        (message, false) => format!("{message}: {}", details.join("; ")),
     }
 }
 
@@ -245,5 +266,26 @@ mod tests {
                 GitHubError::NotAuthenticated
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn errors_are_worded_not_raw_json() {
+        let body = r#"{"message":"Validation Failed","errors":[
+            {"resource":"PullRequest","code":"custom","message":"No commits between main and x"},
+            {"resource":"PullRequest","field":"head","code":"invalid"}],
+            "documentation_url":"https://docs.github.com"}"#;
+        assert_eq!(
+            failure(422, &[], body).await.to_string(),
+            "Validation failed: Validation Failed: No commits between main and x; \
+             the branch does not exist on GitHub, push it first"
+        );
+        assert_eq!(
+            failure(404, &[], r#"{"message":"Not Found"}"#).await.to_string(),
+            "Not found: Not Found"
+        );
+        assert_eq!(
+            failure(502, &[], "<html>").await.to_string(),
+            "API error: GitHub answered 502 Bad Gateway"
+        );
     }
 }
