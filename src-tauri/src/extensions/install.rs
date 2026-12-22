@@ -234,7 +234,7 @@ pub async fn extension_cancel_install(temp_path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Recursively copy a directory and its contents.
+/// Recursively copy a directory and its contents, symbolic links excepted.
 async fn copy_dir_recursive(
     src: &std::path::Path,
     dst: &std::path::Path,
@@ -255,7 +255,16 @@ async fn copy_dir_recursive(
         let entry_path = entry.path();
         let dest_path = dst.join(entry.file_name());
 
-        if entry_path.is_dir() {
+        // Not followed: a link in an untrusted repository can point anywhere.
+        let file_type = entry
+            .file_type()
+            .await
+            .map_err(|e| format!("Failed to inspect file: {}", e))?;
+        if file_type.is_symlink() {
+            continue;
+        }
+
+        if file_type.is_dir() {
             Box::pin(copy_dir_recursive(&entry_path, &dest_path)).await?;
         } else {
             tokio::fs::copy(&entry_path, &dest_path)
@@ -363,5 +372,24 @@ mod tests {
         let climbing = clone_dir().join("..").to_string_lossy().into_owned();
         assert!(fetched_clone(&climbing).is_err());
         assert!(fetched_clone(&clone_dir().to_string_lossy()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn copying_does_not_follow_links_out_of_the_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        std::fs::create_dir(&src).unwrap();
+        std::fs::write(dir.path().join("secret"), "s").unwrap();
+        std::fs::write(src.join("index.js"), "").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret"), src.join("file")).unwrap();
+        std::os::unix::fs::symlink(&src, src.join("loop")).unwrap();
+
+        copy_dir_recursive(&src, &dst).await.unwrap();
+        let copied: Vec<_> = std::fs::read_dir(&dst)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(copied, ["index.js"]);
     }
 }
