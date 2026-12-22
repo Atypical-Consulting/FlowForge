@@ -229,4 +229,15 @@ describe("refreshRepositoryState", () => {
       "feature/payments",
     );
   });
+
+  it("reloads a graph that was loaded empty or failed to load", async () => {
+    // Graph opened before the first commit
+    useGitOpsStore.setState({ nodes: [], topologyLastRefresh: 1 });
+    await refreshRepositoryState(createTestQueryClient());
+    expect(mockCommands.getCommitGraph).toHaveBeenCalledTimes(1);
+
+    useGitOpsStore.setState({ topologyLastRefresh: 0, topologyError: "boom" });
+    await refreshRepositoryState(createTestQueryClient());
+    expect(mockCommands.getCommitGraph).toHaveBeenCalledTimes(2);
+  });
 });

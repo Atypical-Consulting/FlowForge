@@ -58,7 +58,12 @@ export async function refreshRepositoryState(
     // its error in the store), so the sidebar row/badge follow HEAD for free.
     store.loadWorktrees(),
   ];
-  if (store.nodes.length > 0) {
+  // An empty or failed graph counts as opened: the first commit must appear.
+  if (
+    store.nodes.length > 0 ||
+    store.topologyLastRefresh > 0 ||
+    store.topologyError
+  ) {
     tasks.push(store.loadGraph());
   }
 
