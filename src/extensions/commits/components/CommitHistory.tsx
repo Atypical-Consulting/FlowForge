@@ -28,6 +28,8 @@ export function CommitHistory({
 }: CommitHistoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [authorFilter, setAuthorFilter] = useState("");
+  // How many rows the list needs; grows as the user scrolls to the end.
+  const [wantedRows, setWantedRows] = useState(PAGE_SIZE);
   const externalContributor = useInsightsStore((s) => s.selectedContributor);
 
   // Regular paginated history (when not searching)
@@ -72,9 +74,6 @@ export function CommitHistory({
   const allCommits = isSearching
     ? (searchQueryResult.data ?? [])
     : (historyQuery.data?.pages.flat() ?? []);
-  const isLoading = isSearching
-    ? searchQueryResult.isLoading
-    : historyQuery.isLoading;
   const error = isSearching ? searchQueryResult.error : historyQuery.error;
 
   // Start from the contributor selected in the insights dashboard (an email).
@@ -84,6 +83,7 @@ export function CommitHistory({
 
   const handleAuthorChange = useCallback((author: string) => {
     setAuthorFilter(author);
+    setWantedRows(PAGE_SIZE);
     useInsightsStore.getState().selectContributor(null);
   }, []);
 
@@ -96,6 +96,19 @@ export function CommitHistory({
         c.authorEmail === authorFilter,
     );
   }, [allCommits, authorFilter]);
+
+  // The author filter only sees loaded commits, so a page can add few rows or
+  // none: keep loading until the list is long enough or the history ends.
+  const { hasNextPage, isFetching, isError, fetchNextPage } = historyQuery;
+  const needsMore =
+    !isSearching && hasNextPage && !isError && commits.length < wantedRows;
+  useEffect(() => {
+    if (needsMore && !isFetching) fetchNextPage();
+  });
+
+  const isLoading = isSearching
+    ? searchQueryResult.isLoading
+    : historyQuery.isLoading || (needsMore && commits.length === 0);
 
   // Auto-select first commit when data loads and no selection exists (old mode only)
   useEffect(() => {
@@ -165,15 +178,7 @@ export function CommitHistory({
         ) : (
           <Virtuoso
             data={commits}
-            endReached={() => {
-              if (
-                !isSearching &&
-                historyQuery.hasNextPage &&
-                !historyQuery.isFetchingNextPage
-              ) {
-                historyQuery.fetchNextPage();
-              }
-            }}
+            endReached={() => setWantedRows(commits.length + PAGE_SIZE)}
             itemContent={(_, commit) => (
               <button
                 type="button"

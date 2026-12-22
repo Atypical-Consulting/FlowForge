@@ -95,4 +95,29 @@ describe("CommitHistory", () => {
     expect(screen.getByText("commit 1")).toBeInTheDocument();
     expect(useInsightsStore.getState().selectedContributor).toBeNull();
   });
+
+  it("looks for the author beyond the commits already loaded", async () => {
+    // Bob wrote only the oldest of 170 commits: four pages back.
+    historyOf([
+      ...Array.from({ length: 169 }, (_, i) => commit(i)),
+      commit(169, bob),
+    ]);
+    useInsightsStore.getState().selectContributor("bob@x.org");
+    await renderHistory();
+
+    expect(await screen.findByText("commit 169")).toBeInTheDocument();
+  });
+
+  it("still loads one page at a time while scrolling without a filter", async () => {
+    historyOf(Array.from({ length: 170 }, (_, i) => commit(i)));
+    await renderHistory();
+    await screen.findByText("commit 49");
+    expect(mockCommands.getCommitHistory).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("scroll to end"));
+    });
+    await screen.findByText("commit 99");
+    expect(mockCommands.getCommitHistory).toHaveBeenCalledTimes(2);
+  });
 });
