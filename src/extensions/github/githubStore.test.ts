@@ -69,4 +69,37 @@ describe("GitHub sign-in", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(store().authStep).toBe("success");
   });
+
+  it("ignores the answer to a poll that was cancelled", async () => {
+    const poll = deferred<unknown>();
+    commands.githubPollAuth.mockReturnValueOnce(poll.promise);
+    await store().startDeviceFlow(["repo"]);
+
+    store().cancelAuth();
+    poll.resolve(signedIn);
+    await flush();
+
+    expect(store()).toMatchObject({
+      authStep: "scopes",
+      isAuthenticated: false,
+    });
+    // The backend had stored the token by then
+    expect(commands.githubSignOut).toHaveBeenCalledOnce();
+  });
+
+  it("polls only for the latest code after a restart", async () => {
+    const stale = deferred<unknown>();
+    commands.githubPollAuth
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue(err("AuthorizationPending"));
+    await store().startDeviceFlow(["repo"]);
+    store().cancelAuth();
+    await store().startDeviceFlow(["repo"]);
+    stale.resolve(err("AuthorizationPending"));
+    await flush();
+
+    commands.githubPollAuth.mockClear();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(commands.githubPollAuth.mock.calls).toEqual([["device-2", 5]]);
+  });
 });

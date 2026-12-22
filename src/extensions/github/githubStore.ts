@@ -166,6 +166,14 @@ export const useGitHubStore = create<GitHubState>()(
             pollInterval,
           );
 
+          // Cancelled or restarted in the meantime
+          if (get().deviceCode !== deviceCode) {
+            if (result.status === "ok" && !get().isAuthenticated) {
+              await commands.githubSignOut();
+            }
+            return;
+          }
+
           if (result.status === "error") {
             const err = result.error;
             switch (err.type) {
@@ -255,6 +263,7 @@ export const useGitHubStore = create<GitHubState>()(
           // Check rate limit after successful auth
           get().checkRateLimit();
         } catch (e) {
+          if (get().deviceCode !== deviceCode) return;
           set(
             {
               authError: e instanceof Error ? e.message : String(e),
