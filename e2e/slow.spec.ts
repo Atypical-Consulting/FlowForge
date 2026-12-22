@@ -57,9 +57,9 @@ test("reads a list of the sidebar again after a failure", async ({
       err: { type: "OperationFailed", message: "disk not ready" },
     }));
   await app.open(repo);
-  for (const [id, title, row] of [
-    ["tags", "Tags", "v1"],
-    ["worktree-panel", "Worktrees", "main"],
+  for (const [id, title, row, cmd] of [
+    ["tags", "Tags", "v1", "list_tags"],
+    ["worktree-panel", "Worktrees", "main", "list_worktrees"],
   ]) {
     const section = page.locator(`[data-section-id$="${id}"]`);
     await section.getByText(title, { exact: true }).click();
@@ -67,7 +67,8 @@ test("reads a list of the sidebar again after a failure", async ({
     await expect(section.getByText(/^No /)).toHaveCount(0);
     if (id === "tags") repo.git("tag", "v1");
     await expect(section.getByRole("alert")).toBeVisible();
-    app.stubs.clear();
+    // Only this one: the new tag has every list read again
+    app.stubs.delete(cmd);
     await section.getByRole("button", { name: "Retry" }).click();
     await expect(section.getByText(row).first()).toBeVisible();
     await expect(section.getByRole("alert")).toHaveCount(0);
