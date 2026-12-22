@@ -5,6 +5,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use tauri::State;
 
+use crate::git::branch::checkout_tree_safe;
 use crate::git::commit::conflicted_paths;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
@@ -167,18 +168,7 @@ pub(crate) fn merge_branch_in_repo(
         // clobber dirty files, matching `git merge`'s refusal to fast-forward
         // over local changes. Doing this before moving the ref also ensures
         // HEAD is not left advanced on a dirty working tree.
-        let target_tree = source_commit.tree()?;
-        repo.checkout_tree(
-            target_tree.as_object(),
-            Some(git2::build::CheckoutBuilder::new().safe()),
-        )
-        .map_err(|e| {
-            if e.message().contains("conflict") || e.message().contains("overwrite") {
-                GitError::DirtyWorkingDirectory
-            } else {
-                GitError::from(e)
-            }
-        })?;
+        checkout_tree_safe(repo, source_commit.as_object())?;
 
         // Update reference to point to source commit
         repo.reference(
@@ -575,6 +565,36 @@ mod tests {
         assert!(matches!(err, GitError::SignatureError(_)), "got {err:?}");
         assert_eq!(repo.state(), git2::RepositoryState::Clean);
         assert!(!dir.path().join("topic.txt").exists());
+    }
+
+    /// `notes.txt` staged as "mine", with the file on disk back to its HEAD version.
+    fn stage_only(repo: &git2::Repository, content: &str) {
+        let head = read_file(repo, "notes.txt");
+        write_file(repo, "notes.txt", content);
+        crate::gitflow::test_support::stage_file(repo, "notes.txt");
+        write_file(repo, "notes.txt", &head);
+    }
+
+    fn staged(repo: &git2::Repository) -> String {
+        let index = repo.index().unwrap();
+        let entry = index.get_path(std::path::Path::new("notes.txt"), 0).unwrap();
+        String::from_utf8(repo.find_blob(entry.id).unwrap().content().to_vec()).unwrap()
+    }
+
+    #[test]
+    fn a_fast_forward_does_not_discard_staged_work() {
+        let (_dir, repo) = init_repo();
+        let before = commit_file(&repo, "notes.txt", "old\n", "notes");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "notes.txt", "topic\n", "topic edit");
+        checkout(&repo, "main");
+        stage_only(&repo, "mine\n");
+
+        let err = merge_branch_in_repo(&repo, "topic").unwrap_err();
+
+        assert!(matches!(err, GitError::CheckoutWouldOverwrite(ref f) if f == "notes.txt"), "{err:?}");
+        assert_eq!(staged(&repo), "mine\n");
+        assert_eq!(repo.head().unwrap().target(), Some(before));
     }
 
     #[test]
