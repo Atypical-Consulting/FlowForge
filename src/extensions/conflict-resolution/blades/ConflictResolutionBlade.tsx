@@ -258,86 +258,95 @@ export function ConflictResolutionBlade({
               </div>
             </div>
           ) : (
-            <ResizablePanelLayout
-              autoSaveId="conflict-editor-split"
-              direction="vertical"
-            >
-              {/* Diff view: ours vs theirs */}
-              <ResizablePanel id="conflict-diff" defaultSize={45} minSize={20}>
-                <ConflictDiffView
-                  oursContent={activeFile.oursFullContent}
-                  theirsContent={activeFile.theirsFullContent}
-                  language={language}
-                  oursName={
-                    activeFile.deletedBy === "ours"
-                      ? `${activeFile.oursName} (deleted)`
-                      : activeFile.oursName
-                  }
-                  theirsName={
-                    activeFile.deletedBy === "theirs"
-                      ? `${activeFile.theirsName} (deleted)`
-                      : activeFile.theirsName
-                  }
-                />
-              </ResizablePanel>
-
-              <ResizeHandle className="h-1 w-full cursor-row-resize" />
-
-              {/* Result editor with hunk actions */}
-              <ResizablePanel
-                id="conflict-result"
-                defaultSize={55}
-                minSize={20}
-              >
-                <div className="flex flex-col h-full">
-                  {/* Hunk actions bar */}
-                  <ConflictHunkActions
-                    hunks={activeFile.hunks}
-                    filePath={activeFile.path}
-                    onResolveHunk={handleResolveHunk}
-                    onUndo={handleUndo}
-                    undoAvailable={activeFile.undoStack.length > 0}
-                  />
-
-                  {/* Result editor */}
-                  <ConflictResultEditor
-                    // One undo history per file.
-                    key={activeFile.path}
-                    content={activeFile.resultContent}
-                    language={language}
-                    onChange={handleResultChange}
-                  />
-
-                  {/* Bottom toolbar */}
-                  <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-ctp-surface0 bg-ctp-mantle">
-                    <button
-                      type="button"
-                      onClick={handleReset}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded border border-ctp-surface1 text-ctp-subtext0 hover:bg-ctp-surface0 transition-colors"
-                      aria-label="Reset file to original conflicted state"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      Reset File
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleResolve}
-                      disabled={!canResolve}
-                      title={
-                        canResolve
-                          ? "Write the result to disk and stage the file"
-                          : "Choose a side or edit the result for every conflict first"
+            // A low window scrolls: both editors need some lines
+            <div className="h-full overflow-y-auto">
+              <div className="h-full min-h-128">
+                <ResizablePanelLayout
+                  autoSaveId="conflict-editor-split"
+                  direction="vertical"
+                >
+                  {/* Diff view: ours vs theirs */}
+                  <ResizablePanel
+                    id="conflict-diff"
+                    defaultSize={45}
+                    minSize={20}
+                  >
+                    <ConflictDiffView
+                      oursContent={activeFile.oursFullContent}
+                      theirsContent={activeFile.theirsFullContent}
+                      language={language}
+                      oursName={
+                        activeFile.deletedBy === "ours"
+                          ? `${activeFile.oursName} (deleted)`
+                          : activeFile.oursName
                       }
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded font-medium transition-colors bg-ctp-green text-ctp-base hover:bg-ctp-green/80 disabled:opacity-40 disabled:cursor-not-allowed"
-                      aria-label="Mark file as resolved and stage it"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      Mark as Resolved
-                    </button>
-                  </div>
-                </div>
-              </ResizablePanel>
-            </ResizablePanelLayout>
+                      theirsName={
+                        activeFile.deletedBy === "theirs"
+                          ? `${activeFile.theirsName} (deleted)`
+                          : activeFile.theirsName
+                      }
+                    />
+                  </ResizablePanel>
+
+                  <ResizeHandle className="h-1 w-full cursor-row-resize" />
+
+                  {/* Result editor with hunk actions */}
+                  <ResizablePanel
+                    id="conflict-result"
+                    defaultSize={55}
+                    minSize={20}
+                  >
+                    <div className="flex flex-col h-full">
+                      {/* Hunk actions bar */}
+                      <ConflictHunkActions
+                        hunks={activeFile.hunks}
+                        filePath={activeFile.path}
+                        onResolveHunk={handleResolveHunk}
+                        onUndo={handleUndo}
+                        undoAvailable={activeFile.undoStack.length > 0}
+                      />
+
+                      {/* Result editor */}
+                      <ConflictResultEditor
+                        // One undo history per file.
+                        key={activeFile.path}
+                        content={activeFile.resultContent}
+                        language={language}
+                        onChange={handleResultChange}
+                      />
+
+                      {/* Bottom toolbar */}
+                      <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-ctp-surface0 bg-ctp-mantle">
+                        <button
+                          type="button"
+                          onClick={handleReset}
+                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded border border-ctp-surface1 text-ctp-subtext0 hover:bg-ctp-surface0 transition-colors"
+                          aria-label="Reset file to original conflicted state"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Reset File
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleResolve}
+                          disabled={!canResolve}
+                          title={
+                            canResolve
+                              ? "Write the result to disk and stage the file"
+                              : "Choose a side or edit the result for every conflict first"
+                          }
+                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded font-medium transition-colors bg-ctp-green text-ctp-base hover:bg-ctp-green/80 disabled:opacity-40 disabled:cursor-not-allowed"
+                          aria-label="Mark file as resolved and stage it"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Mark as Resolved
+                        </button>
+                      </div>
+                    </div>
+                  </ResizablePanel>
+                </ResizablePanelLayout>
+              </div>
+            </div>
           )}
         </ResizablePanel>
       </ResizablePanelLayout>

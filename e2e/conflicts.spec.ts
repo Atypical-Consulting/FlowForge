@@ -140,3 +140,25 @@ test("staging a file with conflict markers asks first and leads to the resolver"
   await expect.poll(unresolved).toBe("");
   expect(repo.git("show", ":a.txt")).toBe("both");
 });
+
+test("the result can be read and edited in a low window", async ({
+  app,
+  page,
+  createRepo,
+}) => {
+  // The default window at 200%
+  await page.setViewportSize({ width: 600, height: 400 });
+  const repo = createRepo();
+  conflict(repo, { "a.txt": "a\n" }, { "a.txt": "o\n" }, { "a.txt": "t\n" });
+  await openResolver(app, page, repo);
+  const result = page.locator(".monaco-editor").last();
+  await expect(result).toContainText("<<<<<<<");
+  await result.scrollIntoViewIfNeeded();
+  // Five lines, those of the smallest conflict
+  await expect
+    .poll(async () => (await result.boundingBox())?.height)
+    .toBeGreaterThan(5 * 18);
+  const done = page.getByRole("button", { name: "Mark file as resolved" });
+  await done.scrollIntoViewIfNeeded();
+  await expect(done).toBeInViewport({ ratio: 1 });
+});
