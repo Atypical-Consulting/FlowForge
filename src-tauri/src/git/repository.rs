@@ -193,7 +193,7 @@ pub(crate) fn file_statuses(
             }
         }
     }
-    if untracked != Untracked::No && has_nested_unignore(repo, &index) {
+    if untracked != Untracked::No && has_nested_unignore(repo, &index, &files) {
         let args = ["ls-files", "--others", "--exclude-standard", "-z"];
         let output = run_git(repo, &args, &[], &[]).unwrap_or_default();
         let known: HashSet<String> = files.iter().map(|(path, _)| path.clone()).collect();
@@ -257,14 +257,21 @@ fn git_statuses(
     Some(files.collect())
 }
 
-/// Whether a tracked `.gitignore` below the root has a `!pattern`.
-fn has_nested_unignore(repo: &git2::Repository, index: &git2::Index) -> bool {
+/// Whether a `.gitignore` below the root, tracked or among the changed `files`,
+/// has a `!pattern`.
+fn has_nested_unignore(
+    repo: &git2::Repository,
+    index: &git2::Index,
+    files: &[(String, git2::Status)],
+) -> bool {
     let Some(workdir) = repo.workdir() else { return false };
-    index.iter().any(|entry| {
-        entry.path.ends_with(b"/.gitignore")
-            && std::fs::read_to_string(workdir.join(&*String::from_utf8_lossy(&entry.path)))
+    let unignores = |path: &str| {
+        path.ends_with("/.gitignore")
+            && std::fs::read_to_string(workdir.join(path))
                 .is_ok_and(|rules| rules.lines().any(|line| line.starts_with('!')))
-    })
+    };
+    index.iter().any(|entry| unignores(&String::from_utf8_lossy(&entry.path)))
+        || files.iter().any(|(path, _)| unignores(path))
 }
 
 /// Keep edits made in the same second as the last index write visible to git.
