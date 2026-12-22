@@ -4,7 +4,12 @@ import { invalidateRepositoryQueries } from "@/core/lib/repositoryRefresh";
 import { registerStoreForReset } from "@/framework/stores/registry";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
-import { buildResolvedContent } from "./lib/conflictParser";
+import {
+  buildResolvedContent,
+  hasConflictMarkers,
+  parseConflictMarkers,
+  resolvedText,
+} from "./lib/conflictParser";
 import type {
   ConflictFile,
   ConflictHunk,
@@ -20,6 +25,31 @@ function deriveStatus(hunks: ConflictHunk[]): FileResolutionStatus {
   return "partially-resolved";
 }
 
+/**
+ * Bring the hunks in line with the result text: conflicts nobody chose a side
+ * for count as resolved ("custom") once the text was merged by hand, here or
+ * in another editor.
+ */
+function syncManualResolution(
+  file: ConflictFile,
+  resultContent: string,
+): Pick<ConflictFile, "hunks" | "resultContent" | "status"> {
+  const { oursFullContent: ours, theirsFullContent: theirs } = file;
+  const wholeFile = file.hunks.some((h) => h.markers === undefined);
+  const untouched =
+    resultContent === ours ||
+    // One side deleted the file: git left the other one, undecided.
+    ((!ours || !theirs) && resultContent === file.workingContent);
+  const manual =
+    !hasConflictMarkers(resultContent) && !(wholeFile && untouched);
+  const hunks = file.hunks.map((h) =>
+    h.resolution === null || h.resolution === "custom"
+      ? { ...h, resolution: manual ? ("custom" as const) : null }
+      : h,
+  );
+  return { hunks, resultContent, status: deriveStatus(hunks) };
+}
+
 function createPlaceholder(path: string): ConflictFile {
   return {
     path,
@@ -29,11 +59,24 @@ function createPlaceholder(path: string): ConflictFile {
     oursFullContent: "",
     theirsFullContent: "",
     baseFullContent: "",
+    workingContent: "",
     resultContent: "",
     undoStack: [],
     oursName: "HEAD",
     theirsName: "MERGE_HEAD",
   };
+}
+
+/** The file as git left it, conflict markers included; null if unreadable. */
+async function readWorkingFile(path: string): Promise<string | null> {
+  try {
+    const result = await commands.getFileDiff(path, false, 0);
+    return result.status === "ok" && !result.data.isBinary
+      ? result.data.newContent
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function samePaths(files: Map<string, ConflictFile>, paths: string[]): boolean {
@@ -131,12 +174,19 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
   openConflictFile: async (path: string) => {
     const existing = get().files.get(path);
-    if (existing?.loaded) {
+    const untouched =
+      existing?.undoStack.length === 0 &&
+      existing.resultContent === existing.workingContent;
+    // Read an untouched file again: it may have changed on disk meanwhile.
+    if (existing?.loaded && !untouched) {
       if (get().activeFilePath !== path) set({ activeFilePath: path });
       return existing;
     }
 
-    set({ activeFilePath: path, loadingPath: path });
+    set({
+      activeFilePath: path,
+      loadingPath: existing?.loaded ? get().loadingPath : path,
+    });
 
     const finishLoading = () => {
       if (get().loadingPath === path) set({ loadingPath: null });
@@ -167,10 +217,12 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     const theirsContent = data.theirs ?? "";
     const baseContent = data.base ?? "";
 
-    // git2 gives us the clean ours/theirs blobs (index stages 2 and 3), not
-    // the marker-laden working tree file, so the whole file is one hunk.
-    const hunks: ConflictHunk[] = [];
-    if (oursContent !== theirsContent) {
+    // The markers in the working tree file delimit the real conflicts; around
+    // them git has already merged both sides. Without any (a deleted side, a
+    // custom merge driver...) the choice is between whole files.
+    const workingContent = (await readWorkingFile(path)) ?? oursContent;
+    const hunks = parseConflictMarkers(workingContent);
+    if (hunks.length === 0 && oursContent !== theirsContent) {
       hunks.push({
         id: "hunk-0",
         startLine: 1,
@@ -184,21 +236,42 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       });
     }
 
+    let blocked: string | undefined;
+    if (/[\0\uFFFD]/.test(oursContent + theirsContent)) {
+      // Blobs are decoded lossily: writing them back would destroy the file.
+      blocked = `This is not a text file (or not UTF-8). Pick a version in a terminal with "git checkout --ours" or "--theirs", then "git add" it.`;
+    } else if (data.ours === null && data.theirs === null) {
+      blocked = `Both branches removed or renamed this file. Run "git rm" on it in a terminal.`;
+    }
+
     const file: ConflictFile = {
       path,
       loaded: true,
+      blocked,
+      deletedBy:
+        data.ours === null
+          ? "ours"
+          : data.theirs === null
+            ? "theirs"
+            : undefined,
       status: deriveStatus(hunks),
       hunks,
       oursFullContent: oursContent,
       theirsFullContent: theirsContent,
       baseFullContent: baseContent,
-      resultContent: oursContent, // Start with ours (VS Code convention)
+      workingContent,
+      resultContent: workingContent,
       undoStack: [],
       oursName: data.oursName,
       theirsName: data.theirsName,
     };
 
+    // Resolved further while it was being read again: keep that work.
+    const current = get().files.get(path);
+    if (existing?.loaded && current && current !== existing) return current;
+
     const files = new Map(get().files);
+    Object.assign(file, syncManualResolution(file, workingContent));
     files.set(path, file);
     set({
       files,
@@ -214,6 +287,14 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
     const hunkIndex = file.hunks.findIndex((h) => h.id === hunkId);
     if (hunkIndex === -1) return;
+    if (choice === file.deletedBy) {
+      // The backend can only write a file, which would leave an empty one.
+      const branch = choice === "ours" ? file.oursName : file.theirsName;
+      toast.error(
+        `${branch} deleted this file. To accept the deletion, run "git rm ${filePath}" in a terminal.`,
+      );
+      return;
+    }
 
     // Push undo entry
     const undoEntry: UndoEntry = {
@@ -226,41 +307,27 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       h.id === hunkId ? { ...h, resolution: choice } : h,
     );
 
-    // Build new result content based on the resolution choice
-    let newResultContent: string;
     const hunk = updatedHunks[hunkIndex];
-
-    if (updatedHunks.length === 1) {
-      // Single hunk — just use the resolved content directly
-      switch (choice) {
-        case "ours":
-          newResultContent = hunk.oursContent;
-          break;
-        case "theirs":
-          newResultContent = hunk.theirsContent;
-          break;
-        case "both":
-          newResultContent = `${hunk.oursContent}\n${hunk.theirsContent}`;
-          break;
-        case "custom":
-          newResultContent = file.resultContent;
-          break;
-        default:
-          newResultContent = file.resultContent;
-      }
+    const parts = file.resultContent.split(hunk.markers ?? "\0");
+    let newResultContent: string;
+    if (!hunk.markers) {
+      newResultContent = resolvedText(hunk, choice);
+    } else if (parts.length === 2) {
+      // Still marked in the result: replace it there, keeping manual edits.
+      newResultContent = parts.join(resolvedText(hunk, choice));
     } else {
-      // Multi-hunk — rebuild from original with all resolved hunks
       newResultContent = buildResolvedContent(
-        file.oursFullContent,
+        file.workingContent,
         updatedHunks,
       );
     }
 
     const updatedFile: ConflictFile = {
       ...file,
-      hunks: updatedHunks,
-      resultContent: newResultContent,
-      status: deriveStatus(updatedHunks),
+      ...syncManualResolution(
+        { ...file, hunks: updatedHunks },
+        newResultContent,
+      ),
       undoStack: [...file.undoStack, undoEntry],
     };
 
@@ -297,7 +364,7 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     const file = files.get(filePath);
     if (!file) return;
 
-    files.set(filePath, { ...file, resultContent: content });
+    files.set(filePath, { ...file, ...syncManualResolution(file, content) });
     set({ files });
   },
 
@@ -313,9 +380,10 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
     files.set(filePath, {
       ...file,
-      hunks: resetHunks,
-      resultContent: file.oursFullContent,
-      status: "unresolved" as const,
+      ...syncManualResolution(
+        { ...file, hunks: resetHunks },
+        file.workingContent,
+      ),
       undoStack: [],
     });
     set({ files });
@@ -330,6 +398,31 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     }
     if (!file.loaded) {
       toast.error(`Cannot resolve ${filePath}: conflict content not loaded`);
+      return false;
+    }
+
+    if (file.blocked) {
+      toast.error(`Cannot resolve ${filePath}: ${file.blocked}`);
+      return false;
+    }
+
+    const onDisk = await readWorkingFile(filePath);
+    if (onDisk !== null && onDisk !== file.workingContent) {
+      const files = new Map(get().files);
+      const updated = {
+        ...file,
+        workingContent: onDisk,
+        hunks: parseConflictMarkers(onDisk),
+        undoStack: [],
+      };
+      files.set(filePath, {
+        ...updated,
+        ...syncManualResolution(updated, file.resultContent),
+      });
+      set({ files });
+      toast.error(
+        `${filePath} changed on disk since it was opened. Mark it as resolved again to overwrite it, or reset it to load that version.`,
+      );
       return false;
     }
 
@@ -378,8 +471,11 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
   isFileFullyResolved: (filePath: string) => {
     const file = get().files.get(filePath);
-    if (!file || !file.loaded) return false;
-    return file.hunks.every((h) => h.resolution !== null);
+    if (!file || !file.loaded || file.blocked) return false;
+    return (
+      file.hunks.every((h) => h.resolution !== null) &&
+      !hasConflictMarkers(file.resultContent)
+    );
   },
 }));
 

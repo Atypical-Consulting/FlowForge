@@ -73,8 +73,9 @@ export function CommitForm() {
   );
 
   const { commit, isCommitting, commitError } = useCommitExecution({
-    onCommitSuccess: () => {
-      setMessage("");
+    onCommitSuccess: (committed) => {
+      // Keep whatever was typed while the commit was running.
+      setMessage((current) => (current === committed ? "" : current));
       amendPrefill.setAmend(false);
     },
   });
@@ -85,21 +86,41 @@ export function CommitForm() {
   // (the backend refuses it too), so amend is forced off while merging.
   const amend = amendPrefill.amend && !mergeInProgress;
 
+  // Unticking amend must give back the draft it replaced, and never erase text
+  // the user wrote or edited themselves.
+  const replacedDraft = useRef({ draft: "", prefilled: "" });
+  const toggleAmend = (checked: boolean) =>
+    amendPrefill.toggleAmend(checked, {
+      onPrefill: (msg) => {
+        replacedDraft.current = { draft: message, prefilled: msg };
+        setMessage(msg);
+      },
+      onClear: () => {
+        const { draft, prefilled } = replacedDraft.current;
+        if (message === prefilled) setMessage(draft);
+      },
+      hasContent: message.trim().length > 0,
+    });
+
+  // On another branch "the last commit" is not the one that was loaded.
+  const headKey =
+    repoStatus && `${repoStatus.repoPath}\n${repoStatus.branchName}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: headKey is the trigger
+  useEffect(() => {
+    if (amendPrefill.amend) toggleAmend(false);
+  }, [headKey]);
+
   // Listen for toggle-amend event from keyboard shortcut
   useEffect(() => {
     const handleToggleAmend = () => {
       if (mergeInProgress) return;
-      amendPrefill.toggleAmend(!amendPrefill.amend, {
-        onPrefill: (msg) => setMessage(msg),
-        onClear: () => setMessage(""),
-        hasContent: message.trim().length > 0,
-      });
+      toggleAmend(!amendPrefill.amend);
     };
     document.addEventListener("toggle-amend", handleToggleAmend);
     return () => {
       document.removeEventListener("toggle-amend", handleToggleAmend);
     };
-  }, [amendPrefill, message, mergeInProgress]);
+  });
 
   // Auto-reset conventional commit mode when extension is disabled
   useEffect(() => {
@@ -114,6 +135,11 @@ export function CommitForm() {
   const prefilledMergeMessage = useRef<string | null>(null);
   useEffect(() => {
     if (!operationInProgress) {
+      // Finished or aborted: git's message must not label the next commit.
+      const prepared = prefilledMergeMessage.current;
+      if (prepared !== null && message === stripCommentLines(prepared)) {
+        setMessage("");
+      }
       prefilledMergeMessage.current = null;
       return;
     }
@@ -140,9 +166,8 @@ export function CommitForm() {
   const hasCommittableChanges = hasStagedFiles || mergeInProgress;
 
   // Handle commit from ConventionalCommitForm
-  const handleConventionalCommit = (commitMessage: string) => {
+  const handleConventionalCommit = (commitMessage: string) =>
     commit(commitMessage, false);
-  };
 
   // Simple form logic
   const canSimpleCommit =
@@ -248,7 +273,7 @@ export function CommitForm() {
           )}
           {commitError && (
             <p className="text-xs text-ctp-red text-center">
-              {String(commitError)}
+              {commitError.message}
             </p>
           )}
         </div>
@@ -291,13 +316,7 @@ export function CommitForm() {
                     checked={amend}
                     disabled={mergeInProgress}
                     aria-label="Amend last commit"
-                    onChange={(e) =>
-                      amendPrefill.toggleAmend(e.target.checked, {
-                        onPrefill: (msg) => setMessage(msg),
-                        onClear: () => setMessage(""),
-                        hasContent: message.trim().length > 0,
-                      })
-                    }
+                    onChange={(e) => toggleAmend(e.target.checked)}
                     className="rounded border-ctp-surface2"
                   />
                   <span className="text-xs">Amend last commit</span>
@@ -360,7 +379,7 @@ export function CommitForm() {
 
           {commitError && (
             <p className="text-xs text-ctp-red text-center">
-              {String(commitError)}
+              {commitError.message}
             </p>
           )}
         </div>

@@ -32,18 +32,26 @@ export function DiffBlade({ source }: DiffBladeProps) {
 
   const isStagingMode = source.mode === "staging";
 
-  const { hunks, toggleHunk, stageHunks, unstageHunks, isOperationPending } =
-    useHunkStaging({
-      filePath: source.filePath,
-      staged: isStagingMode ? source.staged : false,
-      enabled: isStagingMode,
-    });
+  const {
+    hunks,
+    toggleHunk,
+    stageHunks,
+    unstageHunks,
+    isOperationPending: isHunkStagingPending,
+  } = useHunkStaging({
+    filePath: source.filePath,
+    staged: isStagingMode ? source.staged : false,
+    enabled: isStagingMode,
+  });
 
   const lineStagingResult = useLineStaging({
     filePath: source.filePath,
     staged: isStagingMode ? source.staged : false,
     hunks,
   });
+
+  const isOperationPending =
+    isHunkStagingPending || lineStagingResult.isLineStagingPending;
 
   const handleToggleInline = useCallback(() => {
     setDiffViewMode(inline ? "side-by-side" : "inline");
@@ -103,7 +111,10 @@ export function DiffBlade({ source }: DiffBladeProps) {
         onTogglePreview={() => setShowPreview((v) => !v)}
         trailing={
           isStagingMode ? (
-            <StagingDiffNavigation currentFilePath={source.filePath} />
+            <StagingDiffNavigation
+              currentFilePath={source.filePath}
+              staged={source.staged}
+            />
           ) : undefined
         }
         stagingActions={

@@ -322,14 +322,28 @@ describe("mergeMachine", () => {
       unsubscribe();
     });
 
-    it("moves to error when the abort fails", async () => {
+    it("says so when the abort fails, and lets the user try again", async () => {
       await bringToConflicted(actor);
       mocked.abortMerge.mockResolvedValue(gitError("cannot abort"));
 
       actor.send({ type: "ABORT" });
-      await waitFor(actor, (s) => s.matches("error"));
+      await waitFor(actor, (s) => !s.matches("aborting"));
 
-      expect(actor.getSnapshot().context.error).toBe("cannot abort");
+      expect(useToastStore.getState().toasts.at(-1)?.message).toContain(
+        "cannot abort",
+      );
+      expect(actor.getSnapshot().value).toBe("conflicted");
+      actor.send({ type: "ABORT" });
+      expect(mocked.abortMerge).toHaveBeenCalledTimes(2);
+    });
+
+    it("notices that the merge was already aborted elsewhere", async () => {
+      await bringToConflicted(actor);
+      mocked.abortMerge.mockResolvedValue(gitError("no merge in progress"));
+      mocked.getMergeStatus.mockResolvedValue(status(false));
+
+      actor.send({ type: "ABORT" });
+      await waitFor(actor, (s) => s.matches("idle"));
     });
   });
 });

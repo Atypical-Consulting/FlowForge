@@ -71,7 +71,7 @@ export function CommitActionBar({
           ) : amend ? (
             <>
               <RotateCcw className="w-4 h-4" />
-              Amend & Force Push
+              Amend & Push
             </>
           ) : (
             "Commit & Push"

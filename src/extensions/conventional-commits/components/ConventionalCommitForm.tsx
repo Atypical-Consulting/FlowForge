@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { cn } from "@/framework/lib/utils";
 import { useConventionalCommit } from "../hooks/useConventionalCommit";
+import { useConventionalStore } from "../store";
 import { BreakingChangeSection } from "./BreakingChangeSection";
 import { CharacterProgress } from "./CharacterProgress";
 import { CommitActionBar } from "./CommitActionBar";
@@ -12,7 +13,8 @@ import { ValidationErrors } from "./ValidationErrors";
 const MAX_DESCRIPTION_LENGTH = 72;
 
 interface ConventionalCommitFormProps {
-  onCommit: (message: string) => void;
+  /** Resolves with whether the commit was created. */
+  onCommit: (message: string) => Promise<boolean>;
   onCancel?: () => void;
   disabled?: boolean;
 }
@@ -62,10 +64,15 @@ export function ConventionalCommitForm({
     initializeSuggestions();
   }, [initializeSuggestions]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (canCommit && !disabled) {
-      onCommit(currentMessage);
+    if (!canCommit || disabled) return;
+    const committed = await onCommit(currentMessage);
+    // Never clear a message that was not committed.
+    if (
+      committed &&
+      useConventionalStore.getState().buildCommitMessage() === currentMessage
+    ) {
       reset();
     }
   };

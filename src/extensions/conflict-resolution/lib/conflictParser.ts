@@ -1,132 +1,90 @@
-import type { ConflictHunk } from "../types";
+import type { ConflictHunk, ResolutionChoice } from "../types";
+
+/** What a choice puts in the file, given both sides of a conflict. */
+export function resolvedText(
+  hunk: Pick<ConflictHunk, "oursContent" | "theirsContent">,
+  choice: ResolutionChoice,
+): string {
+  const { oursContent: ours, theirsContent: theirs } = hunk;
+  if (choice === "ours") return ours;
+  if (choice === "theirs") return theirs;
+  // Both: the first side may lack its final newline at the end of the file.
+  const separator = ours === "" || ours.endsWith("\n") ? "" : "\n";
+  return ours + separator + theirs;
+}
 
 /**
- * Parse git conflict markers from file content into structured hunks.
+ * Parse the conflicts of a working tree file, as left by git.
  *
- * Scans for standard `<<<<<<<`, `=======`, `>>>>>>>` markers and extracts
- * the ours/theirs content for each conflict region.
+ * Line endings are kept as they are, and the common ancestor that the diff3
+ * styles add after `|||||||` belongs to neither side.
  */
 export function parseConflictMarkers(content: string): ConflictHunk[] {
-  // Normalize CRLF to LF
-  const normalized = content.replace(/\r\n/g, "\n");
-  const lines = normalized.split("\n");
+  const lines = content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const hunks: ConflictHunk[] = [];
+  const isMarker = (line: string, char: string) =>
+    line.startsWith(char.repeat(7)) && /^(\s|$)/.test(line.slice(7));
 
-  let i = 0;
-  let hunkIndex = 0;
+  let start = -1;
+  let side: "ours" | "base" | "theirs" = "ours";
+  let ours = "";
+  let theirs = "";
 
-  while (i < lines.length) {
-    // Look for conflict start marker
-    if (lines[i].startsWith("<<<<<<<")) {
-      const startLine = i + 1; // 1-indexed
-      const oursLines: string[] = [];
-      const theirsLines: string[] = [];
-
-      i++; // Skip the <<<<<<< line
-
-      // Collect "ours" content until =======
-      while (i < lines.length && !lines[i].startsWith("=======")) {
-        oursLines.push(lines[i]);
-        i++;
-      }
-
-      if (i >= lines.length) break; // Malformed: no separator found
-
-      i++; // Skip the ======= line
-
-      // Collect "theirs" content until >>>>>>>
-      while (i < lines.length && !lines[i].startsWith(">>>>>>>")) {
-        theirsLines.push(lines[i]);
-        i++;
-      }
-
-      const endLine = i + 1; // 1-indexed, inclusive of >>>>>>> line
-
+  lines.forEach((line, i) => {
+    if (isMarker(line, "<")) {
+      start = i;
+      side = "ours";
+      ours = "";
+      theirs = "";
+    } else if (start < 0) {
+      return;
+    } else if (side === "ours" && isMarker(line, "|")) {
+      side = "base";
+    } else if (side !== "theirs" && isMarker(line, "=")) {
+      side = "theirs";
+    } else if (side === "theirs" && isMarker(line, ">")) {
       hunks.push({
-        id: `hunk-${hunkIndex}`,
-        startLine,
-        endLine,
-        oursContent: oursLines.join("\n"),
-        theirsContent: theirsLines.join("\n"),
+        id: `hunk-${hunks.length}`,
+        startLine: start + 1,
+        endLine: i + 1,
+        oursContent: ours,
+        theirsContent: theirs,
+        markers: lines.slice(start, i + 1).join(""),
         resolution: null,
       });
-
-      hunkIndex++;
-      i++; // Skip the >>>>>>> line
-    } else {
-      i++;
+      start = -1;
+    } else if (side === "ours") {
+      ours += line;
+    } else if (side === "theirs") {
+      theirs += line;
     }
-  }
+  });
 
   return hunks;
 }
 
-/**
- * Build resolved file content by replacing conflict marker regions
- * with the chosen resolution for each hunk.
- *
- * @param originalContent - The file content with conflict markers
- * @param hunks - The parsed hunks with resolution choices
- * @returns The resolved file content
- */
+/** Whether any part of a conflict marker is left, even a broken one. */
+export function hasConflictMarkers(content: string): boolean {
+  return /^(<{7}|>{7})(\s|$)/m.test(content);
+}
+
+/** Replace each resolved conflict of `content`, leaving the others marked. */
 export function buildResolvedContent(
-  originalContent: string,
+  content: string,
   hunks: ConflictHunk[],
 ): string {
-  const normalized = originalContent.replace(/\r\n/g, "\n");
-  const lines = normalized.split("\n");
-  const result: string[] = [];
-
-  let i = 0;
-  let hunkIndex = 0;
-
-  while (i < lines.length) {
-    if (lines[i].startsWith("<<<<<<<") && hunkIndex < hunks.length) {
-      const hunk = hunks[hunkIndex];
-
-      if (hunk.resolution === null) {
-        // Unresolved: leave original markers in place
-        while (i < lines.length && !lines[i].startsWith(">>>>>>>")) {
-          result.push(lines[i]);
-          i++;
-        }
-        if (i < lines.length) {
-          result.push(lines[i]); // Include >>>>>>> line
-          i++;
-        }
-      } else {
-        // Resolved: skip the marker region and insert resolved content
-        // Skip past the >>>>>>> line
-        while (i < lines.length && !lines[i].startsWith(">>>>>>>")) {
-          i++;
-        }
-        if (i < lines.length) i++; // Skip >>>>>>> line
-
-        // Insert resolved content based on choice
-        switch (hunk.resolution) {
-          case "ours":
-            if (hunk.oursContent) result.push(hunk.oursContent);
-            break;
-          case "theirs":
-            if (hunk.theirsContent) result.push(hunk.theirsContent);
-            break;
-          case "both":
-            if (hunk.oursContent) result.push(hunk.oursContent);
-            if (hunk.theirsContent) result.push(hunk.theirsContent);
-            break;
-          case "custom":
-            // Custom edits are handled via resultContent directly
-            // Leave empty — the caller uses resultContent instead
-            break;
-        }
-      }
-
-      hunkIndex++;
-    } else {
-      result.push(lines[i]);
-      i++;
-    }
+  let result = "";
+  let rest = content;
+  for (const hunk of hunks) {
+    const markers = hunk.markers ?? "";
+    const at = rest.indexOf(markers);
+    result += rest.slice(0, at);
+    // A manual ("custom") resolution only exists in the edited text.
+    result +=
+      hunk.resolution && hunk.resolution !== "custom"
+        ? resolvedText(hunk, hunk.resolution)
+        : markers;
+    rest = rest.slice(at + markers.length);
   }
-
-  return result.join("\n");
+  return result + rest;
 }

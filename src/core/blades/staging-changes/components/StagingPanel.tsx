@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileCheck, FolderTree, List } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FileChange } from "../../../../bindings";
@@ -8,6 +8,7 @@ import { EmptyState } from "../../../components/ui/EmptyState";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { cn } from "../../../lib/utils";
 import { useUIStore as useStagingStore } from "../../../stores/domain/ui-state";
+import { useStagingActions } from "../hooks/useStagingActions";
 import { getSectionPaths } from "../utils/sectionPaths";
 import { FileList } from "./FileList";
 import { FileTreeSearch } from "./FileTreeSearch";
@@ -42,26 +43,16 @@ export function StagingPanel() {
   // path list so a section's "Stage All" never touches files outside that
   // section (e.g. staging "Changes" must not sweep in untracked files). The
   // global stage-everything action lives in the toolbar/shortcut, not here.
-  const stagePathsMutation = useMutation({
-    mutationFn: (paths: string[]) => commands.stageFiles(paths),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
-
-  const unstagePathsMutation = useMutation({
-    mutationFn: (paths: string[]) => commands.unstageFiles(paths),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
+  const { stageFiles, unstageFiles } = useStagingActions();
 
   const stageSection = (files: FileChange[]) => {
     const paths = getSectionPaths(files);
-    if (paths.length > 0) stagePathsMutation.mutate(paths);
+    if (paths.length > 0) stageFiles(paths);
   };
 
   const unstageSection = (files: FileChange[]) => {
     const paths = getSectionPaths(files);
-    if (paths.length > 0) unstagePathsMutation.mutate(paths);
+    if (paths.length > 0) unstageFiles(paths);
   };
 
   // Auto-select first file when data loads and no selection exists
@@ -156,13 +147,14 @@ export function StagingPanel() {
   // Apply conflicts filter
   const filteredStatus = useMemo(() => {
     if (!rawStatus) return null;
-    if (!showConflictsOnly) return rawStatus;
+    // The toggle disappears with the last conflict, so its filter must too.
+    if (!showConflictsOnly || conflictCount === 0) return rawStatus;
     return {
       staged: rawStatus.staged.filter((f) => f.status === "conflicted"),
       unstaged: rawStatus.unstaged.filter((f) => f.status === "conflicted"),
       untracked: [] as FileChange[],
     };
-  }, [rawStatus, showConflictsOnly]);
+  }, [rawStatus, showConflictsOnly, conflictCount]);
 
   // Compute set of partially staged file paths (appear in both staged and unstaged)
   const partiallyStagedPaths = useMemo(() => {
@@ -205,6 +197,10 @@ export function StagingPanel() {
   }
 
   const status = filteredStatus;
+  const matching = (files: FileChange[]) =>
+    files.filter((f) =>
+      f.path.toLowerCase().includes(searchFilter.toLowerCase()),
+    );
 
   const hasChanges =
     rawStatus.staged.length > 0 ||
@@ -297,7 +293,7 @@ export function StagingPanel() {
                   files={status.staged}
                   section="staged"
                   filter={searchFilter}
-                  onStageFolder={(paths) => unstagePathsMutation.mutate(paths)}
+                  onStageFolder={unstageFiles}
                   partiallyStagedPaths={partiallyStagedPaths}
                 />
               </div>
@@ -324,7 +320,7 @@ export function StagingPanel() {
                   files={status.unstaged}
                   section="unstaged"
                   filter={searchFilter}
-                  onStageFolder={(paths) => stagePathsMutation.mutate(paths)}
+                  onStageFolder={stageFiles}
                   partiallyStagedPaths={partiallyStagedPaths}
                 />
               </div>
@@ -351,7 +347,7 @@ export function StagingPanel() {
                   files={status.untracked}
                   section="untracked"
                   filter={searchFilter}
-                  onStageFolder={(paths) => stagePathsMutation.mutate(paths)}
+                  onStageFolder={stageFiles}
                   partiallyStagedPaths={partiallyStagedPaths}
                 />
               </div>
@@ -361,26 +357,26 @@ export function StagingPanel() {
           <>
             <FileList
               title="Staged Changes"
-              files={status.staged}
+              files={matching(status.staged)}
               section="staged"
               onUnstageAll={() => unstageSection(status.staged)}
-              onBulkUnstage={(paths) => unstagePathsMutation.mutate(paths)}
+              onBulkUnstage={unstageFiles}
               partiallyStagedPaths={partiallyStagedPaths}
             />
             <FileList
               title="Changes"
-              files={status.unstaged}
+              files={matching(status.unstaged)}
               section="unstaged"
               onStageAll={() => stageSection(status.unstaged)}
-              onBulkStage={(paths) => stagePathsMutation.mutate(paths)}
+              onBulkStage={stageFiles}
               partiallyStagedPaths={partiallyStagedPaths}
             />
             <FileList
               title="Untracked Files"
-              files={status.untracked}
+              files={matching(status.untracked)}
               section="untracked"
               onStageAll={() => stageSection(status.untracked)}
-              onBulkStage={(paths) => stagePathsMutation.mutate(paths)}
+              onBulkStage={stageFiles}
               partiallyStagedPaths={partiallyStagedPaths}
             />
           </>

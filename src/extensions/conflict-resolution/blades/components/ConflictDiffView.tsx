@@ -1,5 +1,5 @@
-import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
+import { DiffEditor } from "../../../../core/components/diff/DiffEditor";
 import { useMonacoTheme } from "../../../../core/hooks/useMonacoTheme";
 import { prepareDiffContent } from "../../../../core/lib/diffContent";
 import { MONACO_COMMON_OPTIONS } from "../../../../core/lib/monacoConfig";
@@ -20,19 +20,6 @@ export function ConflictDiffView({
   oursName,
   theirsName,
 }: ConflictDiffViewProps) {
-  const editorRef = useRef<Parameters<DiffOnMount>[0] | null>(null);
-
-  useEffect(() => {
-    return () => {
-      editorRef.current?.dispose();
-      editorRef.current = null;
-    };
-  }, []);
-
-  const handleMount: DiffOnMount = (editor) => {
-    editorRef.current = editor;
-  };
-
   const monacoTheme = useMonacoTheme();
   const options = useMemo(
     () => ({
@@ -84,7 +71,6 @@ export function ConflictDiffView({
           language={language}
           theme={monacoTheme}
           options={options}
-          onMount={handleMount}
         />
       </div>
     </div>

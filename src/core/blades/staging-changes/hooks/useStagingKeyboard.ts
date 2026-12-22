@@ -18,10 +18,13 @@ export function useStagingKeyboard({
   onExpand,
   onToggleStage,
 }: UseStagingKeyboardOptions): void {
-  const { stagingSelectedFile, selectFile } = useStagingStore();
+  const { stagingSelectedFile, stagingSelectedSection, selectFile } =
+    useStagingStore();
 
   const currentIndex = allFiles.findIndex(
-    (item) => item.file.path === stagingSelectedFile?.path,
+    (item) =>
+      item.file.path === stagingSelectedFile?.path &&
+      item.section === stagingSelectedSection,
   );
 
   useHotkeys(

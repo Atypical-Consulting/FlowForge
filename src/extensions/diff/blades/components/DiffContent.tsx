@@ -1,22 +1,13 @@
-import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
+import { DiffEditor } from "@/core/components/diff/DiffEditor";
 import { WholeFileDiffEditor } from "@/core/components/diff/WholeFileDiffEditor";
 import { useMonacoTheme } from "@/core/hooks/useMonacoTheme";
 import { prepareDiffContent } from "@/core/lib/diffContent";
 import { MONACO_COMMON_OPTIONS } from "@/core/lib/monacoConfig";
 import type { DiffHunkDetail } from "../../../../bindings";
 import "@/core/lib/monacoTheme";
+import type { LineSelection } from "../hooks/useLineStaging";
 import { StagingDiffEditor } from "./StagingDiffEditor";
-
-interface LineSelection {
-  selectedLines: Set<number>;
-  toggleLine: (lineNumber: number) => void;
-  selectRange: (toLine: number) => void;
-  clearSelection: () => void;
-  stageSelectedLines: () => void;
-  isLineStagingPending: boolean;
-  hasSelection: boolean;
-}
 
 interface StagingSource {
   filePath: string;
@@ -46,28 +37,6 @@ export function DiffContent({
   contextLines,
   stagingSource,
 }: DiffContentProps) {
-  const editorRef = useRef<Parameters<DiffOnMount>[0] | null>(null);
-  const modelsRef =
-    useRef<ReturnType<Parameters<DiffOnMount>[0]["getModel"]>>(null);
-
-  // Dispose models on unmount. keepCurrentOriginalModel/keepCurrentModifiedModel
-  // tell @monaco-editor/react to skip model disposal in its own cleanup so the
-  // editor is disposed first (correct order). This parent useEffect cleanup then
-  // runs after the child's, safely disposing the now-detached models.
-  useEffect(() => {
-    return () => {
-      modelsRef.current?.original?.dispose();
-      modelsRef.current?.modified?.dispose();
-      modelsRef.current = null;
-      editorRef.current = null;
-    };
-  }, []);
-
-  const handleMount: DiffOnMount = (editor) => {
-    editorRef.current = editor;
-    modelsRef.current = editor.getModel();
-  };
-
   const monacoTheme = useMonacoTheme();
   // Normalize trailing newlines so Monaco's line count matches git's and new
   // files don't render phantom empty removed/added lines.
@@ -153,9 +122,6 @@ export function DiffContent({
         language={language}
         theme={monacoTheme}
         options={options}
-        onMount={handleMount}
-        keepCurrentOriginalModel
-        keepCurrentModifiedModel
       />
     </div>
   );

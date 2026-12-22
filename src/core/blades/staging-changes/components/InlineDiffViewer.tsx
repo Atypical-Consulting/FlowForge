@@ -1,9 +1,10 @@
-import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
+import type { DiffOnMount } from "@monaco-editor/react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import type { editor } from "monaco-editor";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commands } from "../../../../bindings";
+import { DiffEditor } from "../../../components/diff/DiffEditor";
 import { WholeFileDiffEditor } from "../../../components/diff/WholeFileDiffEditor";
 import { useMonacoTheme } from "../../../hooks/useMonacoTheme";
 import { prepareDiffContent } from "../../../lib/diffContent";
@@ -66,6 +67,10 @@ export function InlineDiffViewer({
   // read it without re-firing every time a scroll-driven save updates the prop.
   const initialScrollTopRef = useRef(initialScrollTop);
   initialScrollTopRef.current = initialScrollTop;
+  // The editor outlives a change of file, so its listener must not close over
+  // the callback of the first one.
+  const onScrollRef = useRef(onScrollPositionChange);
+  onScrollRef.current = onScrollPositionChange;
 
   useEffect(() => {
     const timeout = setTimeout(() => {
@@ -83,6 +88,8 @@ export function InlineDiffViewer({
     queryKey: ["fileDiff", debouncedFilePath, debouncedStaged, 3],
     queryFn: () => commands.getFileDiff(debouncedFilePath, debouncedStaged, 3),
     staleTime: 5000,
+    // Like the file list, follow edits made outside the app.
+    refetchInterval: 2000,
     enabled: !!debouncedFilePath,
   });
 
@@ -105,7 +112,7 @@ export function InlineDiffViewer({
     }
     scrollDisposableRef.current?.dispose();
     scrollDisposableRef.current = codeEditor.onDidScrollChange((e) => {
-      onScrollPositionChange?.(e.scrollTop);
+      onScrollRef.current?.(e.scrollTop);
     });
   };
 
@@ -133,7 +140,7 @@ export function InlineDiffViewer({
     editor.setScrollTop(scrollTop);
   }, [debouncedFilePath, diff]);
 
-  if (error) {
+  if (error || result?.status === "error") {
     return (
       <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
         <p className="text-ctp-red text-sm">Failed to load diff</p>

@@ -6,6 +6,7 @@ const mockCommands = vi.hoisted(() => ({
   listConflictFiles: vi.fn(),
   getConflictContent: vi.fn(),
   resolveConflictFile: vi.fn(),
+  getFileDiff: vi.fn(),
 }));
 
 const mockToast = vi.hoisted(() => ({
@@ -40,6 +41,9 @@ describe("conflict store", () => {
     mockCommands.listConflictFiles.mockResolvedValue(ok(["README.md"]));
     mockCommands.getConflictContent.mockResolvedValue(ok(README_CONFLICT));
     mockCommands.resolveConflictFile.mockResolvedValue(ok(null));
+    mockCommands.getFileDiff.mockResolvedValue(
+      err({ type: "NotFound", message: "" }),
+    );
   });
 
   describe("loadConflictFiles", () => {
@@ -255,6 +259,113 @@ describe("conflict store", () => {
       expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
       expect(mockToast.error).toHaveBeenCalled();
       expect(store.isFileFullyResolved("README.md")).toBe(false);
+    });
+  });
+
+  describe("manual edits", () => {
+    const MARKED = "a\n<<<<<<< HEAD\no\n=======\nt\n>>>>>>> x\nb\n";
+    const open = async (newContent: string) => {
+      mockCommands.getFileDiff.mockResolvedValue(
+        ok({ newContent, isBinary: false }),
+      );
+      await useConflictStore.getState().openConflictFile("README.md");
+      return useConflictStore.getState();
+    };
+
+    it("lets a conflict merged by hand be marked as resolved", async () => {
+      const store = await open(MARKED);
+      expect(store.isFileFullyResolved("README.md")).toBe(false);
+      store.updateResultContent("README.md", MARKED.replace("o\n", "o2\n"));
+      expect(store.isFileFullyResolved("README.md")).toBe(false);
+
+      store.updateResultContent("README.md", "a\no and t\nb\n");
+      expect(store.isFileFullyResolved("README.md")).toBe(true);
+    });
+
+    it("accepts a file already merged in another editor", async () => {
+      const store = await open("merged elsewhere\n");
+      expect(store.getActiveFile()?.resultContent).toBe("merged elsewhere\n");
+      expect(store.isFileFullyResolved("README.md")).toBe(true);
+    });
+  });
+
+  it("refuses to write back a file that is not text", async () => {
+    // The backend decodes blobs lossily, so saving would destroy the file.
+    mockCommands.getConflictContent.mockResolvedValue(
+      ok({ ...README_CONFLICT, ours: "\uFFFDPNG\0a", theirs: "\uFFFDPNG\0b" }),
+    );
+    const store = useConflictStore.getState();
+    const file = await store.openConflictFile("README.md");
+    store.resolveHunk("README.md", "hunk-0", "ours");
+
+    expect(await store.markFileResolved("README.md")).toBe(false);
+    expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
+    expect(file?.blocked).toMatch(/not a text file/);
+  });
+
+  it("does not turn an accepted deletion into an empty file", async () => {
+    mockCommands.getConflictContent.mockResolvedValue(
+      ok({ ...README_CONFLICT, theirs: null }),
+    );
+    const store = useConflictStore.getState();
+    await store.openConflictFile("README.md");
+
+    store.resolveHunk("README.md", "hunk-0", "theirs");
+    expect(mockToast.error).toHaveBeenCalledWith(
+      expect.stringContaining("git rm"),
+    );
+    expect(store.isFileFullyResolved("README.md")).toBe(false);
+
+    store.resolveHunk("README.md", "hunk-0", "ours");
+    await store.markFileResolved("README.md");
+    expect(mockCommands.resolveConflictFile).toHaveBeenCalledWith(
+      "README.md",
+      README_CONFLICT.ours,
+    );
+  });
+
+  it("does not write an empty file when both sides removed it", async () => {
+    mockCommands.getConflictContent.mockResolvedValue(
+      ok({ ...README_CONFLICT, ours: null, theirs: null }),
+    );
+    const store = useConflictStore.getState();
+    await store.openConflictFile("README.md");
+    expect(await store.markFileResolved("README.md")).toBe(false);
+    expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
+  });
+
+  describe("a file changed on disk after it was opened", () => {
+    const onDisk = (newContent: string) =>
+      mockCommands.getFileDiff.mockResolvedValue(
+        ok({ newContent, isBinary: false }),
+      );
+
+    it("is read again when nothing was resolved here yet", async () => {
+      const store = useConflictStore.getState();
+      onDisk("<<<<<<< a\n1\n=======\n2\n>>>>>>> b\n");
+      await store.openConflictFile("README.md");
+      onDisk("merged elsewhere\n");
+      await store.openConflictFile("README.md");
+      expect(store.getActiveFile()?.resultContent).toBe("merged elsewhere\n");
+    });
+
+    it("is not overwritten without a warning", async () => {
+      const store = useConflictStore.getState();
+      onDisk("<<<<<<< a\n1\n=======\n2\n>>>>>>> b\n");
+      await store.openConflictFile("README.md");
+      store.resolveHunk("README.md", "hunk-0", "ours");
+      onDisk("merged elsewhere\n");
+
+      expect(await store.markFileResolved("README.md")).toBe(false);
+      expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
+      expect(store.getActiveFile()?.resultContent).toBe("1\n");
+
+      // Asking again is a decision to keep this result.
+      expect(await store.markFileResolved("README.md")).toBe(true);
+      expect(mockCommands.resolveConflictFile).toHaveBeenCalledWith(
+        "README.md",
+        "1\n",
+      );
     });
   });
 });
