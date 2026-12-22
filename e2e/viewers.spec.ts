@@ -149,3 +149,21 @@ test("a 3D model opened from a commit is that commit's", async ({
   await page.getByRole("button", { name: "Show metadata" }).click();
   await expect(page.getByText(`${model.length} B`)).toBeVisible();
 });
+
+test("a diff of megabytes on one line leaves the window usable", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.commit("build", { "bundle.txt": "x".repeat(2_000_000) });
+  repo.write("bundle.txt", `${"x".repeat(1_999_000)}y`);
+  await app.open(repo);
+  await page.getByText("bundle.txt").first().click();
+  const lines = page.locator(".monaco-diff-editor .view-line");
+  await expect(lines.first()).toContainText("xxx");
+  // Wrapped, the deleted line alone made tens of thousands of elements
+  await page.waitForTimeout(2000);
+  expect(await page.locator(".monaco-diff-editor *").count()).toBeLessThan(
+    5000,
+  );
+});

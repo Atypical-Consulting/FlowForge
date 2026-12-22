@@ -6,6 +6,12 @@ import {
 import { useEffect, useMemo, useRef } from "react";
 
 /**
+ * Bundled data or code on one line. Wrapped, Monaco draws all of a line at
+ * once, however long: several megabytes froze the window.
+ */
+const HUGE_LINE = /[^\n]{100000}/;
+
+/**
  * `@monaco-editor/react`'s DiffEditor, minus the error it raises on unmount.
  *
  * The library disposes the text models before the editor that still shows
@@ -37,9 +43,18 @@ export function DiffEditor({ onMount, options, ...props }: DiffEditorProps) {
   );
 
   // Monaco hides whitespace-only changes by default; git commits them.
+  const { original, modified } = props;
+  const isWrappable = useMemo(
+    () => !HUGE_LINE.test(original ?? "") && !HUGE_LINE.test(modified ?? ""),
+    [original, modified],
+  );
   const allOptions = useMemo(
-    () => ({ ignoreTrimWhitespace: false, ...options }),
-    [options],
+    () => ({
+      ignoreTrimWhitespace: false,
+      ...options,
+      ...(!isWrappable && { diffWordWrap: "off" as const }),
+    }),
+    [options, isWrappable],
   );
 
   return (
