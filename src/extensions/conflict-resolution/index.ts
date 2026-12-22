@@ -55,7 +55,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     label: "Merge Conflicts",
     icon: AlertTriangle,
     group: "git-actions",
-    priority: 40,
+    priority: 100,
+    commandId: "ext:conflict-resolution:open-conflict-resolution",
     when: () => {
       const count = useConflictStore.getState().conflictCount();
       return count > 0;

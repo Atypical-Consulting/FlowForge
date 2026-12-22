@@ -34,7 +34,7 @@ topology/
 
 | ID | Title | Category | Shortcut | Description |
 |----|-------|----------|----------|-------------|
-| `show-topology` | Show History | Navigation | `Mod+2` | Switch to the topology (history) view |
+| `show-graph` | Show Commit Graph | Navigation | | Show the history as a graph |
 
 ## Toolbar Actions
 

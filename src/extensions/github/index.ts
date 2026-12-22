@@ -155,6 +155,15 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   });
 
   api.registerCommand({
+    id: "account",
+    title: "GitHub Account",
+    category: "GitHub",
+    icon: GithubIcon,
+    action: () => openBlade("ext:github:account", {}),
+    enabled: () => useGitHubStore.getState().isAuthenticated,
+  });
+
+  api.registerCommand({
     id: "sign-out",
     title: "Sign out of GitHub",
     category: "GitHub",
@@ -235,71 +244,6 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     when: () => true,
     renderCustom: (_action, tabIndex) =>
       createElement(GitHubStatusButton!, { tabIndex }),
-  });
-
-  api.contributeToolbar({
-    id: "open-pull-requests",
-    label: "Pull Requests",
-    icon: GitPullRequest,
-    group: "views",
-    priority: 50,
-    when: () => {
-      const { isAuthenticated, detectedRemotes } = useGitHubStore.getState();
-      return isAuthenticated && detectedRemotes.length > 0;
-    },
-    execute: () => {
-      const remote = getSelectedRemote();
-      if (remote)
-        openBlade("ext:github:pull-requests", {
-          owner: remote.owner,
-          repo: remote.repo,
-        });
-    },
-  });
-
-  api.contributeToolbar({
-    id: "open-issues",
-    label: "Issues",
-    icon: CircleDot,
-    group: "views",
-    priority: 45,
-    when: () => {
-      const { isAuthenticated, detectedRemotes } = useGitHubStore.getState();
-      return isAuthenticated && detectedRemotes.length > 0;
-    },
-    execute: () => {
-      const remote = getSelectedRemote();
-      if (remote)
-        openBlade("ext:github:issues", {
-          owner: remote.owner,
-          repo: remote.repo,
-        });
-    },
-  });
-
-  api.contributeToolbar({
-    id: "create-pr",
-    label: "Create Pull Request",
-    icon: GitPullRequestCreate,
-    group: "views",
-    priority: 55,
-    when: () => {
-      const { isAuthenticated, detectedRemotes } = useGitHubStore.getState();
-      const repo = useRepositoryStore.getState();
-      return (
-        isAuthenticated &&
-        detectedRemotes.length > 0 &&
-        !!repo.repoStatus?.branchName
-      );
-    },
-    execute: () => {
-      const remote = getSelectedRemote();
-      if (remote)
-        openBlade("ext:github:create-pr", {
-          owner: remote.owner,
-          repo: remote.repo,
-        });
-    },
   });
 
   // Restore session from keychain on startup

@@ -22,7 +22,7 @@ test("leaves the diff views without an editor error", async ({
 
   await page.getByRole("button", { name: "Expand diff to full view" }).click();
   await expect(page.getByText("Stage Hunk")).toBeVisible();
-  await page.getByText("Topology", { exact: true }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(page.locator(".monaco-diff-editor")).toHaveCount(0);
   // `app` fails the test if anything was logged as an error.
 });

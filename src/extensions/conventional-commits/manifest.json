@@ -25,14 +25,6 @@
         "title": "Open Conventional Commit Composer",
         "category": "Repository"
       }
-    ],
-    "toolbar": [
-      {
-        "id": "changelog",
-        "label": "Changelog",
-        "group": "views",
-        "priority": 30
-      }
     ]
   },
   "permissions": null,

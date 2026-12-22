@@ -20,14 +20,6 @@
         "category": "Navigation"
       }
     ],
-    "toolbar": [
-      {
-        "id": "gitflow-guide",
-        "label": "Gitflow Guide",
-        "group": "views",
-        "priority": 50
-      }
-    ],
     "sidebarPanels": [
       { "id": "gitflow-panel", "title": "Gitflow", "defaultOpen": false }
     ]

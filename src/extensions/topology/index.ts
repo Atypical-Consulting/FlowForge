@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { History } from "lucide-react";
+import { History, Network } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { showTopologyView } from "../../core/lib/topologyNavigation";
@@ -16,7 +16,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   api.registerBlade({
     type: "topology-graph",
     icon: History,
-    title: "Topology",
+    title: "History",
     component: TopologyRootBlade,
     singleton: true,
     lazy: true,
@@ -25,18 +25,16 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     coreOverride: true,
   });
 
-  // 2. Register "Show History" command
+  // 2. The graph; the core "Show History" command shows the list
   api.registerCommand({
-    id: "show-topology",
-    title: "Show History",
-    description:
-      "Switch to the topology view on its History tab (Ctrl/Cmd+2; Ctrl/Cmd+1 shows Changes)",
+    id: "show-graph",
+    title: "Show Commit Graph",
+    description: "Show the history as a graph of its branches",
     category: "Navigation",
-    shortcut: "mod+2",
-    icon: History,
-    keywords: ["topology", "history", "graph", "commits"],
+    icon: Network,
+    keywords: ["topology", "history", "commits"],
     action: () => {
-      showTopologyView("history");
+      showTopologyView("graph");
     },
     enabled: () => !!useGitOpsStore.getState().repoStatus,
   });

@@ -160,7 +160,7 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
         onClick={toggleRepoDropdown}
         onKeyDown={handleTriggerKeyDown}
         className={cn(
-          "group flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors",
+          "group flex max-w-full items-center gap-2 px-2 py-1.5 rounded-md transition-colors",
           "hover:bg-ctp-surface0",
           isOpen && "bg-ctp-surface0",
         )}
@@ -168,15 +168,17 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
         aria-haspopup="listbox"
         aria-label={`Repository: ${currentName}`}
       >
-        <FolderGit className="w-4 h-4 text-ctp-subtext0" />
-        <span className="text-sm text-ctp-subtext1 font-medium">
+        <FolderGit className="w-4 h-4 shrink-0 text-ctp-subtext0" />
+        <span
+          className="text-sm text-ctp-subtext1 font-medium truncate"
+          title={currentName}
+        >
           {currentName}
         </span>
         <ChevronDown
           className={cn(
-            "w-3.5 h-3.5 text-ctp-overlay0 transition-all",
-            "opacity-0 group-hover:opacity-100",
-            isOpen && "opacity-100 rotate-180",
+            "w-3.5 h-3.5 shrink-0 text-ctp-subtext0 transition-transform",
+            isOpen && "rotate-180",
           )}
         />
       </button>

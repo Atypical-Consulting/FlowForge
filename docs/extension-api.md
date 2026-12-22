@@ -35,11 +35,12 @@ Built-in extensions that need to replace core blade types can set `coreOverride:
 api.registerBlade({
   type: "my-view",           // becomes ext:{id}:my-view
   title: "My View",
+  icon: MyIcon,              // optional: LucideIcon for the header and the strip
   component: MyComponent,    // React component
   singleton: true,           // optional: only one instance allowed
   lazy: true,                // optional: lazy-loaded
   wrapInPanel: true,         // optional: wrap in panel chrome
-  showBack: true,            // optional: show back button
+  showBack: true,            // optional: show the close button
   coreOverride: false,       // optional: skip namespace prefix
 });
 ```

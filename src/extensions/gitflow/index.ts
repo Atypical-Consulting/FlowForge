@@ -2,10 +2,7 @@ import { GitBranch, GitMerge } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { openBlade } from "@/framework/layout/bladeOpener";
-import {
-  isRepositoryOpen,
-  useGitOpsStore as useRepositoryStore,
-} from "../../core/stores/domain/git-ops";
+import { useGitOpsStore as useRepositoryStore } from "../../core/stores/domain/git-ops";
 import { GitflowPanel } from "./components";
 
 export async function onActivate(api: ExtensionAPI): Promise<void> {
@@ -35,19 +32,6 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     component: GitflowPanel,
     priority: 65,
     defaultOpen: false,
-  });
-
-  // Contribute toolbar action (replaces core tb:gitflow-guide)
-  api.contributeToolbar({
-    id: "gitflow-guide",
-    label: "Gitflow Guide",
-    icon: GitBranch,
-    group: "views",
-    priority: 50,
-    when: isRepositoryOpen,
-    execute: () => {
-      openBlade("gitflow-cheatsheet", {} as Record<string, never>);
-    },
   });
 
   // Register command palette entry (replaces core open-gitflow-cheatsheet)

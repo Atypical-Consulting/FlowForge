@@ -55,6 +55,7 @@ github/
 | ID | Title | Category | Description |
 |----|-------|----------|-------------|
 | `sign-in` | Sign in to GitHub | GitHub | Opens the OAuth device code flow |
+| `account` | GitHub Account | GitHub | Opens the account blade |
 | `sign-out` | Sign out of GitHub | GitHub | Clears the authenticated session |
 | `open-pull-requests` | View Pull Requests | GitHub | Opens the PR list blade |
 | `open-issues` | View Issues | GitHub | Opens the issue list blade |
@@ -65,9 +66,6 @@ github/
 | ID | Label | Group | Priority |
 |----|-------|-------|----------|
 | `github-status` | GitHub | app | 60 |
-| `open-pull-requests` | Pull Requests | views | 50 |
-| `open-issues` | Issues | views | 45 |
-| `create-pr` | Create Pull Request | views | 55 |
 
 ## Hooks & Stores
 

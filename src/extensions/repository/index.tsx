@@ -2,18 +2,13 @@ import { FolderOpen, FolderTree, GitFork, RefreshCw, X } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { openBlade } from "@/framework/layout/bladeOpener";
+import { toast } from "@/framework/stores/toast";
 import { BladeBreadcrumb } from "../../core/blades/_shared/BladeBreadcrumb";
 import { refreshRepositoryState } from "../../core/lib/repositoryRefresh";
 import {
   isRepositoryOpen,
   useGitOpsStore as useRepositoryStore,
 } from "../../core/stores/domain/git-ops";
-
-/** Shared repo-open condition (same source as the welcome-screen switch). */
-const whenRepoOpen = isRepositoryOpen;
-
-/** Shared repo-closed condition. */
-const whenRepoNotOpen = (): boolean => !isRepositoryOpen();
 
 export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Lazy component import
@@ -94,101 +89,36 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     enabled: () => !!useRepositoryStore.getState().repoStatus,
   });
 
-  // ── Toolbar actions ─────────────────────────────────────────────────
-  api.contributeToolbar({
-    id: "open-repo",
-    label: "Open Repository",
+  api.registerCommand({
+    id: "browse-files",
+    title: "Browse Repository Files",
+    description: "Look through the files of the current commit",
+    category: "Repository",
+    icon: FolderTree,
+    keywords: ["repository browser", "tree"],
+    action: () => openBlade("repo-browser", {} as Record<string, never>),
+    enabled: isRepositoryOpen,
+  });
+
+  api.registerCommand({
+    id: "reveal",
+    title: "Reveal in File Manager",
+    description: "Show the repository folder in Finder, Explorer or Files",
+    category: "Repository",
     icon: FolderOpen,
-    group: "app",
-    priority: 100,
-    commandId: "ext:repository:open-repository",
-    execute: () => {
-      document.dispatchEvent(new CustomEvent("open-repository-dialog"));
-    },
-  });
-
-  api.contributeToolbar({
-    id: "close-repo",
-    label: "Close Repository",
-    icon: X,
-    group: "navigation",
-    priority: 60,
-    commandId: "ext:repository:close-repository",
-    when: whenRepoOpen,
-    execute: () => {
-      useRepositoryStore.getState().closeRepository();
-    },
-  });
-
-  api.contributeToolbar({
-    id: "clone-repo",
-    label: "Clone Repository",
-    icon: GitFork,
-    group: "navigation",
-    priority: 40,
-    commandId: "ext:repository:clone-repository",
-    when: whenRepoNotOpen,
-    execute: () => {
-      document.dispatchEvent(new CustomEvent("clone-repository-dialog"));
-    },
-  });
-
-  api.contributeToolbar({
-    id: "reveal-in-finder",
-    label: "Reveal in File Manager",
-    icon: FolderOpen,
-    group: "navigation",
-    priority: 50,
-    when: whenRepoOpen,
-    execute: async () => {
+    keywords: ["finder", "explorer", "folder"],
+    action: async () => {
       try {
         const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
         const repoPath = useRepositoryStore.getState().repoStatus?.repoPath;
-        if (repoPath) {
-          await revealItemInDir(repoPath);
-        }
+        if (repoPath) await revealItemInDir(repoPath);
       } catch (e) {
-        const { toast } = await import("@/framework/stores/toast");
         toast.error(
           `Failed to reveal: ${e instanceof Error ? e.message : String(e)}`,
         );
       }
     },
-  });
-
-  api.contributeToolbar({
-    id: "refresh-all",
-    label: "Refresh All",
-    commandId: "ext:repository:refresh-all",
-    icon: RefreshCw,
-    group: "git-actions",
-    priority: 70,
-    when: whenRepoOpen,
-    isLoading: () => {
-      const repoStore = useRepositoryStore.getState();
-      return (
-        repoStore.branchIsLoading ||
-        repoStore.stashIsLoading ||
-        repoStore.tagIsLoading
-      );
-    },
-    execute: async () => {
-      await refreshRepositoryState().catch((e) => {
-        console.error("Refresh All failed:", e);
-      });
-    },
-  });
-
-  api.contributeToolbar({
-    id: "repo-browser",
-    label: "Browse Repository",
-    icon: FolderTree,
-    group: "views",
-    priority: 40,
-    when: whenRepoOpen,
-    execute: () => {
-      openBlade("repo-browser", {} as Record<string, never>);
-    },
+    enabled: isRepositoryOpen,
   });
 }
 

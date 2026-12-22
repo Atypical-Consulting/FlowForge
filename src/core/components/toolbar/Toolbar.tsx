@@ -82,8 +82,8 @@ export function Toolbar() {
       onKeyDown={handleKeyDown}
       // Width comes from the header (flex-1 min-w-0), never from the content:
       // overflow measurement relies on it (see useToolbarOverflow). The minimum
-      // is the overflow trigger, so that the header wraps rather than hide it.
-      className="flex flex-1 min-w-12 h-14 items-center justify-end gap-1"
+      // is the built-in actions; only the overflow trigger in a small window.
+      className="flex flex-1 min-w-12 md:min-w-72 h-full items-center justify-end gap-1"
     >
       {groupBoundaries.map(({ group, startIndex }, groupIdx) => {
         // Determine which actions from this group are still inline
@@ -109,7 +109,7 @@ export function Toolbar() {
             {groupInline.map((action, i) => {
               const itemIndex = startGlobal + i;
 
-              // Custom widget rendering (used by ThemeToggle, extension badges, etc.)
+              // Custom widget rendering (used by status and extension badges, etc.)
               if (action.renderCustom) {
                 return (
                   <div key={action.id} data-toolbar-item>

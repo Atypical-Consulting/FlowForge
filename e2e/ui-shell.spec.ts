@@ -90,8 +90,9 @@ test("the layout survives a restart, a drag and focus mode", async ({
   const width = async () =>
     Math.round((await sidebar.boundingBox())?.width ?? 0);
   const layout = async (name: string) => {
-    await page.getByRole("menuitem", { name: "View" }).click();
-    await page.getByRole("menuitem", { name: `Layout: ${name}` }).click();
+    await page.keyboard.press(`${mod()}+k`);
+    await page.getByPlaceholder(/command/i).fill(`Layout: ${name}`);
+    await page.keyboard.press("Enter");
   };
   await app.open(repo);
 
@@ -121,18 +122,28 @@ test("the layout survives a restart, a drag and focus mode", async ({
   await expect.poll(width).toBe(0);
 });
 
-test("the header stays usable in a narrow window", async ({
+test("the header stays on one row in a narrow window", async ({
   app,
-  repo,
+  createRepo,
   page,
 }) => {
-  repo.git("checkout", "-q", "-b", `feature/${"very-long-name-".repeat(8)}`);
-  await app.open(repo);
-  for (const width of [1200, 800, 560]) {
-    await page.setViewportSize({ width, height: 700 });
+  const long = createRepo(`a-repository-with-${"a-long-name-".repeat(4)}`);
+  long.commit("feat: first", { "a.txt": "a\n" });
+  long.git("checkout", "-q", "-b", `feature/${"very-long-name-".repeat(8)}`);
+  await app.open(long);
+  const header = page.getByRole("banner");
+  for (const width of [1200, 900, 800, 560]) {
+    await page.setViewportSize({ width, height: 600 });
+    // One row, with everything in it.
+    expect((await header.boundingBox())?.height).toBeLessThanOrEqual(57);
     for (const target of [
-      page.getByRole("button", { name: "Topology" }),
-      page.getByRole("button", { name: "More actions" }),
+      page.getByRole("button", { name: "Changes" }).first(),
+      page.getByRole("button", { name: "History" }),
+      page.getByLabel(/^Repository: /),
+      page.getByLabel(/^Branch: /),
+      width > 560
+        ? page.getByRole("button", { name: "Command Palette" })
+        : page.getByRole("button", { name: "More actions" }),
     ])
       await expect(target).toBeInViewport({ ratio: 1 });
   }
@@ -194,7 +205,7 @@ test("a repository opens in the default view, every time", async ({
   const other = createRepo("other");
   other.commit("feat: other", { "a.txt": "a\n" });
   app.settings.settings = { general: { defaultTab: "history" } };
-  const history = page.getByRole("button", { name: "History", pressed: true });
+  const history = page.getByRole("button", { name: "List", pressed: true });
 
   await app.open(repo);
   await expect(history).toBeVisible();

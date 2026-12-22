@@ -13,14 +13,6 @@
         "title": "Show Insights",
         "category": "Navigation"
       }
-    ],
-    "toolbar": [
-      {
-        "id": "insights",
-        "label": "Insights",
-        "group": "views",
-        "priority": 40
-      }
     ]
   },
   "trustLevel": "built-in"

@@ -1,4 +1,4 @@
-import { History, Network } from "lucide-react";
+import { List, Network } from "lucide-react";
 import { useOpenChildProps } from "@/framework/layout/bladeContext";
 import { cn } from "@/framework/lib/utils";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
@@ -48,8 +48,8 @@ export function TopologyRootBlade() {
               : "text-ctp-subtext0 hover:text-ctp-subtext1 hover:bg-ctp-surface0/50",
           )}
         >
-          <History className="w-3.5 h-3.5" />
-          History
+          <List className="w-3.5 h-3.5" />
+          List
         </button>
       </div>
 
