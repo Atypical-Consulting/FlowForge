@@ -249,9 +249,15 @@ fn read_from_workdir(repo: &git2::Repository, file_path: &str) -> Result<RepoFil
         .workdir()
         .ok_or_else(|| GitError::OperationFailed("Bare repository has no working directory".to_string()))?;
 
-    let full_path = safe_join(workdir, file_path)?;
-    let data = std::fs::read(&full_path)
-        .map_err(|_| GitError::PathNotFound(file_path.to_string()))?;
+    // A link is shown as git stores it, its target path: the target may be a
+    // folder, or lie outside the repository.
+    let parent = std::path::Path::new(file_path).parent().and_then(|p| p.to_str());
+    safe_join(workdir, parent.unwrap_or(file_path))?;
+    let data = match std::fs::read_link(workdir.join(file_path)) {
+        Ok(target) => target.to_string_lossy().into_owned().into_bytes(),
+        Err(_) => std::fs::read(safe_join(workdir, file_path)?)
+            .map_err(|_| GitError::PathNotFound(file_path.to_string()))?,
+    };
 
     let size = data.len() as u64;
 
@@ -359,6 +365,20 @@ mod tests {
 
         let names: Vec<_> = list_files(&repo, "").unwrap().into_iter().map(|e| e.name).collect();
         assert_eq!(names, [".github", ".env"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_untracked_link_shows_its_target() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let outside = tempfile::TempDir::new().unwrap();
+        fs::write(outside.path().join("secret"), "s").unwrap();
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        for (link, target) in [("a", "folder"), ("b", outside.path().to_str().unwrap())] {
+            std::os::unix::fs::symlink(target, dir.path().join(link)).unwrap();
+            assert_eq!(read_from_workdir(&repo, link).unwrap().content, target);
+        }
+        read_from_workdir(&repo, "b/secret").unwrap_err();
     }
 
     #[test]
