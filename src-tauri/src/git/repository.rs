@@ -166,6 +166,11 @@ pub(crate) fn file_statuses(
         {
             status.remove(Status::WT_DELETED);
         }
+        if status.contains(Status::WT_DELETED) && is_there_under_another_form(repo, path) {
+            status.remove(Status::WT_DELETED);
+            status.insert(Status::WT_MODIFIED);
+            filtered.insert(path.clone());
+        }
         if status.contains(Status::WT_MODIFIED) && has_external_filter(repo, Path::new(path)) {
             filtered.insert(path.clone());
         }
@@ -213,6 +218,14 @@ pub(crate) fn file_statuses(
         !status.is_empty() && !folder.is_some_and(|folder| conflicted.contains(folder))
     });
     Ok(files)
+}
+
+/// Whether a file that libgit2 takes for deleted is on disk. An accent can be a
+/// character of its own, which macOS treats as the same name and libgit2 does
+/// not when `core.precomposeUnicode` is set.
+pub(crate) fn is_there_under_another_form(repo: &git2::Repository, path: &str) -> bool {
+    let on_disk = repo.workdir().unwrap_or(repo.path()).join(path);
+    !path.is_ascii() && on_disk.symlink_metadata().is_ok_and(|file| !file.is_dir())
 }
 
 /// The paths behind those that [`file_statuses`] lists: a name that is not UTF-8
@@ -671,6 +684,28 @@ mod index_lock_tests {
 
         let size = |name| repo.index().unwrap().get_path(Path::new(name), 0).unwrap().file_size;
         assert_eq!((size("edited.txt"), size("clean.txt")), (0, 4));
+    }
+
+    /// Only macOS finds the file under both names.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_committed_with_separate_accents_is_not_deleted() {
+        let (dir, repo) = init_repo();
+        repo.config().unwrap().set_bool("core.precomposeunicode", false).unwrap();
+        for name in ["cafe\u{301}", "the\u{301}"] {
+            commit_file(&repo, name, "a\n", name);
+        }
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        repo.config().unwrap().set_bool("core.precomposeunicode", true).unwrap();
+        std::fs::write(dir.path().join("the\u{301}"), "edited\n").unwrap();
+
+        let files = file_statuses(&repo, Untracked::No).unwrap();
+
+        assert_eq!(files, [("the\u{301}".to_string(), git2::Status::WT_MODIFIED)]);
+        let mut opts = git2::DiffOptions::new();
+        opts.pathspec("the\u{301}").unwrap();
+        let diff = crate::git::diff::workdir_diff(&repo, "the\u{301}", &mut opts, 3).unwrap();
+        assert_eq!(diff.deltas().next().unwrap().status(), git2::Delta::Modified);
     }
 
     /// macOS refuses such a name on disk, but not in what others committed.

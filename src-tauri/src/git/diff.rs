@@ -6,7 +6,7 @@ use tauri::State;
 
 use crate::git::cli::{download_missing_files, git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, real_paths};
+use crate::git::repository::{RepositoryState, is_there_under_another_form, real_paths};
 use crate::git::staging::has_external_filter;
 
 /// Origin type of a diff line.
@@ -461,24 +461,27 @@ fn get_staged_diff(
 
 /// Changes of `path` that are not staged. What git would store for a file that
 /// goes through a filter or has another encoding is only known to git.
-fn workdir_diff<'r>(
+pub(crate) fn workdir_diff<'r>(
     repo: &'r git2::Repository,
     path: &str,
     diff_opts: &mut git2::DiffOptions,
     context_lines: u32,
 ) -> Result<git2::Diff<'r>, GitError> {
-    if repo.index()?.get_path(Path::new(path), 0).is_some()
-        && has_external_filter(repo, Path::new(path))
-        && git_available()
-    {
+    let diff = repo.diff_index_to_workdir(None, Some(diff_opts))?;
+    let deleted = diff.deltas().any(|delta| delta.status() == git2::Delta::Deleted);
+    let filtered = repo.index()?.get_path(Path::new(path), 0).is_some()
+        && has_external_filter(repo, Path::new(path));
+    if (filtered || deleted && is_there_under_another_form(repo, path)) && git_available() {
         let context = format!("-U{context_lines}");
         let options = ["--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
-        let args = [&["--literal-pathspecs", "diff", &context], &options[..], &["--", path]].concat();
+        // Without the setting, git would look for `path` with composed accents.
+        let git = ["-c", "core.precomposeUnicode=false", "--literal-pathspecs", "diff", &context];
+        let args = [&git, &options[..], &["--", path]].concat();
         let patch = run_git(repo, &args, &[("GIT_OPTIONAL_LOCKS", "0".to_string())], &[])
             .map_err(GitError::OperationFailed)?;
         return Ok(git2::Diff::from_buffer(&patch)?);
     }
-    Ok(repo.diff_index_to_workdir(None, Some(diff_opts))?)
+    Ok(diff)
 }
 
 /// Get diff for unstaged changes (index -> workdir).
