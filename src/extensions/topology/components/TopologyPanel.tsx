@@ -128,7 +128,8 @@ export function TopologyPanel({ onCommitSelect }: TopologyPanelProps) {
   return (
     <div className="h-full w-full relative bg-ctp-mantle flex flex-col">
       <div className="flex items-center">
-        <div className="flex-1">
+        {/* min-w-0: the branch names scroll instead of pushing the button out */}
+        <div className="flex-1 min-w-0">
           <LaneHeader lanes={laneInfo} />
         </div>
         <button
