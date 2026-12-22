@@ -4,6 +4,7 @@ use tauri::State;
 
 use crate::git::cli::{commit_needs_git, commit_with_git};
 use crate::git::error::GitError;
+use crate::git::history::decode;
 use crate::git::repository::{RepositoryState, patiently};
 
 /// Information about a created commit.
@@ -48,29 +49,18 @@ pub async fn get_last_commit_message(
         .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
 
     tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        // Get HEAD commit
-        let head = repo
-            .head()
-            .map_err(|_| GitError::EmptyRepository)?;
-        let commit = head
-            .peel_to_commit()
-            .map_err(|_| GitError::EmptyRepository)?;
-
-        let full_message = commit.message().unwrap_or("").to_string();
-
-        // Parse message into subject and body
-        let (subject, body) = parse_commit_message(&full_message);
-
-        Ok(LastCommitMessage {
-            subject,
-            body,
-            full_message,
-        })
+        last_commit_message(&git2::Repository::open(&repo_path)?)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+fn last_commit_message(repo: &git2::Repository) -> Result<LastCommitMessage, GitError> {
+    let head = repo.head().map_err(|_| GitError::EmptyRepository)?;
+    let commit = head.peel_to_commit().map_err(|_| GitError::EmptyRepository)?;
+    let full_message = decode(commit.message_bytes());
+    let (subject, body) = parse_commit_message(&full_message);
+    Ok(LastCommitMessage { subject, body, full_message })
 }
 
 /// Parse a commit message into subject and body.
@@ -783,6 +773,28 @@ mod tests {
         assert_eq!(commit.author().name().unwrap(), "Bob");
         assert_eq!(commit.author().when().seconds(), 1_000_000);
         assert_eq!(commit.committer().name().unwrap(), "Test");
+    }
+
+    /// Commit `message` by René, both in Latin-1.
+    fn latin1_commit(repo: &git2::Repository, message: &[u8]) -> git2::Oid {
+        let tree = repo.index().unwrap().write_tree().unwrap();
+        let parent = head_oid(repo);
+        let mut raw = format!("tree {tree}\nparent {parent}\n").into_bytes();
+        raw.extend_from_slice(b"author Ren\xe9 <r@x> 1700000000 +0100\n");
+        raw.extend_from_slice(b"committer Ren\xe9 <r@x> 1700000000 +0100\n");
+        raw.extend_from_slice(b"encoding ISO-8859-1\n\n");
+        raw.extend_from_slice(message);
+        let oid = repo.odb().unwrap().write(git2::ObjectType::Commit, &raw).unwrap();
+        repo.reference("refs/heads/main", oid, true, "").unwrap();
+        oid
+    }
+
+    #[test]
+    fn amending_a_commit_in_another_encoding_starts_from_its_message() {
+        let (_dir, repo) = init_repo();
+        latin1_commit(&repo, b"caf\xe9\n\ncr\xe8me\n");
+        let last = last_commit_message(&repo).unwrap();
+        assert_eq!((last.subject.as_str(), last.body.as_deref()), ("caf\u{e9}", Some("cr\u{e8}me")));
     }
 
     #[test]
