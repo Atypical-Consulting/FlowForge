@@ -14,6 +14,7 @@ import {
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useWorktreeStore,
 } from "../../../core/stores/domain/git-ops";
+import { validateBranchName } from "../../branches/lib/validateBranchName";
 
 interface CreateWorktreeDialogProps {
   open: boolean;
@@ -28,7 +29,7 @@ export function CreateWorktreeDialog({
   const {
     createWorktree,
     worktreeIsLoading: isLoading,
-    worktreeMutationError: error,
+    worktreeMutationError: submitError,
     clearWorktreeError: clearError,
   } = useWorktreeStore();
 
@@ -37,6 +38,18 @@ export function CreateWorktreeDialog({
   const [selectedBranch, setSelectedBranch] = useState<string>("");
   const [createNewBranch, setCreateNewBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
+
+  const branchToCreate = newBranchName.trim();
+  const branchError =
+    createNewBranch && branchToCreate
+      ? validateBranchName(branchToCreate)
+      : null;
+  const error = branchError ?? submitError;
+  const canSubmit =
+    !!name.trim() &&
+    !!path.trim() &&
+    !isLoading &&
+    (!createNewBranch || (!!branchToCreate && !branchError));
 
   // Load branches when dialog opens
   useEffect(() => {
@@ -75,14 +88,12 @@ export function CreateWorktreeDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !path.trim()) return;
+    if (!canSubmit) return;
 
     const result = await createWorktree({
       name: name.trim(),
       path: path.trim(),
-      branch: createNewBranch
-        ? newBranchName.trim() || null
-        : selectedBranch || null,
+      branch: createNewBranch ? branchToCreate : selectedBranch || null,
       createBranch: createNewBranch,
     });
 
@@ -192,10 +203,7 @@ export function CreateWorktreeDialog({
             >
               Cancel
             </Button>
-            <Button
-              type="submit"
-              disabled={!name.trim() || !path.trim() || isLoading}
-            >
+            <Button type="submit" disabled={!canSubmit}>
               {isLoading ? "Creating..." : "Create"}
             </Button>
           </DialogFooter>

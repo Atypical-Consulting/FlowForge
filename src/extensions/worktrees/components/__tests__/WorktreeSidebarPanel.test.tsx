@@ -68,4 +68,24 @@ describe("WorktreeSidebarPanel", () => {
     );
     expect(screen.getByText("wt")).toBeInTheDocument();
   });
+
+  it("asks for a name before creating a new branch", async () => {
+    await renderPanel();
+    await act(async () => {
+      document.dispatchEvent(new CustomEvent("worktree:open-create-dialog"));
+    });
+    type(screen.getByLabelText("Worktree Name"), "x");
+    type(screen.getByPlaceholderText("/path/to/worktree"), "/tmp/x");
+    await click(screen.getByLabelText("Create new branch"));
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+
+    type(screen.getByPlaceholderText("new-branch-name"), "a b");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "cannot contain spaces",
+    );
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+
+    type(screen.getByPlaceholderText("new-branch-name"), "ok");
+    expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
+  });
 });
