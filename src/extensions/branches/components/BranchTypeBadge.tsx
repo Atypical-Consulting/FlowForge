@@ -1,7 +1,6 @@
 import { cn } from "@/framework/lib/utils";
 import {
   BRANCH_BADGE_STYLES,
-  classifyBranch,
   type GitflowBranchType,
 } from "../../../core/lib/branchClassifier";
 
@@ -24,8 +23,7 @@ const DOT_COLORS: Record<GitflowBranchType, string> = {
 };
 
 interface BranchTypeBadgeProps {
-  branchType?: GitflowBranchType;
-  branchName?: string;
+  branchType: GitflowBranchType;
   /**
    * `pill` (default) renders the type as text; `dot` renders a small colored
    * dot with the type in its tooltip — for dense rows where the branch name
@@ -35,12 +33,9 @@ interface BranchTypeBadgeProps {
 }
 
 export function BranchTypeBadge({
-  branchType,
-  branchName,
+  branchType: type,
   variant = "pill",
 }: BranchTypeBadgeProps) {
-  const type =
-    branchType ?? (branchName ? classifyBranch(branchName) : "other");
   if (type === "other") return null;
 
   if (variant === "dot") {
