@@ -249,3 +249,20 @@ describe("SidebarSection", () => {
     });
   });
 });
+
+it("keeps the focus in the section when the focused row is deleted", async () => {
+  const section = (rows: string[]) => (
+    <SidebarSection id="any" title="Any" icon={Archive}>
+      {rows.map((row) => (
+        <button key={row} type="button">
+          {row}
+        </button>
+      ))}
+    </SidebarSection>
+  );
+  const { rerender } = render(section(["a", "b"]));
+  screen.getByText("a").focus();
+  rerender(section(["b"]));
+  await act(async () => {});
+  expect(document.activeElement?.tagName).toBe("SUMMARY");
+});

@@ -1,6 +1,12 @@
 import type { LucideIcon } from "lucide-react";
 import { Plus } from "lucide-react";
-import type { MouseEvent, ReactNode, SyntheticEvent } from "react";
+import {
+  type MouseEvent,
+  type ReactNode,
+  type SyntheticEvent,
+  useEffect,
+  useRef,
+} from "react";
 import { usePreferencesStore } from "@/core/stores/domain/preferences";
 
 export interface SidebarSectionAction {
@@ -75,11 +81,36 @@ export function SidebarSection({
     if (!isOpen) void setSidebarSectionOpen(id, true);
   };
 
+  // Deleting a branch, tag or stash removes the button that had the focus. Go
+  // back to the header, or the keyboard starts over at the top of the window.
+  const sectionRef = useRef<HTMLDetailsElement>(null);
+  const lastFocused = useRef<Element | null>(null);
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!section) return;
+    const observer = new MutationObserver(() => {
+      if (!lastFocused.current || lastFocused.current.isConnected) return;
+      lastFocused.current = null;
+      if (document.activeElement === document.body)
+        section.querySelector("summary")?.focus();
+    });
+    observer.observe(section, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+
   const ActionIcon = action?.icon ?? Plus;
   const showBadge = count != null && count !== "";
 
   return (
     <details
+      ref={sectionRef}
+      onFocus={(e) => {
+        lastFocused.current = e.target;
+      }}
+      onBlur={(e) => {
+        // Also sent, by some browsers, when the element is removed.
+        if (e.relatedTarget) lastFocused.current = null;
+      }}
       open={isOpen}
       onToggle={handleToggle}
       className="border-b border-ctp-surface0"
