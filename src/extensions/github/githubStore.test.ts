@@ -10,7 +10,11 @@ const commands = vi.hoisted(() => ({
 vi.mock("../../bindings", () => ({ commands }));
 
 import { queryClient } from "../../core/lib/queryClient";
-import { toGitHubError, useGitHubStore } from "./githubStore";
+import {
+  getSelectedRemote,
+  toGitHubError,
+  useGitHubStore,
+} from "./githubStore";
 
 const ok = <T>(data: T) => ({ status: "ok" as const, data });
 const err = (type: string, message?: string) => ({
@@ -134,5 +138,29 @@ describe("GitHub sign-in", () => {
       "gone",
     );
     expect(store().isAuthenticated).toBe(true);
+  });
+
+  it("follows the repository when it changes", async () => {
+    const remote = (remoteName: string, repo: string) => ({
+      remoteName,
+      owner: "o",
+      repo,
+      url: "",
+    });
+    const slow = deferred<unknown>();
+    commands.githubDetectRemotes
+      .mockResolvedValueOnce(ok([remote("fork", "a"), remote("origin", "a2")]))
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(ok([remote("origin", "c")]));
+
+    await store().detectRemotes();
+    expect(getSelectedRemote()?.repo).toBe("a2");
+
+    const pending = store().detectRemotes();
+    expect(getSelectedRemote()).toBeNull();
+    await store().detectRemotes();
+    slow.resolve(ok([remote("origin", "b")]));
+    await pending;
+    expect(getSelectedRemote()?.repo).toBe("c");
   });
 });

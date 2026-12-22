@@ -19,6 +19,9 @@ import type { AuthStep } from "./types";
 // (React StrictMode double-fires effects, causing two detectRemotes calls)
 let lastLinkedToastRepo: string | null = null;
 
+// Number of the last remote detection: an older one answering late is ignored
+let latestDetection = 0;
+
 // Module-level poll timeout ID (NOT in Zustand state -- non-serializable)
 let pollTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
@@ -395,19 +398,33 @@ export const useGitHubStore = create<GitHubState>()(
       },
 
       detectRemotes: async () => {
+        // The previous repository's remotes and selection are void from here
+        const detection = ++latestDetection;
+        set(
+          { detectedRemotes: [], selectedRemoteIndex: 0 },
+          false,
+          "github/detect-remotes",
+        );
         try {
           const result = await commands.githubDetectRemotes();
+          if (detection !== latestDetection) return;
           if (result.status === "error") return;
 
+          const origin = result.data.findIndex(
+            (r) => r.remoteName === "origin",
+          );
           set(
-            { detectedRemotes: result.data },
+            {
+              detectedRemotes: result.data,
+              selectedRemoteIndex: Math.max(0, origin),
+            },
             false,
             "github/remotes-detected",
           );
 
           // Show info toast if remotes found and authenticated (deduplicate)
           if (result.data.length > 0 && get().isAuthenticated) {
-            const first = result.data[0];
+            const first = result.data[get().selectedRemoteIndex];
             const key = `${first.owner}/${first.repo}`;
             if (lastLinkedToastRepo !== key) {
               lastLinkedToastRepo = key;
@@ -420,6 +437,7 @@ export const useGitHubStore = create<GitHubState>()(
       },
 
       resetRemotes: () => {
+        latestDetection++;
         lastLinkedToastRepo = null;
         set(
           { detectedRemotes: [], selectedRemoteIndex: 0 },
