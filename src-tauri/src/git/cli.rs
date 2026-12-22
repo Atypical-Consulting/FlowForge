@@ -109,6 +109,25 @@ pub(crate) fn run_git(
     Err(lines[lines.len().saturating_sub(20)..].join("\n"))
 }
 
+/// Have the files that `commit` changed at hand. A partial clone downloads those
+/// of past commits when they are needed, which libgit2 cannot do.
+pub(crate) fn download_missing_files(
+    repo: &git2::Repository,
+    commit: git2::Oid,
+) -> Result<(), GitError> {
+    let mut partial = repo.config()?.snapshot()?.entries(Some("remote\\..*\\.promisor"))?.next().is_some();
+    partial |= repo.config()?.get_string("extensions.partialclone").is_ok();
+    if partial && git_available() {
+        let commit = commit.to_string();
+        let show = ["show", "--first-parent", "-m", "--format=", "--numstat", "--no-ext-diff"];
+        run_git(repo, &[&show, &["--no-textconv", &commit][..]].concat(), &[], &[])
+            .map_err(|e| {
+                GitError::OperationFailed(format!("The files of this commit are missing: {e}"))
+            })?;
+    }
+    Ok(())
+}
+
 /// Whether git would run the hook `name` in this repository.
 pub(crate) fn has_hook(repo: &git2::Repository, name: &str) -> bool {
     let configured = repo.config().and_then(|c| c.get_path("core.hooksPath"));
