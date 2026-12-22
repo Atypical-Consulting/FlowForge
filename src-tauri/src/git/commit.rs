@@ -321,7 +321,15 @@ pub(crate) fn create_commit_in_repo(
                     }
                 }
                 let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
-                repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parent_refs)?
+                // A picked commit still belongs to whoever wrote it.
+                let picked = match pending {
+                    PendingOperation::CherryPick => {
+                        Some(repo.revparse_single("CHERRY_PICK_HEAD")?.peel_to_commit()?)
+                    }
+                    _ => None,
+                };
+                let author = picked.as_ref().map_or_else(|| sig.clone(), |c| c.author().to_owned());
+                repo.commit(Some("HEAD"), &author, &sig, message, &tree, &parent_refs)?
             }
             Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
                 // First commit - no parent
@@ -713,5 +721,24 @@ mod tests {
         create_commit_in_repo(&repo, "oops", true).unwrap_err();
         assert_eq!(head_oid(&repo), head_before);
         assert_eq!(repo.state(), git2::RepositoryState::CherryPick);
+    }
+
+    #[test]
+    fn commit_during_cherry_pick_keeps_the_original_author() {
+        let (_dir, repo) = init_repo();
+        let (first, _) = two_topic_commits(&repo);
+        let bob = git2::Signature::new("Bob", "bob@x.y", &git2::Time::new(1_000_000, 60)).unwrap();
+        let theirs = repo
+            .find_commit(first)
+            .unwrap()
+            .amend(None, Some(&bob), None, None, None, None)
+            .unwrap();
+        repo.cherrypick(&repo.find_commit(theirs).unwrap(), None).unwrap();
+
+        let info = create_commit_in_repo(&repo, "first pick", false).unwrap();
+        let commit = find_commit(&repo, &info);
+        assert_eq!(commit.author().name().unwrap(), "Bob");
+        assert_eq!(commit.author().when().seconds(), 1_000_000);
+        assert_eq!(commit.committer().name().unwrap(), "Test");
     }
 }
