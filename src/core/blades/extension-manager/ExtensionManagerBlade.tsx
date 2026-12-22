@@ -35,6 +35,7 @@ export function ExtensionManagerBlade() {
   const [searchQuery, setSearchQuery] = useState("");
   const extensions = useExtensionHost((s) => s.extensions);
   const discoverExtensions = useExtensionHost((s) => s.discoverExtensions);
+  const activateAll = useExtensionHost((s) => s.activateAll);
   const repoPath = useRepositoryStore((s) => s.repoStatus?.repoPath ?? "");
 
   const extensionsDir = extensionsDirOf(repoPath);
@@ -63,9 +64,9 @@ export function ExtensionManagerBlade() {
   }, [extensions, searchQuery]);
 
   const handleInstalled = async () => {
-    // Re-discover extensions after install
     if (repoPath) {
       await discoverExtensions(repoPath);
+      await activateAll();
     }
   };
 

@@ -1,0 +1,51 @@
+import { useState } from "react";
+import { commands } from "@/bindings";
+import { act, fireEvent, render, screen } from "../../../test-utils";
+import { InstallExtensionDialog } from "../components/InstallExtensionDialog";
+
+const onInstalled = vi.fn();
+
+function Harness() {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        reopen
+      </button>
+      <InstallExtensionDialog
+        open={open}
+        onOpenChange={setOpen}
+        onInstalled={onInstalled}
+        extensionsDir="/repo/.flowforge/extensions"
+      />
+    </>
+  );
+}
+
+const manifest = {
+  status: "ok",
+  data: { manifestJson: '{"name":"Demo"}', tempPath: "/tmp/demo" },
+} as const;
+
+const fetchManifest = () => {
+  fireEvent.change(screen.getByLabelText("Git Repository URL"), {
+    target: { value: "https://example.com/demo" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Fetch Manifest" }));
+};
+
+const closeWithEscape = () => fireEvent.keyDown(document, { key: "Escape" });
+
+it("reports the installation however the dialog is closed", async () => {
+  vi.spyOn(commands, "extensionFetchManifest").mockResolvedValue(manifest);
+  vi.spyOn(commands, "extensionInstall").mockResolvedValue({
+    status: "ok",
+    data: null,
+  });
+  render(<Harness />);
+  fetchManifest();
+  fireEvent.click(await screen.findByRole("button", { name: /Install/ }));
+  await screen.findByText("Demo installed");
+  closeWithEscape();
+  expect(onInstalled).toHaveBeenCalledOnce();
+});

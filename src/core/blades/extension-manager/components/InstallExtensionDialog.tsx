@@ -84,16 +84,11 @@ export function InstallExtensionDialog({
         return;
       }
       setStep("success");
+      onInstalled();
     } catch (e) {
       setErrorMessage(e instanceof Error ? e.message : String(e));
       setStep("error");
     }
-  };
-
-  const handleDone = () => {
-    onInstalled();
-    reset();
-    onOpenChange(false);
   };
 
   // Parse manifest for display
@@ -239,7 +234,7 @@ export function InstallExtensionDialog({
               </p>
             </div>
             <DialogFooter>
-              <Button onClick={handleDone}>Done</Button>
+              <Button onClick={handleClose}>Done</Button>
             </DialogFooter>
           </div>
         )}
