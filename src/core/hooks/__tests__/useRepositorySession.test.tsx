@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import { getNavigationActor } from "@/framework/layout/navigation/context";
 import "@/core/workflows";
 import { useGitOpsStore } from "../../stores/domain/git-ops";
 import { useUIStore } from "../../stores/domain/ui-state";
@@ -26,6 +27,8 @@ function setup() {
   return queryClient;
 }
 
+const navigation = () => getNavigationActor().getSnapshot();
+
 describe("useRepositorySession", () => {
   it("forgets the previous repository when another one is opened", () => {
     const queryClient = setup();
@@ -40,5 +43,20 @@ describe("useRepositorySession", () => {
     expect(useUIStore.getState().stagingSelectedFile).toBeNull();
     expect(useGitOpsStore.getState().branchError).toBeNull();
     expect(useGitOpsStore.getState().repoStatus?.repoPath).toBe("/two");
+  });
+
+  it("does not leave the navigation waiting for an answer on the old blades", () => {
+    setup();
+    getNavigationActor().send({
+      type: "PUSH_BLADE",
+      bladeType: "settings",
+      title: "Settings",
+      props: {},
+    } as never);
+    getNavigationActor().send({ type: "MARK_DIRTY", bladeId: "settings" });
+
+    act(() => useGitOpsStore.setState({ repoStatus: null }));
+    expect(navigation().value).toBe("navigating");
+    expect(navigation().context.bladeStack).toHaveLength(1);
   });
 });

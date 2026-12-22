@@ -153,3 +153,23 @@ test("switching repository keeps the branch that is checked out there", async ({
   await expect(page.getByLabel("Branch: side")).toBeVisible();
   expect(repo.git("branch", "--show-current").trim()).toBe("side");
 });
+
+test("navigation survives closing a repository with a commit message in progress", async ({
+  app,
+  repo,
+  page,
+}) => {
+  await app.open(repo);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByPlaceholder(/command/i).fill("Conventional Commit");
+  await page.keyboard.press("Enter");
+  await page
+    .getByPlaceholder(/description/i)
+    .first()
+    .fill("work in progress");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Close Repository" }).click();
+  await expect(page.getByText("Welcome to FlowForge")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
+});

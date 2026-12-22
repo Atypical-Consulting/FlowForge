@@ -21,7 +21,11 @@ export function useRepositorySession() {
     if (repoPath) previousPath.current = repoPath;
     else if (isFirst) return;
 
-    getNavigationActor().send({ type: "RESET_STACK" });
+    // The repository is gone, there is nothing left to "stay" on: answer the
+    // unsaved-changes question the reset may raise.
+    const navigation = getNavigationActor();
+    navigation.send({ type: "RESET_STACK" });
+    navigation.send({ type: "CONFIRM_DISCARD" });
     if (!repoPath || isFirst) return;
 
     const { repoStatus } = useGitOpsStore.getState();
