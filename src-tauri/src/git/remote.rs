@@ -346,8 +346,15 @@ pub fn push_branch(
         });
     }
 
-    let mut branch = repo.find_branch(&branch_name, git2::BranchType::Local)?;
-    let upstream_set = set_upstream && patiently(|| branch.set_upstream(Some(&tracking_name))).is_ok();
+    // Not `set_upstream`: it wants a remote-tracking ref, which a single-branch
+    // clone does not get for a new branch.
+    let mut config = repo.config()?;
+    let mut track = |key: &str, value: &str| {
+        patiently(|| config.set_str(&format!("branch.{branch_name}.{key}"), value)).is_ok()
+    };
+    let upstream_set = set_upstream
+        && track("remote", remote_name)
+        && track("merge", &format!("refs/heads/{target}"));
 
     Ok(SyncResult {
         success: true,
@@ -1081,6 +1088,28 @@ mod tests {
         assert_eq!(origin.refname_to_id("refs/heads/main").unwrap(), before);
         let remote = fx.work.config().unwrap().get_string("branch.main.remote").unwrap();
         assert_eq!(remote, fork_path.to_str().unwrap());
+    }
+
+    #[test]
+    fn a_new_branch_is_tracked_in_a_single_branch_clone() {
+        let fx = fixture();
+        let path = fx._dir.path().join("single");
+        let clone = git2::build::RepoBuilder::new()
+            .remote_create(|repo, name, url| {
+                repo.remote_with_fetch(name, url, "+refs/heads/main:refs/remotes/origin/main")
+            })
+            .clone(fx.bare.to_str().unwrap(), &path)
+            .unwrap();
+        clone.branch("new", &clone.head().unwrap().peel_to_commit().unwrap(), false).unwrap();
+        clone.set_head("refs/heads/new").unwrap();
+
+        assert!(push_branch(&clone, "origin", noop_sink()).unwrap().upstream_set);
+
+        let config = clone.config().unwrap();
+        assert_eq!(config.get_string("branch.new.remote").unwrap(), "origin");
+        assert_eq!(config.get_string("branch.new.merge").unwrap(), "refs/heads/new");
+        assert!(push_branch(&clone, "origin", noop_sink()).unwrap().up_to_date);
+        assert!(pull_branch(&clone, "origin", noop_sink()).unwrap().up_to_date);
     }
 
     #[test]
