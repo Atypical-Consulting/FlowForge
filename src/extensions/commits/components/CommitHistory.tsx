@@ -77,21 +77,15 @@ export function CommitHistory({
     : historyQuery.isLoading;
   const error = isSearching ? searchQueryResult.error : historyQuery.error;
 
-  // Sync external contributor selection from insights dashboard
+  // Start from the contributor selected in the insights dashboard (an email).
   useEffect(() => {
-    if (externalContributor) {
-      const match = allCommits.find(
-        (c) => c.authorEmail === externalContributor,
-      );
-      if (match) {
-        setAuthorFilter(`${match.authorName} <${match.authorEmail}>`);
-      } else {
-        setAuthorFilter(externalContributor);
-      }
-    } else {
-      setAuthorFilter("");
-    }
-  }, [externalContributor, allCommits]);
+    if (externalContributor) setAuthorFilter(externalContributor);
+  }, [externalContributor]);
+
+  const handleAuthorChange = useCallback((author: string) => {
+    setAuthorFilter(author);
+    useInsightsStore.getState().selectContributor(null);
+  }, []);
 
   // Apply author filter
   const commits = useMemo(() => {
@@ -127,7 +121,7 @@ export function CommitHistory({
         <AuthorFilter
           commits={allCommits}
           value={authorFilter}
-          onChange={setAuthorFilter}
+          onChange={handleAuthorChange}
         />
       </div>
 
