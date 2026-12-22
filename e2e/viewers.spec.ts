@@ -9,7 +9,8 @@ const PNG =
 async function browse(app: App, page: Page, repo: Repo, file: string) {
   await page.setViewportSize({ width: 1700, height: 900 });
   await app.open(repo);
-  await page.getByRole("button", { name: "Browse Repository" }).click();
+  await page.getByRole("menuitem", { name: "Repository" }).click();
+  await page.getByRole("menuitem", { name: "Browse Files" }).click();
   await page.getByRole("option", { name: file }).click();
 }
 

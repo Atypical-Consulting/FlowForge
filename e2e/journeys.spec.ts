@@ -107,7 +107,7 @@ test("branch: a merge with conflicts is resolved and committed", async ({
   await expect(dialog.getByText("README.md")).toBeVisible();
   await dialog.getByRole("button", { name: "Open Conflict Resolver" }).click();
 
-  await page.getByText("README.md").first().click();
+  await resolver(page).getByText("README.md").first().click();
   await page
     .getByRole("button", { name: /theirs/i })
     .first()
@@ -485,9 +485,11 @@ test("gitflow: a feature that conflicts is finished from the UI", async ({
   await branches.getByTitle("Merge into current branch").first().click();
   await dialog.getByRole("button", { name: "Merge" }).click();
   await dialog.getByRole("button", { name: "Open Conflict Resolver" }).click();
-  await page.getByText("README.md").first().click();
+  await resolver(page).getByText("README.md").first().click();
   await page.getByRole("button", { name: /ours/i }).first().click();
-  await page.getByText("Mark Resolved").click();
+  await page
+    .getByRole("button", { name: "Mark Resolved", exact: true })
+    .click();
   await page.getByRole("button", { name: "Commit", exact: true }).click();
   await expect.poll(() => repo.git("status", "--porcelain")).toBe("");
 
@@ -555,6 +557,10 @@ function conflict(
 
 const bytes = (last: number) => Buffer.from([0x89, 0x50, 0, 0xff, last]);
 
+/** The list of changes stays beside it, with a "Stage" button for the same files. */
+const resolver = (page: Page) =>
+  page.getByRole("region", { name: "Resolve Conflicts" });
+
 test("conflict: a version of a binary file is taken as it is", async ({
   app,
   page,
@@ -570,7 +576,9 @@ test("conflict: a version of a binary file is taken as it is", async ({
   );
   await app.open(repo);
   await run(page, "Resolve Merge Conflicts");
-  await page.getByRole("button", { name: /logo\.bin/ }).click();
+  await resolver(page)
+    .getByRole("button", { name: /logo\.bin/ })
+    .click();
   await page.getByRole("button", { name: "Use the version of theirs" }).click();
   await expect(page.getByText("No merge conflicts detected")).toBeVisible();
   expect(readFileSync(join(repo.path, "logo.bin"))).toEqual(bytes(2));
@@ -596,7 +604,9 @@ for (const [choice, result] of [
     );
     await app.open(repo);
     await run(page, "Resolve Merge Conflicts");
-    await page.getByRole("button", { name: /notes\.txt/ }).click();
+    await resolver(page)
+      .getByRole("button", { name: /notes\.txt/ })
+      .click();
     await expect(page.getByText("theirs (deleted)")).toBeVisible();
     await page.getByRole("button", { name: choice }).click();
     await page.getByLabel("Mark file as resolved and stage it").click();
@@ -621,16 +631,22 @@ test("conflict: a file renamed differently by both sides", async ({
   );
   await app.open(repo);
   await run(page, "Resolve Merge Conflicts");
-  await page.getByRole("button", { name: /old\.txt/ }).click();
+  await resolver(page)
+    .getByRole("button", { name: /old\.txt/ })
+    .click();
   await page.getByRole("button", { name: "Delete the file" }).click();
   await expect(page.getByText("Conflicts (2)")).toBeVisible();
   expect(repo.git("ls-files", "-u")).not.toContain("old.txt");
   // The names each side chose: keep ours, drop theirs.
-  await page.getByRole("button", { name: /ours\.txt/ }).click();
+  await resolver(page)
+    .getByRole("button", { name: /ours\.txt/ })
+    .click();
   await page.getByRole("button", { name: "Accept Ours" }).click();
   await page.getByLabel("Mark file as resolved and stage it").click();
   await expect(page.getByText("Conflicts (1)")).toBeVisible();
-  await page.getByRole("button", { name: /theirs\.txt/ }).click();
+  await resolver(page)
+    .getByRole("button", { name: /theirs\.txt/ })
+    .click();
   await page.getByRole("button", { name: "Accept Ours" }).click();
   await page.getByLabel("Mark file as resolved and stage it").click();
   await expect(page.getByText("No merge conflicts detected")).toBeVisible();

@@ -22,7 +22,7 @@ test("leaves the diff views without an editor error", async ({
 
   await page.getByRole("button", { name: "Expand diff to full view" }).click();
   await expect(page.getByText("Stage Hunk")).toBeVisible();
-  await page.getByText("Topology", { exact: true }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(page.locator(".monaco-diff-editor")).toHaveCount(0);
   // `app` fails the test if anything was logged as an error.
 });
@@ -113,7 +113,7 @@ test("says so when staging fails", async ({ app, page, repo }) => {
   repo.write(lock, "");
   await page.getByText("Stage Hunk").click();
   await expect(page.getByText(/Could not stage/)).toHaveCount(1);
-  await page.getByRole("button", { name: "Go back" }).click();
+  await page.getByRole("button", { name: "Close blade" }).click();
   await page.getByText("README.md").first().hover();
   await page.getByTitle("Stage", { exact: true }).click();
   await expect(page.getByText(/Could not stage/)).toHaveCount(2);
@@ -144,7 +144,11 @@ test("steps past a partially staged file", async ({ app, page, repo }) => {
 
   await page.getByRole("button", { name: "Expand diff to full view" }).click();
   await expect(page.getByText("3 / 3")).toBeVisible();
-  await page.getByRole("button", { name: "Previous file" }).click();
+  // The split view is still on screen while it animates out.
+  await page
+    .getByRole("toolbar", { name: "Diff viewer controls" })
+    .getByRole("button", { name: "Previous file" })
+    .click();
   await expect(page.getByText("2 / 3")).toBeVisible();
 });
 
@@ -165,5 +169,5 @@ test("stages files with the keyboard", async ({ app, page, repo }) => {
   await page.keyboard.press("Space");
   await expect.poll(staged).toBe("a.txt\nb.txt");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Go back" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close blade" })).toBeVisible();
 });

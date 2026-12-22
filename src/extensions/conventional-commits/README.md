@@ -57,9 +57,7 @@ conventional-commits/
 
 ## Toolbar Actions
 
-| ID | Label | Group | Priority |
-|----|-------|-------|----------|
-| `changelog` | Changelog | views | 30 |
+This extension does not contribute any toolbar actions.
 
 ## Hooks & Stores
 

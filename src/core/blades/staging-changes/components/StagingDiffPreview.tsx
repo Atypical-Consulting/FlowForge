@@ -1,5 +1,5 @@
-import { openBlade } from "@/framework/layout/bladeOpener";
 import type { FileChange } from "../../../../bindings";
+import { useBladeNavigation } from "../../../hooks/useBladeNavigation";
 import { getPreviewForFile } from "../../../lib/previewRegistry";
 import { useUIStore as useStagingStore } from "../../../stores/domain/ui-state";
 import { DiffPreviewHeader } from "./DiffPreviewHeader";
@@ -25,6 +25,7 @@ export function StagingDiffPreview({
   hasPrev,
   hasNext,
 }: StagingDiffPreviewProps) {
+  const { openBlade } = useBladeNavigation();
   const {
     stagingScrollPositions: scrollPositions,
     saveStagingScrollPosition: saveScrollPosition,

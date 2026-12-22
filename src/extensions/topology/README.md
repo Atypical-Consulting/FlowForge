@@ -31,7 +31,9 @@ topology/
 
 ## Commands
 
-This extension does not register any commands: "Show History" (`Mod+2`) is a core command.
+| ID | Title | Category | Shortcut | Description |
+|----|-------|----------|----------|-------------|
+| `show-graph` | Show Commit Graph | Navigation | | Show the history as a graph |
 
 ## Toolbar Actions
 

@@ -6,7 +6,14 @@
   "apiVersion": "1",
   "main": "index.ts",
   "contributes": {
-    "blades": [{ "type": "topology-graph", "title": "Topology" }]
+    "blades": [{ "type": "topology-graph", "title": "History" }],
+    "commands": [
+      {
+        "id": "show-graph",
+        "title": "Show Commit Graph",
+        "category": "Navigation"
+      }
+    ]
   },
   "trustLevel": "built-in"
 }

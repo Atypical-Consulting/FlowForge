@@ -11,7 +11,7 @@ it("toggles focus mode from the title bar, not from its buttons", () => {
       content
     </BladePanel>,
   );
-  fireEvent.doubleClick(screen.getByRole("button", { name: "Go back" }));
+  fireEvent.doubleClick(screen.getByRole("button", { name: "Close blade" }));
   expect(onToggle).not.toHaveBeenCalled();
   fireEvent.doubleClick(screen.getByText("Diff"));
   expect(onToggle).toHaveBeenCalledOnce();

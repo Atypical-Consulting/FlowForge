@@ -105,6 +105,7 @@ export function RepositoryView() {
   // Layout store subscriptions
   const layoutState = usePreferencesStore((s) => s.layoutState);
   const setPanelSizes = usePreferencesStore((s) => s.setPanelSizes);
+  const setBladeWidth = usePreferencesStore((s) => s.setBladeWidth);
 
   // The store decides the layout: apply it whenever it changes.
   const { panelSizes, focusedPanel } = layoutState;
@@ -125,11 +126,18 @@ export function RepositoryView() {
     [setPanelSizes],
   );
 
-  // Listen for create-branch-dialog event from command palette
+  // The dialogs of the sidebar, when asked for by the command palette
   useEffect(() => {
-    const handler = () => setShowBranchDialog(true);
-    document.addEventListener("create-branch-dialog", handler);
-    return () => document.removeEventListener("create-branch-dialog", handler);
+    const dialogs = [
+      ["create-branch-dialog", () => setShowBranchDialog(true)],
+      ["save-stash-dialog", () => setShowStashDialog(true)],
+      ["create-tag-dialog", () => setShowTagDialog(true)],
+    ] as const;
+    for (const [event, show] of dialogs) document.addEventListener(event, show);
+    return () => {
+      for (const [event, show] of dialogs)
+        document.removeEventListener(event, show);
+    };
   }, []);
 
   if (!status) return null;
@@ -223,6 +231,8 @@ export function RepositoryView() {
       <ResizablePanel id="blades" defaultSize={80}>
         <BladeContainer
           isFocusMode={layoutState.focusedPanel !== null}
+          bladeWidths={layoutState.bladeWidths}
+          onBladeResize={setBladeWidth}
           onToggleFocusMode={() => {
             const {
               layoutState: ls,

@@ -34,7 +34,10 @@ vi.mock("../../core/stores/domain/git-ops", () => ({
   },
 }));
 
-import { getCommands } from "@/framework/command-palette/commandRegistry";
+import {
+  getCommandById,
+  getCommands,
+} from "@/framework/command-palette/commandRegistry";
 import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { getBladeRegistration } from "@/framework/layout/bladeRegistry";
 import { onActivate, onDeactivate } from "../topology";
@@ -81,6 +84,23 @@ describe("topology extension", () => {
     api.cleanup();
   });
 
+  it("registers show-graph command on activation", async () => {
+    await onActivate(api);
+
+    expect(getCommandById("ext:topology:show-graph")).toBeDefined();
+
+    api.cleanup();
+  });
+
+  it("show-graph command has category Navigation", async () => {
+    await onActivate(api);
+
+    const cmd = getCommandById("ext:topology:show-graph");
+    expect(cmd?.category).toBe("Navigation");
+
+    api.cleanup();
+  });
+
   it("leaves Show History to the core command of that name", async () => {
     await onActivate(api);
 
@@ -96,6 +116,7 @@ describe("topology extension", () => {
     api.cleanup();
 
     expect(getBladeRegistration("topology-graph")).toBeUndefined();
+    expect(getCommandById("ext:topology:show-graph")).toBeUndefined();
   });
 
   it("re-activation after cleanup restores registrations", async () => {
@@ -106,6 +127,7 @@ describe("topology extension", () => {
     await onActivate(api2);
 
     expect(getBladeRegistration("topology-graph")).toBeDefined();
+    expect(getCommandById("ext:topology:show-graph")).toBeDefined();
 
     api2.cleanup();
   });

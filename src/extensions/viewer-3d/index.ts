@@ -1,3 +1,4 @@
+import { Box } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { renderPathBreadcrumb } from "../../core/lib/bladeUtils";
@@ -11,6 +12,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "viewer-3d",
+    icon: Box,
     title: (props: any) => props.filePath?.split("/").pop() || "3D Model",
     component: Viewer3dBlade,
     lazy: true,

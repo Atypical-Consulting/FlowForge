@@ -123,3 +123,17 @@ jobs:
           mkdir -p dist
           cargo test --manifest-path src-tauri/Cargo.toml
         shell: bash
+
+      # The only step that runs the Tauri CLI: it refuses to build when the npm
+      # and Rust versions of a Tauri package differ, which no test notices.
+      - uses: actions/setup-node@v7
+        if: matrix.os == 'macos-latest'
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Build the app
+        if: matrix.os == 'macos-latest'
+        run: |
+          npm ci
+          npx tauri build --debug --bundles app

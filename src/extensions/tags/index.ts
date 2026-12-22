@@ -1,12 +1,25 @@
-import { Copy, Trash2 } from "lucide-react";
+import { Copy, Tag, Trash2 } from "lucide-react";
 import { copyText } from "@/core/lib/copyText";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { toast } from "@/framework/stores/toast";
+import { isRepositoryOpen } from "../../core/stores/domain/git-ops";
 
 export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Tag components are used directly by RepositoryView sidebar.
   // The row supplies its own delete callback through `ctx.actions`, so the
   // menu goes through the same confirmation as the hover button.
+
+  api.registerCommand({
+    id: "create",
+    title: "Create Tag",
+    description: "Tag the current commit or another one",
+    category: "Tags",
+    icon: Tag,
+    action: () => {
+      document.dispatchEvent(new CustomEvent("create-tag-dialog"));
+    },
+    enabled: isRepositoryOpen,
+  });
 
   api.contributeContextMenu({
     id: "copy-name",

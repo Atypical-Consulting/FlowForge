@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
-import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
 import { getBladeRegistration } from "@/framework/layout/bladeRegistry";
 import { useSidebarPanelRegistry } from "@/framework/layout/sidebarPanelRegistry";
 import { onActivate, onDeactivate } from "../gitflow";
@@ -71,15 +70,6 @@ describe("gitflow extension", () => {
     api.cleanup();
   });
 
-  it("registers toolbar action on activation", async () => {
-    await onActivate(api);
-
-    const actions = useToolbarRegistry.getState().items;
-    expect(actions.has("ext:gitflow:gitflow-guide")).toBe(true);
-
-    api.cleanup();
-  });
-
   it("unregisters all registrations on cleanup", async () => {
     await onActivate(api);
     api.cleanup();
@@ -87,9 +77,6 @@ describe("gitflow extension", () => {
     expect(getBladeRegistration("gitflow-cheatsheet")).toBeUndefined();
     expect(
       useSidebarPanelRegistry.getState().items.has("ext:gitflow:gitflow-panel"),
-    ).toBe(false);
-    expect(
-      useToolbarRegistry.getState().items.has("ext:gitflow:gitflow-guide"),
     ).toBe(false);
   });
 

@@ -11,7 +11,8 @@ async function browseTo(
 ) {
   await page.setViewportSize({ width: 1700, height: 900 });
   await app.open(repo);
-  await page.getByRole("button", { name: "Browse Repository" }).click();
+  await page.getByRole("menuitem", { name: "Repository" }).click();
+  await page.getByRole("menuitem", { name: "Browse Files" }).click();
   await page.getByRole("option", { name: file }).click();
 }
 
@@ -68,7 +69,8 @@ test("switches repository from Mod+O and shows its files, not the old ones", asy
   await expect(
     page.getByRole("button", { name: "Repository: other" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Browse Repository" }).click();
+  await page.getByRole("menuitem", { name: "Repository" }).click();
+  await page.getByRole("menuitem", { name: "Browse Files" }).click();
   await page.getByRole("option", { name: "README.md" }).click();
   await expect(
     page.getByRole("heading", { name: "Other repository" }),

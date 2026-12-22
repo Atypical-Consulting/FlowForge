@@ -13,6 +13,7 @@ interface SplitPaneLayoutProps {
   primaryMaxSize?: number;
   detailMinSize?: number;
   primary: ReactNode;
+  /** Null gives the whole width to the primary pane. */
   detail: ReactNode;
   className?: string;
 }
@@ -34,18 +35,22 @@ export function SplitPaneLayout({
           id={`${autoSaveId}-primary`}
           defaultSize={primaryDefaultSize}
           minSize={primaryMinSize}
-          maxSize={primaryMaxSize}
+          maxSize={detail === null ? 100 : primaryMaxSize}
         >
           {primary}
         </ResizablePanel>
-        <ResizeHandle />
-        <ResizablePanel
-          id={`${autoSaveId}-detail`}
-          defaultSize={100 - primaryDefaultSize}
-          minSize={detailMinSize}
-        >
-          {detail}
-        </ResizablePanel>
+        {detail !== null && (
+          <>
+            <ResizeHandle />
+            <ResizablePanel
+              id={`${autoSaveId}-detail`}
+              defaultSize={100 - primaryDefaultSize}
+              minSize={detailMinSize}
+            >
+              {detail}
+            </ResizablePanel>
+          </>
+        )}
       </ResizablePanelLayout>
     </div>
   );

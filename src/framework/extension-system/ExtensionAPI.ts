@@ -42,6 +42,8 @@ export interface BladeNavigationEvent {
 export interface ExtensionBladeConfig {
   type: string;
   title: string | ((props: any) => string);
+  /** Shown in the blade header and on its strip once collapsed. */
+  icon?: LucideIcon;
   component: ComponentType<any>;
   singleton?: boolean;
   lazy?: boolean;

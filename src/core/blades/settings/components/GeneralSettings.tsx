@@ -3,8 +3,8 @@ import { usePreferencesStore as useSettingsStore } from "../../../stores/domain/
 
 const tabOptions = [
   { value: "changes", label: "Changes", requiresTopology: false },
-  { value: "history", label: "History", requiresTopology: true },
-  { value: "topology", label: "Topology", requiresTopology: true },
+  { value: "history", label: "History: list", requiresTopology: true },
+  { value: "topology", label: "History: graph", requiresTopology: true },
 ] as const;
 
 export function GeneralSettings() {
@@ -28,7 +28,7 @@ export function GeneralSettings() {
             <div
               role="group"
               aria-labelledby="default-view-label"
-              className="flex gap-2"
+              className="flex flex-wrap gap-2"
             >
               {tabOptions.map((option) => {
                 const disabled = option.requiresTopology && !topologyAvailable;

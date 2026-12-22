@@ -6,8 +6,8 @@ import { render } from "../../../test-utils/render";
 
 const mockOpenBlade = vi.hoisted(() => vi.fn());
 
-vi.mock("@/framework/layout/bladeOpener", () => ({
-  openBlade: mockOpenBlade,
+vi.mock("../../../hooks/useBladeNavigation", () => ({
+  useBladeNavigation: () => ({ openBlade: mockOpenBlade }),
 }));
 
 vi.mock("./InlineDiffViewer", () => ({

@@ -45,9 +45,7 @@ test("a rejected push names what is missing", async ({
   // As if the remote had moved since the last fetch.
   repo.git("update-ref", "refs/remotes/origin/main", "HEAD~1");
   await app.open(repo);
-  // By the menu bar: the toolbar button may be in the overflow menu.
-  await page.getByRole("menuitem", { name: "Repository" }).click();
-  await page.getByRole("menuitem", { name: "Push" }).click();
+  await page.getByRole("button", { name: "Push", exact: true }).click();
   await expect(
     page.getByText(/origin\/main has commits you do not have/),
   ).toBeVisible();

@@ -3,10 +3,7 @@ import { BarChart3 } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { openBlade } from "@/framework/layout/bladeOpener";
-import {
-  isRepositoryOpen,
-  useGitOpsStore,
-} from "../../core/stores/domain/git-ops";
+import { useGitOpsStore } from "../../core/stores/domain/git-ops";
 import { useInsightsStore } from "./insightsStore";
 
 export async function onActivate(api: ExtensionAPI): Promise<void> {
@@ -19,6 +16,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "insights-dashboard",
+    icon: BarChart3,
     title: "Insights",
     component: InsightsDashboardBlade,
     singleton: true,
@@ -44,17 +42,6 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     ],
     action: () => openBlade("ext:git-insights:insights-dashboard", {}),
     enabled: () => !!useGitOpsStore.getState().repoStatus,
-  });
-
-  // 3. Contribute toolbar button
-  api.contributeToolbar({
-    id: "insights",
-    label: "Insights",
-    icon: BarChart3,
-    group: "views",
-    priority: 40,
-    when: isRepositoryOpen,
-    execute: () => openBlade("ext:git-insights:insights-dashboard", {}),
   });
 
   // 4. Auto-refresh on repository changes
