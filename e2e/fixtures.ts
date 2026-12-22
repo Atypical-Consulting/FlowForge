@@ -37,6 +37,7 @@ class Backend {
     createInterface({ input: this.child.stdout as NodeJS.ReadableStream }).on(
       "line",
       (line) => {
+        if (this.child.killed) return; // stopped halfway through a line
         if (!line.startsWith("@@")) {
           this.log += `${line}\n`;
           return;
