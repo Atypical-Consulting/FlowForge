@@ -161,4 +161,15 @@ describe("StagingPanel lists", () => {
       ]),
     );
   });
+
+  it("shows the files again once the last conflict is resolved", async () => {
+    const conflict = createFileChange({ path: "c.ts", status: "conflicted" });
+    show(createStagingStatus({ unstaged: [conflict, modifiedFile] }));
+    renderPanel("flat");
+    fireEvent.click(await screen.findByTitle("Show only conflicts"));
+    expect(screen.queryByText("src/index.ts")).not.toBeInTheDocument();
+    show(createStagingStatus({ staged: [modifiedFile] }));
+    await refresh();
+    expect(await screen.findByText("src/index.ts")).toBeInTheDocument();
+  });
 });

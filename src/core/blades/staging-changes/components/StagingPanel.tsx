@@ -147,13 +147,14 @@ export function StagingPanel() {
   // Apply conflicts filter
   const filteredStatus = useMemo(() => {
     if (!rawStatus) return null;
-    if (!showConflictsOnly) return rawStatus;
+    // The toggle disappears with the last conflict, so its filter must too.
+    if (!showConflictsOnly || conflictCount === 0) return rawStatus;
     return {
       staged: rawStatus.staged.filter((f) => f.status === "conflicted"),
       unstaged: rawStatus.unstaged.filter((f) => f.status === "conflicted"),
       untracked: [] as FileChange[],
     };
-  }, [rawStatus, showConflictsOnly]);
+  }, [rawStatus, showConflictsOnly, conflictCount]);
 
   // Compute set of partially staged file paths (appear in both staged and unstaged)
   const partiallyStagedPaths = useMemo(() => {
