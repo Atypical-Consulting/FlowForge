@@ -436,3 +436,10 @@ test("a long subject in Arabic is cut at its end, not at its start", async ({
   expect(isCut).toBe(true);
   expect(startsInside).toBe(true);
 });
+
+test("the history is loaded before it is asked for", async ({ app, repo }) => {
+  await app.open(repo);
+  await expect
+    .poll(() => app.calls.some((c) => c.cmd === "get_commit_graph"))
+    .toBe(true);
+});
