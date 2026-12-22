@@ -474,7 +474,13 @@ fn stage_path(
     // accepts it without the slash.
     let path = &path.components().collect::<std::path::PathBuf>();
     let on_disk = workdir.join(path);
+    // Git does not look through links: what is behind one is not this file.
+    let behind_link = path
+        .ancestors()
+        .skip(1)
+        .any(|folder| folder != Path::new("") && workdir.join(folder).is_symlink());
     let present = match on_disk.symlink_metadata() {
+        _ if behind_link => false,
         Ok(meta) if meta.is_dir() && on_disk.join(".git").exists() => {
             let nested = git2::Repository::open(&on_disk)?;
             if nested.head().is_err() {
@@ -1642,5 +1648,22 @@ mod tests {
         stage_paths(&repo, &["a.txt"]).unwrap();
 
         assert_eq!(git(&repo, &["show", ":a.txt"]), "a");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_replaced_by_a_link_is_staged_as_a_link() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo};
+        let (dir, repo) = init_repo();
+        for folder in ["d", "other"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+            commit_file(&repo, &format!("{folder}/f"), &format!("{folder}\n"), folder);
+        }
+        fs::remove_dir_all(dir.path().join("d")).unwrap();
+        std::os::unix::fs::symlink("other", dir.path().join("d")).unwrap();
+
+        stage_all_in_repo(&repo).unwrap();
+
+        assert_eq!(git(&repo, &["status", "--short"]), "A  d\nD  d/f");
     }
 }
