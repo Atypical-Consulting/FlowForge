@@ -129,6 +129,11 @@
   }
 }
 
+/* Chromium draws its focus ring in the blue of these buttons: keep it apart. */
+.bg-ctp-blue:focus-visible {
+  outline-offset: 2px;
+}
+
 /* Hunk staging gutter controls */
 .hunk-stage-glyph {
   cursor: pointer;
