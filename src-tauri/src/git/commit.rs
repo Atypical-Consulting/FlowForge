@@ -169,6 +169,15 @@ fn pending_operation(repo: &git2::Repository) -> Result<PendingOperation, GitErr
         }
         // Rebases keep their own state directory and are driven by git itself.
         // Only a stop on a conflict leaves a message for the commit to make.
+        _ if repo.path().join("rebase-apply").exists() => {
+            // The patch and its author are in there, and only git empties it.
+            let am = repo.path().join("rebase-apply/applying").exists();
+            return Err(GitError::OperationFailed(format!(
+                "Stage the resolved files, then run `git {} --continue` in a terminal: it makes \
+                 this commit with its original author",
+                if am { "am" } else { "rebase" }
+            )));
+        }
         state
             if state != git2::RepositoryState::Clean
                 && ["REBASE_HEAD", "MERGE_MSG"].iter().all(|f| repo.path().join(f).exists()) =>
@@ -807,6 +816,28 @@ mod tests {
         assert_eq!(repo.state(), git2::RepositoryState::Clean);
         let head = repo.head().unwrap().peel_to_commit().unwrap();
         assert_eq!((head.message().unwrap().trim(), head.parent_id(0).unwrap()), ("second", find_commit(&repo, &info).id()));
+    }
+
+    #[test]
+    fn a_patch_being_applied_is_left_for_git_to_commit() {
+        use crate::gitflow::test_support::git;
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "shared.txt", "base\n", "base");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "shared.txt", "topic\n", "topic");
+        git(&repo, &["commit", "--quiet", "--amend", "--no-edit", "--author", "Bob <bob@x.y>"]);
+        checkout(&repo, "main");
+        commit_file(&repo, "shared.txt", "main\n", "main edit");
+        checkout(&repo, "topic");
+        crate::git::cli::run_git(&repo, &["rebase", "--apply", "main"], &[], &[]).unwrap_err();
+        write_file(&repo, "shared.txt", "resolved\n");
+        git(&repo, &["add", "shared.txt"]);
+
+        let err = create_commit_in_repo(&repo, "topic", false).unwrap_err().to_string();
+
+        assert!(err.contains("git rebase --continue"), "{err}");
+        git(&repo, &["rebase", "--continue"]);
+        assert_eq!(git(&repo, &["log", "-1", "--format=%an %s"]), "Bob topic");
     }
 
     #[cfg(unix)]
