@@ -137,3 +137,6 @@ jobs:
         run: |
           npm ci
           npx tauri build --debug --bundles app
+          # A library from Homebrew would keep the app from starting elsewhere.
+          otool -L target/debug/bundle/macos/FlowForge.app/Contents/MacOS/flowforge | tail -n +2 | tee libs.txt
+          ! grep -vE '^\s+(/usr/lib/|/System/)' libs.txt
