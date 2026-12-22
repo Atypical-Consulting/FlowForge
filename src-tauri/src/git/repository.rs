@@ -147,6 +147,13 @@ fn wait_for_index(repo: &git2::Repository) {
     });
 }
 
+/// Changes when another program writes the index. Writing a copy read before
+/// that would take back what was staged there.
+pub(crate) fn index_version(index: &git2::Index) -> Option<(std::time::SystemTime, u64)> {
+    let file = index.path()?.metadata().ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
 /// Which untracked files [`file_statuses`] lists.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Untracked {
@@ -366,6 +373,7 @@ fn has_nested_unignore(
 pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Error> {
     use std::time::UNIX_EPOCH;
     let mut index = repo.index()?;
+    let version = index_version(&index);
     let written = index
         .path()
         .and_then(|path| path.metadata().ok()?.modified().ok())
@@ -388,6 +396,10 @@ pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Err
     for mut entry in edited {
         entry.file_size = 0;
         index.add(&entry)?;
+    }
+    if index_version(&index) != version {
+        // Git did the same when it wrote it.
+        return index.read(true);
     }
     patiently(|| index.write())
 }

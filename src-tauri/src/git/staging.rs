@@ -8,7 +8,7 @@ use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, Untracked, file_statuses, patiently, real_paths};
+use crate::git::repository::{RepositoryState, Untracked, file_statuses, index_version, patiently, real_paths};
 
 /// Status of a file in the working directory or index.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -545,7 +545,9 @@ fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
 /// Stage `paths` with a single write of the index.
 pub(crate) fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
     let mut index = repo.index()?;
-    let mut filtered = Vec::new();
+    index.read(false)?;
+    let version = index_version(&index);
+    let (mut filtered, mut staged) = (Vec::new(), Vec::new());
     let paths = real_paths(repo, paths)?;
     for path in paths.iter().map(AsRef::as_ref) {
         let on_disk = repo.workdir().unwrap_or(repo.path()).join(path);
@@ -553,6 +555,16 @@ pub(crate) fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) 
             filtered.push(path);
         } else {
             stage_path(repo, &mut index, path)?;
+            staged.push(path.components().collect::<std::path::PathBuf>());
+        }
+    }
+    if index_version(&index) != version {
+        // Reading the files took a while, and something was staged elsewhere.
+        let staged: Vec<_> = staged.iter().map(|path| (path, index.get_path(path, 0))).collect();
+        index.read(true)?;
+        for (path, entry) in staged {
+            index.remove_path(path)?;
+            entry.map_or(Ok(()), |entry| index.add(&entry))?;
         }
     }
     patiently(|| index.write())?;
@@ -1718,5 +1730,25 @@ mod tests {
         stage_all_in_repo(&repo).unwrap();
 
         assert_eq!(git(&repo, &["status", "--short"]), "A  new/.gitignore\nA  new/keep.log");
+    }
+
+    /// Reading `big` takes long enough for the other one to come in between.
+    #[test]
+    fn a_file_staged_in_a_terminal_meanwhile_stays_staged() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        std::fs::write(dir.path().join("big"), vec![b'x'; 40 << 20]).unwrap();
+        std::fs::write(dir.path().join("small"), "s").unwrap();
+        let folder = dir.path().to_path_buf();
+        let terminal = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let repo = git2::Repository::open(folder).unwrap();
+            while run_git(&repo, &["add", "small"], &[], &[]).is_err() {}
+        });
+
+        stage_paths(&repo, &["big"]).unwrap();
+        terminal.join().unwrap();
+
+        let index = git2::Repository::open(dir.path()).unwrap().index().unwrap();
+        assert!(["big", "small"].iter().all(|name| index.get_path(Path::new(name), 0).is_some()));
     }
 }
