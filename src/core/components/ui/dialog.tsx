@@ -125,7 +125,7 @@ function isTopMost(node: HTMLElement | null): boolean {
 // ---------------------------------------------------------------------------
 
 const dialogContentVariants = cva(
-  "fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-xl w-full p-6 max-h-[90vh] overflow-y-auto focus:outline-none",
+  "fixed left-1/2 top-1/2 m-0 -translate-x-1/2 -translate-y-1/2 z-50 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-xl w-full p-6 max-h-[90vh] overflow-y-auto focus:outline-none",
   {
     variants: {
       size: {
@@ -203,12 +203,15 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
     // biome-ignore lint/correctness/useExhaustiveDependencies: children is the trigger
     React.useEffect(() => {
       if (!open) return;
-      setHasDescription(Boolean(document.getElementById(descriptionId)));
+      // Only a change: a state set after each keystroke adds up to React's limit
+      // of nested updates when they come fast, and a letter is then lost.
+      const isDescribed = document.getElementById(descriptionId) !== null;
+      if (isDescribed !== hasDescription) setHasDescription(isDescribed);
       const node = contentRef.current;
       if (isTopMost(node) && document.activeElement === document.body) {
         getInitialFocusTarget(node as HTMLElement).focus();
       }
-    }, [open, descriptionId, children]);
+    }, [open, descriptionId, hasDescription, children]);
 
     // Escape closes (capture phase so global hotkeys such as "pop blade"
     // do not also fire while a modal is open).
@@ -310,7 +313,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.15, ease: "easeOut" }}
-              className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
+              className="fixed inset-0 m-0 z-50 bg-black/50 backdrop-blur-sm"
               data-testid="dialog-backdrop"
               onClick={(e) => {
                 // Not the end of the double click that opened the dialog

@@ -203,3 +203,100 @@ test("opening a folder of a repository lists the repository once", async ({
   }
   expect(recent()).toEqual([repo.path, other.path]);
 });
+
+test("the welcome page can be scrolled in a low window", async ({
+  app,
+  page,
+}) => {
+  await page.setViewportSize({ width: 600, height: 400 });
+  await app.launch();
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Clone Repository" }).click();
+  await page.mouse.move(300, 300);
+  await page.mouse.wheel(0, 1000);
+  await expect(
+    main.getByRole("button", { name: "Clone", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  await page.mouse.wheel(0, -1000);
+  await expect(main.getByRole("img", { name: "FlowForge" })).toBeInViewport({
+    ratio: 1,
+  });
+});
+
+test("nothing to click is cut off in a small window", async ({
+  app,
+  page,
+  repo,
+}) => {
+  // The default window at 200%
+  await page.setViewportSize({ width: 600, height: 400 });
+  repo.git("branch", "other");
+  repo.write("README.md", "# Changed\n");
+  repo.git("add", "-A");
+  repo.write("README.md", "# Stashed\n");
+  repo.git("stash", "push", "-m", "my work");
+  await app.open(repo);
+  const whole = (name: string) =>
+    expect(
+      page.getByRole("button", { name, exact: true }).first(),
+    ).toBeInViewport({ ratio: 1 });
+
+  await whole("Save new stash");
+  await expect(page.getByText("my work")).toBeHidden();
+  await page.getByText("Stashes", { exact: true }).click();
+  await expect(page.getByText("my work")).toBeVisible();
+
+  await page.getByRole("button", { name: "Clean up" }).click();
+  await whole("Delete");
+  await whole("Cancel selection");
+  await page.getByRole("button", { name: "Cancel selection" }).click();
+
+  await page.getByRole("button", { name: /^Branch: / }).click();
+  await expect(page.getByPlaceholder("Filter branches...")).toBeInViewport({
+    ratio: 1,
+  });
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press(`${mod()}+,`);
+  await page.getByRole("tab", { name: "Appearance" }).click();
+  await whole("System");
+});
+
+test("the header names the repository and the branch at 150%", async ({
+  app,
+  page,
+  repo,
+  createRepo,
+}) => {
+  await page.setViewportSize({ width: 800, height: 533 });
+  repo.git("remote", "add", "origin", createRepo("o", { bare: true }).path);
+  await app.open(repo);
+  const header = page.getByRole("banner");
+  await expect(header.getByText("main", { exact: true })).toBeVisible();
+  for (const name of ["repo", "main"]) {
+    const text = header.getByText(name, { exact: true });
+    await expect
+      .poll(() => text.evaluate((e) => e.scrollWidth - e.clientWidth))
+      .toBeLessThanOrEqual(0);
+  }
+});
+
+test("undo asks about the operation it will undo", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.commit("the last one", { "a.txt": "a\n" });
+  const old = { canUndo: true, description: "Undo commit: an old one" };
+  app.stubs.set("get_undo_info", () => ({
+    ok: { ...old, targetOid: null, reflogMessage: null },
+  }));
+  await app.open(repo);
+  const undo = page.getByRole("button", { name: "Undo" });
+  await expect(undo).toBeVisible();
+  app.stubs.delete("get_undo_info");
+  await undo.click();
+  await expect(page.getByRole("alertdialog")).toContainText(
+    "Undo commit: the last one",
+  );
+});

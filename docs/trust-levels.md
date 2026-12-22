@@ -40,6 +40,9 @@ These methods use serializable data only and can be proxied via `postMessage`:
 
 - `onDidGit(operation, handler)` -- Listen for post-operation git events
 - `onWillGit(operation, handler)` -- Listen for pre-operation git events (can cancel)
+- `onDidNavigate(handler)` -- Listen for blades being opened and closed
+- `events` -- Send events to other extensions, and listen to theirs
+- `settings` -- Values kept for the extension across restarts
 - `onDispose(disposable)` -- Register cleanup callback
 
 ### Requires-trust methods
@@ -52,6 +55,7 @@ These methods accept React components, closures, or store references that cannot
 - `contributeContextMenu(config)` -- Requires callback functions with closure access
 - `contributeSidebarPanel(config)` -- Requires React `ComponentType`
 - `contributeStatusBar(config)` -- Requires React render function
+- `registerMachine(config)`, `getMachineActor(id)`, `onMachineTransition(id, handler)` -- Require an XState machine
 
 See [ExtensionAPI Reference](./extension-api.md) for full method documentation.
 

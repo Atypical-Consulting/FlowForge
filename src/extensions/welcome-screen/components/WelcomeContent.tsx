@@ -161,7 +161,7 @@ export function WelcomeContent() {
 
   return (
     <div
-      className={`relative flex flex-col items-center justify-center min-h-[calc(100vh-3.5rem)] p-8 transition-colors ${
+      className={`relative h-[calc(100vh-3.5rem)] transition-colors ${
         isDragOver ? "bg-ctp-blue/10" : ""
       }`}
     >
@@ -181,108 +181,110 @@ export function WelcomeContent() {
         </motion.div>
       )}
 
-      {/* Content with stagger animation */}
-      <motion.div
-        variants={staggerContainer}
-        initial="hidden"
-        animate="show"
-        className="relative z-10 max-w-md w-full space-y-8"
-      >
-        {/* Main action */}
-        <motion.div variants={staggerItem} className="text-center space-y-4">
-          <img src={logo} alt="FlowForge" className="w-16 h-16 mx-auto" />
-          <h2 className="text-2xl font-bold text-ctp-text">
-            Welcome to FlowForge
-          </h2>
-          <p className="text-ctp-subtext0">
-            Open a repository to start forging your workflow.
-          </p>
-        </motion.div>
-
+      {/* Content with stagger animation, scrolled in a low window */}
+      <div className="relative h-full overflow-y-auto flex flex-col items-center p-8">
         <motion.div
-          variants={staggerItem}
-          className="flex flex-col items-center gap-3"
+          variants={staggerContainer}
+          initial="hidden"
+          animate="show"
+          className="z-10 my-auto max-w-md w-full space-y-8"
         >
-          {showCloneForm ? (
-            <div className="w-full max-w-sm bg-ctp-surface0/50 backdrop-blur-sm rounded-lg p-4">
-              <CloneForm onCancel={() => setShowCloneForm(false)} />
-            </div>
-          ) : (
-            <>
-              <Button
-                size="lg"
-                onClick={openDialog}
-                disabled={isLoading}
-                className="gap-2"
-              >
-                <FolderOpen className="w-5 h-5" />
-                {isLoading ? "Opening..." : "Open Repository"}
-              </Button>
-              <Button
-                size="lg"
-                variant="outline"
-                onClick={() => setShowCloneForm(true)}
-                className="gap-2"
-              >
-                <GitFork className="w-5 h-5" />
-                Clone Repository
-              </Button>
-              <p className="text-xs text-ctp-subtext0">
-                or press{" "}
-                <kbd className="px-1.5 py-0.5 bg-ctp-surface0 rounded text-ctp-subtext1 font-mono text-xs">
-                  {modKeyLabel}+O
-                </kbd>
-              </p>
-            </>
-          )}
-        </motion.div>
-
-        {/* Error display */}
-        {error && (
-          <motion.div
-            variants={fadeInUp}
-            initial="hidden"
-            animate="show"
-            className="flex items-start gap-3 p-4 bg-ctp-red/10 border border-ctp-red/30 rounded-lg"
-          >
-            <AlertCircle className="w-5 h-5 text-ctp-red shrink-0 mt-0.5" />
-            <div>
-              <div className="text-sm font-medium text-ctp-red">
-                Failed to open repository
-              </div>
-              <div className="text-sm text-ctp-red/80 mt-1 [overflow-wrap:anywhere]">
-                {error}
-              </div>
-            </div>
+          {/* Main action */}
+          <motion.div variants={staggerItem} className="text-center space-y-4">
+            <img src={logo} alt="FlowForge" className="w-16 h-16 mx-auto" />
+            <h2 className="text-2xl font-bold text-ctp-text">
+              Welcome to FlowForge
+            </h2>
+            <p className="text-ctp-subtext0">
+              Open a repository to start forging your workflow.
+            </p>
           </motion.div>
-        )}
 
-        {pendingInitPath &&
-          !error &&
-          !showInitRepo &&
-          (initRepoRegistration ? (
-            <GitInitBanner
-              path={pendingInitPath}
-              onDismiss={() => setPendingInitPath(null)}
-              onSetup={() => setShowInitRepo(true)}
-            />
-          ) : (
-            <GitInitFallbackBanner
-              path={pendingInitPath}
-              onDismiss={() => setPendingInitPath(null)}
-              onComplete={async (path) => {
-                if (!(await openRepository(path))) return;
-                await addRecentRepo(path);
-                setPendingInitPath(null);
-              }}
-            />
-          ))}
+          <motion.div
+            variants={staggerItem}
+            className="flex flex-col items-center gap-3"
+          >
+            {showCloneForm ? (
+              <div className="w-full max-w-sm bg-ctp-surface0/50 backdrop-blur-sm rounded-lg p-4">
+                <CloneForm onCancel={() => setShowCloneForm(false)} />
+              </div>
+            ) : (
+              <>
+                <Button
+                  size="lg"
+                  onClick={openDialog}
+                  disabled={isLoading}
+                  className="gap-2"
+                >
+                  <FolderOpen className="w-5 h-5" />
+                  {isLoading ? "Opening..." : "Open Repository"}
+                </Button>
+                <Button
+                  size="lg"
+                  variant="outline"
+                  onClick={() => setShowCloneForm(true)}
+                  className="gap-2"
+                >
+                  <GitFork className="w-5 h-5" />
+                  Clone Repository
+                </Button>
+                <p className="text-xs text-ctp-subtext0">
+                  or press{" "}
+                  <kbd className="px-1.5 py-0.5 bg-ctp-surface0 rounded text-ctp-subtext1 font-mono text-xs">
+                    {modKeyLabel}+O
+                  </kbd>
+                </p>
+              </>
+            )}
+          </motion.div>
 
-        {/* Recent repos */}
-        <motion.div variants={staggerItem}>
-          <RecentRepos />
+          {/* Error display */}
+          {error && (
+            <motion.div
+              variants={fadeInUp}
+              initial="hidden"
+              animate="show"
+              className="flex items-start gap-3 p-4 bg-ctp-red/10 border border-ctp-red/30 rounded-lg"
+            >
+              <AlertCircle className="w-5 h-5 text-ctp-red shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-medium text-ctp-red">
+                  Failed to open repository
+                </div>
+                <div className="text-sm text-ctp-red/80 mt-1 [overflow-wrap:anywhere]">
+                  {error}
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {pendingInitPath &&
+            !error &&
+            !showInitRepo &&
+            (initRepoRegistration ? (
+              <GitInitBanner
+                path={pendingInitPath}
+                onDismiss={() => setPendingInitPath(null)}
+                onSetup={() => setShowInitRepo(true)}
+              />
+            ) : (
+              <GitInitFallbackBanner
+                path={pendingInitPath}
+                onDismiss={() => setPendingInitPath(null)}
+                onComplete={async (path) => {
+                  if (!(await openRepository(path))) return;
+                  await addRecentRepo(path);
+                  setPendingInitPath(null);
+                }}
+              />
+            ))}
+
+          {/* Recent repos */}
+          <motion.div variants={staggerItem}>
+            <RecentRepos />
+          </motion.div>
         </motion.div>
-      </motion.div>
+      </div>
     </div>
   );
 }

@@ -24,7 +24,7 @@ export function TagItem({ tag, onSelect, onDelete }: TagItemProps) {
 
   return (
     <div
-      className="group flex items-center justify-between rounded-md hover:bg-ctp-surface0"
+      className="@container group flex items-center justify-between rounded-md hover:bg-ctp-surface0"
       onContextMenu={(e) => {
         e.preventDefault();
         useContextMenuRegistry
@@ -56,12 +56,12 @@ export function TagItem({ tag, onSelect, onDelete }: TagItemProps) {
           )}
         </span>
         {tag.isAnnotated && (
-          <span className="text-xs text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded">
+          <span className="min-w-0 shrink-[99] truncate text-xs text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded">
             annotated
           </span>
         )}
       </button>
-      <div className="pr-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+      <div className="pr-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 @max-[13rem]:overflow-hidden @max-[13rem]:not-group-hover:not-group-focus-within:max-w-0 transition-opacity">
         <button
           type="button"
           onClick={handleDelete}

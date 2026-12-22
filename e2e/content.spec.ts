@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { type App, expect, type Repo, test } from "./fixtures";
@@ -238,4 +238,90 @@ test("tells a screen reader which tasks of a list are done", async ({
   await browseTo({ app, page }, repo, "README.md");
   await expect(page.getByRole("checkbox", { name: "Done" })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "To do" })).not.toBeChecked();
+});
+
+test("asks before the README typed for a new repository is lost", async ({
+  app,
+  page,
+  repo,
+  tmp,
+}) => {
+  const dir = join(tmp, "new");
+  mkdirSync(dir);
+  await app.open(repo);
+  app.dialogAnswers.push(dir);
+  await page.keyboard.press(`${await mod(page)}+n`);
+  await page.getByRole("button", { name: "README.md" }).click();
+  await page.getByRole("checkbox", { name: "Generate README.md" }).check();
+  const description = page.getByLabel("Description");
+  await description.fill("A long story");
+  await description.blur();
+
+  for (const leave of [
+    () => page.keyboard.press("Escape"),
+    () => page.getByRole("button", { name: "Cancel" }).click(),
+  ]) {
+    await leave();
+    await page.getByRole("button", { name: "Stay" }).click();
+    await expect(description).toHaveValue("A long story");
+  }
+  // Not when it is used
+  await page.getByRole("button", { name: "Initialize Repository" }).click();
+  await expect(page.getByLabel("Repository: new")).toBeVisible();
+  await expect.poll(() => existsSync(join(dir, "README.md"))).toBe(true);
+  expect(readFileSync(join(dir, "README.md"), "utf8")).toContain("long story");
+});
+
+test("a clone that is tried again does not still say it failed", async ({
+  app,
+  page,
+  createRepo,
+  tmp,
+}) => {
+  const origin = createRepo("origin");
+  origin.commit("first", { "a.txt": "a\n" });
+  const target = join(tmp, "clones");
+  mkdirSync(target);
+  await app.launch();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Clone Repository" })
+    .click();
+  const url = page.getByLabel("Repository URL");
+  await url.fill(join(tmp, "nowhere"));
+  app.dialogAnswers.push(target);
+  await page.getByRole("button", { name: "Choose folder" }).click();
+  const clone = page.getByRole("button", { name: "Clone", exact: true });
+  await clone.click();
+  await expect(page.getByText(/^Clone failed/)).toBeVisible();
+  await url.fill(origin.path);
+  await clone.click();
+  await expect(page.getByLabel("Repository: origin")).toBeVisible();
+  await expect(page.getByText(/^Clone failed/)).toHaveCount(0);
+});
+
+test("a new repository starts on the default branch of the settings", async ({
+  app,
+  page,
+  repo,
+  tmp,
+}) => {
+  const dir = join(tmp, "new");
+  mkdirSync(dir);
+  await app.open(repo);
+  await page.keyboard.press(`${await mod(page)}+,`);
+  await page.getByRole("tab", { name: "Git" }).click();
+  const setting = page.getByLabel("Default branch");
+  await setting.fill("trunk");
+  const saved = () => repo.git("config", "--global", "init.defaultBranch");
+  await expect.poll(saved).toBe("trunk");
+  await setting.fill("not a name");
+  await expect(
+    page.getByText(/cannot contain spaces.*Not saved/),
+  ).toBeVisible();
+
+  app.dialogAnswers.push(dir);
+  await page.keyboard.press(`${await mod(page)}+n`);
+  await expect(page.locator("#default-branch")).toHaveValue("trunk");
+  expect(saved()).toBe("trunk");
 });

@@ -4,7 +4,7 @@ import { homeDir } from "@tauri-apps/api/path";
 import { FolderOpen, GitFork, Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/framework/lib/utils";
-import { toast } from "@/framework/stores/toast";
+import { toast, useToastStore } from "@/framework/stores/toast";
 import {
   type CloneProgress as CloneProgressType,
   commands,
@@ -79,12 +79,15 @@ export function CloneForm({ onCancel }: CloneFormProps) {
 
   const cancelled = useRef(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const failure = useRef("");
 
   const cloneMutation = useMutation({
     // Given by the click: this function is replaced only after the next paint.
     mutationFn: async (target: { url: string; destination: string }) => {
       cancelled.current = false;
       setIsCancelling(false);
+      // Errors stay until dismissed: this one is of the attempt before
+      useToastStore.getState().removeToast(failure.current);
       startClone();
 
       const channel = new Channel<CloneProgressType>();
@@ -123,7 +126,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
         return;
       }
       setError(error.message);
-      toast.error(`Clone failed: ${error.message}`);
+      failure.current = toast.error(`Clone failed: ${error.message}`);
     },
   });
 

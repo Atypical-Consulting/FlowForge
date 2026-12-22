@@ -1,4 +1,4 @@
-import { type App, expect, test } from "./fixtures";
+import { type App, expect, type Repo, test } from "./fixtures";
 
 /** Keep the next replies of a command back until the returned call. */
 function hold(app: App, ...commands: string[]) {
@@ -57,9 +57,9 @@ test("reads a list of the sidebar again after a failure", async ({
       err: { type: "OperationFailed", message: "disk not ready" },
     }));
   await app.open(repo);
-  for (const [id, title, row] of [
-    ["tags", "Tags", "v1"],
-    ["worktree-panel", "Worktrees", "main"],
+  for (const [id, title, row, cmd] of [
+    ["tags", "Tags", "v1", "list_tags"],
+    ["worktree-panel", "Worktrees", "main", "list_worktrees"],
   ]) {
     const section = page.locator(`[data-section-id$="${id}"]`);
     await section.getByText(title, { exact: true }).click();
@@ -67,7 +67,8 @@ test("reads a list of the sidebar again after a failure", async ({
     await expect(section.getByText(/^No /)).toHaveCount(0);
     if (id === "tags") repo.git("tag", "v1");
     await expect(section.getByRole("alert")).toBeVisible();
-    app.stubs.clear();
+    // Only this one: the new tag has every list read again
+    app.stubs.delete(cmd);
     await section.getByRole("button", { name: "Retry" }).click();
     await expect(section.getByText(row).first()).toBeVisible();
     await expect(section.getByRole("alert")).toHaveCount(0);
@@ -123,6 +124,69 @@ test("creates a worktree once when the list is refreshed meanwhile", async ({
   await expect(dialog).toHaveCount(0);
   expect(count("create_worktree")).toBe(1);
 });
+
+for (const [cmd, open, busy] of [
+  [
+    "create_branch",
+    async ({ page }) => {
+      await page.getByRole("button", { name: "Create new branch" }).click();
+      await page.getByRole("dialog").getByRole("textbox").first().fill("mine");
+      await page.keyboard.press("Enter");
+    },
+    "Creating...",
+  ],
+  [
+    "delete_worktree",
+    async ({ page }, repo) => {
+      repo.git("worktree", "add", "-q", "-b", "wt", "../wt");
+      await page.locator("summary", { hasText: "Worktrees" }).click();
+      await page.getByText("wt", { exact: true }).first().hover();
+      await page.getByRole("button", { name: "Delete worktree" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+    },
+    "Deleting...",
+  ],
+  [
+    "init_gitflow",
+    async ({ page }) => {
+      await page.locator("summary", { hasText: "Gitflow" }).click();
+      await page.getByRole("button", { name: "Initialize Gitflow" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Initialize Gitflow" })
+        .click();
+    },
+    "Initializing...",
+  ],
+] as [string, (app: App, repo: Repo) => Promise<void>, string][])
+  test(`${cmd} is sent once when the lists are refreshed meanwhile`, async ({
+    app,
+    page,
+    repo,
+  }) => {
+    await app.open(repo);
+    await expect(
+      page.getByTestId("sidebar-section-count").first(),
+    ).toBeVisible();
+    const release = hold(app, cmd);
+    await open(app, repo);
+    const button = page.getByRole("dialog").getByRole("button", { name: busy });
+    await expect(button).toBeDisabled();
+    repo.git("branch", "other"); // refreshes every list
+    await expect(
+      page.getByText("other", { exact: true }).first(),
+    ).toBeAttached();
+    // Long enough for the lists that are still being read
+    await expect
+      .poll(() => app.calls.filter((c) => c.cmd === "list_worktrees").length)
+      .toBeGreaterThan(1);
+    await expect(button).toBeDisabled();
+    release();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
 
 test("shows changes while files keep changing on a slow disk", async ({
   app,

@@ -6,9 +6,11 @@ import {
   Loader2,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { useBlade } from "@/framework/layout/bladeContext";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
+import { useBladeFormGuard } from "../../../core/hooks/useBladeFormGuard";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
 import { getErrorMessage } from "../../../core/lib/errors";
@@ -32,6 +34,12 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
   const { openRepository } = useRepositoryStore();
   const { addRecentRepo } = useRecentRepos();
   const navigation = useBladeNavigation();
+  const blade = useBlade()?.blade;
+  const { isDirty, markDirty, markClean } = useBladeFormGuard(
+    blade?.id ?? "init-repo",
+  );
+  // What is typed is only kept here: ask before it is closed.
+  const onTyped = blade && markDirty;
 
   const initialized = useRef<string | null>(null);
   const [gitignoreOpen, setGitignoreOpen] = useState(true);
@@ -44,7 +52,6 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
     } else {
       navigation.goBack();
     }
-    store.reset();
   };
 
   const handleInitialize = async () => {
@@ -105,7 +112,9 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
       if (onComplete) {
         await onComplete(store.directoryPath);
       } else {
+        markClean();
         if (!(await openRepository(store.directoryPath))) {
+          if (isDirty) markDirty();
           // The next steps write to the open repository, still the other one.
           store.setInitError(
             "The new repository is not open yet, as you stayed on the current one. Initialize again to finish.",
@@ -251,7 +260,10 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
         </div>
 
         {/* Section 3: README.md */}
-        <div onFocus={() => store.setActiveSection("readme")}>
+        <div
+          onFocus={() => store.setActiveSection("readme")}
+          onChange={onTyped}
+        >
           <button
             type="button"
             onClick={() => setReadmeOpen(!readmeOpen)}
@@ -320,7 +332,10 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
         </div>
 
         {/* Section 4: Initial Commit */}
-        <div onFocus={() => store.setActiveSection("commit")}>
+        <div
+          onFocus={() => store.setActiveSection("commit")}
+          onChange={onTyped}
+        >
           <button
             type="button"
             onClick={() => setCommitOpen(!commitOpen)}

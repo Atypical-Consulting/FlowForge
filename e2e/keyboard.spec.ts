@@ -182,3 +182,18 @@ test("a dialog opened from the command palette gives the focus back", async ({
     page.getByRole("button", { name: "Command Palette" }),
   ).toBeFocused();
 });
+
+test("a dialog takes every letter of a text typed at once", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await app.open(repo);
+  await page.getByRole("button", { name: "Create new worktree" }).click();
+  const name = page.getByLabel("Worktree Name");
+  await expect(name).toBeFocused();
+  // As a text expander does
+  const text = "abcdefghij".repeat(15);
+  await page.keyboard.type(text);
+  await expect(name).toHaveValue(text);
+});

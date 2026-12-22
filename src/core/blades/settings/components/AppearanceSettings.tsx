@@ -53,7 +53,7 @@ export function AppearanceSettings() {
             <div
               role="group"
               aria-labelledby="theme-label"
-              className="flex gap-2"
+              className="flex flex-wrap gap-2"
             >
               {themeOptions.map((option) => (
                 <button

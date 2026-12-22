@@ -18,13 +18,19 @@ const useQuestionStore = create<{ question: Question | null }>(() => ({
   question: null,
 }));
 
+/** The next question comes at once, if any: a password after a user name. */
+const NEXT_DELAY = 300;
+let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
 /** Ask for what ssh or git needs to go on: a passphrase, a user name... */
 export function showQuestion(question: Question) {
+  clearTimeout(closeTimer);
   useQuestionStore.setState({ question });
 }
 
 /** What was asking has ended. */
 export function closeQuestion() {
+  clearTimeout(closeTimer);
   useQuestionStore.setState({ question: null });
 }
 
@@ -40,7 +46,9 @@ export function QuestionDialogHost() {
     if (!question) return;
     // Read from the field: the answer is kept nowhere else.
     const answer = String(new FormData(e.currentTarget).get("answer") ?? "");
-    closeQuestion();
+    // Not yet: the dialog would vanish and come back between two questions.
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(closeQuestion, NEXT_DELAY);
     commands.answerQuestion(question.id, answer).catch(report);
   };
 

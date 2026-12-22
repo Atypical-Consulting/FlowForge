@@ -32,6 +32,9 @@ export const createStashSlice: StateCreator<
   [],
   StashSlice
 > = (set, get) => {
+  /** Whether the error is that of a load, and not of what the user did. */
+  let isLoadError = false;
+
   /** Run a stash command; one that no longer exists leaves the list. */
   const onStash = async (
     oid: string,
@@ -50,11 +53,16 @@ export const createStashSlice: StateCreator<
     stashError: null,
 
     loadStashes: async () => {
+      // The list is refreshed at any time: that takes no other error away.
       set(
-        { stashIsLoading: true, stashError: null },
+        {
+          stashIsLoading: true,
+          stashError: isLoadError ? null : get().stashError,
+        },
         undefined,
         "gitOps:stash/load",
       );
+      isLoadError = false;
       const isSameRepository = trackRepository(get, "stashes");
       const result = await commands.listStashes();
       if (!isSameRepository()) return;
@@ -69,6 +77,7 @@ export const createStashSlice: StateCreator<
           "gitOps:stash/loadOk",
         );
       } else {
+        isLoadError = true;
         set({
           stashError: getErrorMessage(result.error),
           stashIsLoading: false,

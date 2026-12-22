@@ -33,7 +33,7 @@ export function TypeSelector({
         <motion.div
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex items-center gap-2 p-2 bg-ctp-blue/10 border border-ctp-blue/20 rounded text-sm"
+          className="flex flex-wrap items-center gap-x-2 p-2 bg-ctp-blue/10 border border-ctp-blue/20 rounded text-sm"
         >
           <span className="text-ctp-subtext1">
             Suggested:{" "}

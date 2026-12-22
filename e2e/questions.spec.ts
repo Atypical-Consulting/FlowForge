@@ -46,12 +46,20 @@ test("a fetch asks for the user name, then the password", async ({
   await page.keyboard.press("Enter");
   const name = page.getByLabel(/^Username for/);
   await expect(name).toBeFocused();
+  // One dialog for both: it does not close and open again between them
+  await page.evaluate(() => {
+    document.addEventListener("focusin", ({ target }) => {
+      if (!(target as Element).closest("[role=dialog]"))
+        document.body.dataset.left = "true";
+    });
+  });
   await page.keyboard.type("me");
   await page.keyboard.press("Enter");
   const password = page.getByLabel(/^Password for/);
   await expect(password).toBeFocused();
   await expect(password).toHaveValue("");
   await expect(password).toHaveAttribute("type", "password");
+  await expect(page.locator("body")).not.toHaveAttribute("data-left");
   await page.keyboard.type("sesame");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);

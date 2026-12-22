@@ -10,7 +10,7 @@ You can also press **Cmd/Ctrl+N**, or run *Initialize Repository* from the comma
 
 ## Default Branch Name
 
-The first field lets you set the initial branch name. FlowForge defaults to `main`, but you can type any valid branch name.
+The first field lets you set the initial branch name. It starts with the **Default branch** of the Git settings, or `main`, and you can type any valid branch name.
 
 ## Project Type Detection
 

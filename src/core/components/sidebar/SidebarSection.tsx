@@ -119,14 +119,17 @@ export function SidebarSection({
       {/* biome-ignore lint/a11y/noStaticElementInteractions: <summary> is natively interactive; the handler only intercepts clicks on the nested action button. */}
       <summary
         onClick={handleSummaryClick}
-        className="p-3 cursor-pointer hover:bg-ctp-surface0/50 flex items-center gap-2 select-none sticky top-0 z-10 bg-ctp-base/70 backdrop-blur-lg border-b border-ctp-surface0/50"
+        className="@container p-3 cursor-pointer hover:bg-ctp-surface0/50 flex items-center gap-2 select-none sticky top-0 z-10 bg-ctp-base/70 backdrop-blur-lg border-b border-ctp-surface0/50"
       >
-        <Icon className="w-4 h-4" />
-        <span className="font-semibold text-sm flex-1">{title}</span>
+        {/* A narrow sidebar has room for the title and the button only */}
+        <Icon className="w-4 h-4 shrink-0 hidden @min-[8rem]:block" />
+        <span className="font-semibold text-sm flex-1 min-w-0 truncate">
+          {title}
+        </span>
         {showBadge && (
           <span
             data-testid="sidebar-section-count"
-            className="text-[10px] font-medium text-ctp-subtext0 bg-ctp-surface0 px-1.5 py-0.5 min-w-[18px] text-center rounded"
+            className="hidden @min-[8rem]:inline text-[10px] font-medium text-ctp-subtext0 bg-ctp-surface0 px-1.5 py-0.5 min-w-[18px] text-center rounded"
           >
             {count}
           </span>

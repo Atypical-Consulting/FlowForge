@@ -210,8 +210,10 @@ test("keeps the list when the next page fails", async ({
     sent(app, "github_list_pull_requests").filter((a) => a.page === 2),
   ).toHaveLength(2);
   broken = false;
-  await retry.click();
+  await retry.focus();
+  await ui.keyboard.press("Enter");
   await expect(ui.getByText("Pull 99")).toBeVisible();
+  await expect(ui.locator("[data-virtuoso-scroller]")).toBeFocused();
 });
 
 test("says a closed draft is closed", async ({ app, page: ui, repo }) => {

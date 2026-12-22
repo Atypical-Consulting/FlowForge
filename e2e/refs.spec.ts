@@ -109,3 +109,38 @@ test("thousands of tags do not weigh on the window", async ({
   });
   await expect(tags.getByText("v4999", { exact: true })).toBeAttached();
 });
+
+test("the reason of a failed pop stays when the lists are refreshed", async ({
+  app,
+  page,
+  repo,
+  createRepo,
+}) => {
+  repo.write("README.md", "# Stashed\n");
+  repo.git("stash", "push", "-m", "my work");
+  repo.commit("docs: other", { "README.md": "# Other\n" });
+  await app.open(repo);
+  await page.getByText("Stashes", { exact: true }).click();
+  await page.getByText("my work").hover();
+  await page.getByTitle("Pop (apply and remove)").click();
+  const reason = page.getByText(/Resolve README\.md; the stash/);
+  await expect(reason).toBeVisible();
+
+  // Made elsewhere: every list is read again, the stashes among them
+  const readings = () => app.calls.filter((c) => c.cmd === "list_stashes");
+  const before = readings().length;
+  repo.git("tag", "elsewhere");
+  await expect.poll(() => readings().length).toBeGreaterThan(before);
+  await page.getByText("Tags", { exact: true }).click();
+  await expect(page.getByText("elsewhere")).toBeVisible();
+  await expect(reason).toBeVisible();
+
+  // It belongs to this repository
+  const other = createRepo("other");
+  other.commit("first", { "a.txt": "a" });
+  app.dialogAnswers.push(other.path);
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open Repository" }).click();
+  await expect(page.getByLabel("Repository: other")).toBeVisible();
+  await expect(reason).toHaveCount(0);
+});

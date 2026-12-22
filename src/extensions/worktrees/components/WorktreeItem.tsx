@@ -42,7 +42,7 @@ export function WorktreeItem({
   return (
     <div
       className={cn(
-        "group px-3 py-2 cursor-pointer transition-colors",
+        "@container group px-3 py-2 cursor-pointer transition-colors",
         "hover:bg-ctp-surface0/50",
         isSelected && "bg-ctp-surface0",
       )}
@@ -94,7 +94,7 @@ export function WorktreeItem({
         />
 
         {/* Action buttons (show on hover) */}
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+        <div className="flex @max-[13rem]:group-hover:flex-wrap @max-[13rem]:group-focus-within:flex-wrap justify-end items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 @max-[13rem]:overflow-hidden @max-[13rem]:not-group-hover:not-group-focus-within:max-w-0 transition-opacity">
           {!worktree.isMain && (
             <button
               type="button"
