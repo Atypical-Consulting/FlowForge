@@ -5,6 +5,7 @@ import { Button } from "../../../core/components/ui/button";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
 import { ToggleSwitch } from "../components/ToggleSwitch";
+import { toGitHubError } from "../githubStore";
 import { useCreatePullRequest } from "../hooks/useGitHubMutation";
 
 interface CreatePullRequestBladeProps {
@@ -37,6 +38,7 @@ export function CreatePullRequestBlade({
   const [isDraft, setIsDraft] = useState(false);
   const [isLoadingInfo, setIsLoadingInfo] = useState(true);
   const [isDetached, setIsDetached] = useState(false);
+  const [infoError, setInfoError] = useState<string | null>(null);
 
   const mutation = useCreatePullRequest(owner, repo);
 
@@ -48,20 +50,22 @@ export function CreatePullRequestBlade({
       try {
         const result = await commands.githubGetBranchInfoForPr();
         if (cancelled) return;
-        if (result.status === "ok") {
-          setIsDetached(result.data.currentBranch === "HEAD");
-          if (result.data.currentBranch === "HEAD") return;
-          setTitle(result.data.suggestedTitle);
-          setBase(result.data.defaultBase);
-          if (result.data.commitMessages.length > 0) {
-            setBody(result.data.commitMessages.map((m) => `- ${m}`).join("\n"));
-          }
+        if (result.status === "error") {
+          throw toGitHubError(result.error);
         }
-      } catch {
+        setInfoError(null);
+        setIsDetached(result.data.currentBranch === "HEAD");
+        if (result.data.currentBranch === "HEAD") return;
+        setTitle(result.data.suggestedTitle);
+        setBase(result.data.defaultBase);
+        if (result.data.commitMessages.length > 0) {
+          setBody(result.data.commitMessages.map((m) => `- ${m}`).join("\n"));
+        }
+      } catch (error) {
+        if (cancelled) return;
+        setInfoError(error instanceof Error ? error.message : String(error));
         // Fallback to branch name parsing
-        if (!cancelled && currentBranch) {
-          setTitle(branchToTitle(currentBranch));
-        }
+        if (currentBranch) setTitle(branchToTitle(currentBranch));
       } finally {
         if (!cancelled) setIsLoadingInfo(false);
       }
@@ -111,7 +115,7 @@ export function CreatePullRequestBlade({
         <div className="flex items-center gap-2 text-xs text-ctp-overlay0">
           <GitPullRequestCreate className="w-4 h-4 text-ctp-green" />
           <span className="font-mono bg-ctp-surface0 px-1.5 py-0.5 rounded text-ctp-subtext1">
-            {currentBranch || "..."}
+            {isDetached ? "no branch" : currentBranch || "..."}
           </span>
           <span>&rarr;</span>
           <input
@@ -127,6 +131,13 @@ export function CreatePullRequestBlade({
         {isDetached && (
           <p className="text-xs text-ctp-yellow">
             No branch is checked out. Switch to the branch to propose first.
+          </p>
+        )}
+
+        {infoError && (
+          <p role="alert" className="text-xs text-ctp-yellow">
+            Could not prepare the form from the commits: {infoError}. Check the
+            base branch and fill it in by hand.
           </p>
         )}
 

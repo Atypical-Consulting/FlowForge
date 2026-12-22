@@ -83,7 +83,7 @@ async function run(app: App, command: string) {
   await app.page.keyboard.press(mac ? "Meta+k" : "Control+k");
   await app.page.getByLabel("Search commands").fill(command);
   await app.page
-    .getByRole("list", { name: "Commands" })
+    .getByLabel("Commands", { exact: true })
     .getByText(command, { exact: true })
     .click();
 }
@@ -279,8 +279,26 @@ test("does not offer a detached commit as a pull request", async ({
   await signedIn(app, repo);
   await run(app, "Create Pull Request");
   await expect(page.getByText(/No branch is checked out/)).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText("no branch", { exact: true }),
+  ).toBeVisible();
   await page.getByLabel("Title").fill("Anything");
   await expect(
     page.getByRole("main").getByRole("button", { name: "Create Pull Request" }),
   ).toBeDisabled();
+});
+
+test("says why the pull request form could not be prepared", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.git("checkout", "-q", "-b", "feature/add-login");
+  await signedIn(app, repo);
+  app.stubs.set("github_get_branch_info_for_pr", () => ({
+    err: { type: "Internal", message: "object not found" },
+  }));
+  await run(app, "Create Pull Request");
+  await expect(page.getByRole("alert")).toContainText("object not found");
+  await expect(page.getByLabel("Title")).toHaveValue("Add login");
 });
