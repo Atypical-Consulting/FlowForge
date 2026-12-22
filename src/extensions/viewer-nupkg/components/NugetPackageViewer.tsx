@@ -35,6 +35,9 @@ export function NugetPackageViewer({ file }: ViewerProps) {
     queryFn: async () => {
       if (!parsed) return null;
       const result = await commands.fetchNugetInfo(parsed.id);
+      // Not an error: private and local packages are not on NuGet.org
+      if (result.status === "error" && result.error.type === "NotFound")
+        return null;
       if (result.status === "error") throw new Error(result.error.type);
       return result.data;
     },
