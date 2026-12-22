@@ -10,6 +10,7 @@ import {
 import { Input, Textarea } from "@/core/components/ui/input";
 import { getErrorMessage } from "@/core/lib/errors";
 import { commands } from "../../../bindings";
+import { validateBranchName } from "../../branches/lib/validateBranchName";
 
 interface CreateTagDialogProps {
   onClose: () => void;
@@ -20,17 +21,22 @@ export function CreateTagDialog({ onClose, onCreated }: CreateTagDialogProps) {
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const trimmedName = name.trim();
+  const validationError = trimmedName
+    ? validateBranchName(trimmedName, "Tag")
+    : null;
+  const error = validationError ?? submitError;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || isLoading) return;
+    if (!trimmedName || validationError || isLoading) return;
 
     setIsLoading(true);
-    setError(null);
+    setSubmitError(null);
 
     const result = await commands.createTag(
-      name.trim(),
+      trimmedName,
       message.trim() || null,
       null,
     );
@@ -39,7 +45,7 @@ export function CreateTagDialog({ onClose, onCreated }: CreateTagDialogProps) {
       onCreated();
       onClose();
     } else {
-      setError(getErrorMessage(result.error));
+      setSubmitError(getErrorMessage(result.error));
     }
     setIsLoading(false);
   };
@@ -63,7 +69,10 @@ export function CreateTagDialog({ onClose, onCreated }: CreateTagDialogProps) {
               id="tag-name"
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setSubmitError(null);
+              }}
               placeholder="v1.0.0"
             />
           </div>
@@ -84,13 +93,20 @@ export function CreateTagDialog({ onClose, onCreated }: CreateTagDialogProps) {
             />
           </div>
 
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="text-ctp-red text-sm">
+              {error}
+            </p>
+          )}
 
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!name.trim() || isLoading}>
+            <Button
+              type="submit"
+              disabled={!trimmedName || !!validationError || isLoading}
+            >
               {isLoading ? "Creating..." : "Create"}
             </Button>
           </DialogFooter>

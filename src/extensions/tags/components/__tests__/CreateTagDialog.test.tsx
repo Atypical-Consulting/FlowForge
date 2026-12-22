@@ -59,4 +59,15 @@ describe("CreateTagDialog", () => {
     await userEvent.keyboard("{Enter}");
     expect(createTag).not.toHaveBeenCalled();
   });
+
+  it("explains an invalid tag name instead of asking git", async () => {
+    render(<CreateTagDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+
+    await userEvent.type(screen.getByLabelText("Tag name"), "v1..2{Enter}");
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Tag name cannot contain '..'",
+    );
+    expect(createTag).not.toHaveBeenCalled();
+  });
 });
