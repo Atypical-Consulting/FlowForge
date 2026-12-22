@@ -207,6 +207,16 @@ test("keeps the list when the next page fails", async ({
   await expect(ui.getByText("Pull 99")).toBeVisible();
 });
 
+test("says a closed draft is closed", async ({ app, page: ui, repo }) => {
+  await signedIn(app, repo);
+  app.stubs.set("github_list_pull_requests", () =>
+    page([pull(1, { state: "closed", draft: true })]),
+  );
+  await run(app, "View Pull Requests");
+  await expect(ui.getByLabel("Closed", { exact: true })).toBeVisible();
+  await expect(ui.getByText("Draft")).toBeHidden();
+});
+
 test("names the remote selector", async ({ app, page: ui, repo }) => {
   repo.git("remote", "add", "fork", "https://github.com/me/r.git");
   await signedIn(app, repo);
