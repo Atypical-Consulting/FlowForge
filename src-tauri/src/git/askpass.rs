@@ -11,11 +11,12 @@
 //! a key with a passphrase still needs ssh-add.
 
 use std::sync::Mutex;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::Sender;
 
 use crate::git::error::GitError;
 
 /// A question for the user.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) struct Question {
     pub id: u32,
     pub prompt: String,
@@ -51,7 +52,7 @@ mod unix {
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc::{Receiver, TryRecvError};
+    use std::sync::mpsc::{Receiver, TryRecvError, channel};
     use std::time::Duration;
 
     const SOCKET: &str = "FLOWFORGE_ASKPASS";
@@ -169,6 +170,7 @@ mod unix {
 }
 
 #[cfg(not(unix))]
+#[allow(dead_code)]
 pub(crate) struct Questions;
 
 #[cfg(not(unix))]
