@@ -47,7 +47,7 @@ pub struct CreateWorktreeOptions {
     pub name: String,
     /// Path where the worktree will be created
     pub path: String,
-    /// Branch to checkout (None for detached HEAD at current commit)
+    /// Branch to checkout (None creates one at HEAD named after the worktree)
     pub branch: Option<String>,
     /// If true and branch is Some, create a new branch with that name
     pub create_branch: bool,
@@ -195,35 +195,81 @@ pub fn create_worktree_internal(
 ) -> Result<WorktreeInfo, GitError> {
     let repo = git2::Repository::open(repo_path)?;
 
-    // Fail before touching anything: a worktree needs a commit to check out.
-    head_commit(&repo)?;
+    // Without a branch, git and libgit2 create one named after the worktree.
+    let create_branch = options.create_branch || options.branch.is_none();
+    let branch_name = options.branch.unwrap_or_else(|| options.name.clone());
+    // The name is also a directory under `.git/worktrees`.
+    let name = options.name.replace(['/', '\\'], "-");
+    let path = Path::new(&options.path);
 
-    // Resolve or create branch reference
-    let reference = if let Some(ref branch_name) = options.branch {
-        if options.create_branch {
-            // Create new branch from HEAD
-            let head_commit = head_commit(&repo)?;
-            repo.branch(branch_name, &head_commit, false)?;
+    // Check everything that can be checked before anything is created.
+    let new_branch_tip = if create_branch {
+        if !git2::Branch::name_is_valid(&branch_name)? {
+            return Err(GitError::InvalidBranchName(branch_name));
         }
-        Some(
-            repo.find_branch(branch_name, git2::BranchType::Local)?
-                .into_reference(),
-        )
+        if repo.find_branch(&branch_name, git2::BranchType::Local).is_ok() {
+            return Err(GitError::BranchAlreadyExists(branch_name));
+        }
+        Some(head_commit(&repo)?)
     } else {
         None
     };
+    if path.exists() && !path.read_dir().is_ok_and(|mut entries| entries.next().is_none()) {
+        return Err(GitError::PathExists(options.path.clone()));
+    }
+    let admin_dir = repo.commondir().join("worktrees");
+    remove_damaged_entries(&admin_dir);
+    if admin_dir.join(&name).exists() {
+        return Err(GitError::OperationFailed(format!(
+            "A worktree named '{}' already exists",
+            name
+        )));
+    }
 
-    // Create worktree
-    let worktree_path = Path::new(&options.path);
-    let worktree = if let Some(ref r) = reference {
-        let mut add_opts = git2::WorktreeAddOptions::new();
-        add_opts.reference(Some(r));
-        repo.worktree(&options.name, worktree_path, Some(&add_opts))?
-    } else {
-        repo.worktree(&options.name, worktree_path, None)?
+    // libgit2 insists on creating the last directory, and only that one, itself.
+    let io_error = |e: std::io::Error| {
+        GitError::OperationFailed(format!("Cannot create {}: {}", options.path, e))
     };
+    if path.exists() {
+        std::fs::remove_dir(path).map_err(io_error)?;
+    } else if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(io_error)?;
+    }
 
-    get_worktree_info(&repo, &worktree)
+    if let Some(tip) = &new_branch_tip {
+        repo.branch(&branch_name, tip, false)?;
+    }
+    let mut branch = repo
+        .find_branch(&branch_name, git2::BranchType::Local)
+        .map_err(|_| GitError::BranchNotFound(branch_name.clone()))?;
+
+    let mut add_opts = git2::WorktreeAddOptions::new();
+    add_opts.reference(Some(branch.get()));
+    match repo.worktree(&name, path, Some(&add_opts)) {
+        Ok(worktree) => get_worktree_info(&repo, &worktree),
+        Err(e) => {
+            // Leave nothing half-created: a stray entry in `.git/worktrees`
+            // makes libgit2 refuse every later worktree and branch switch.
+            let _ = std::fs::remove_dir_all(admin_dir.join(&name));
+            let _ = std::fs::remove_dir_all(path);
+            if new_branch_tip.is_some() {
+                let _ = branch.delete();
+            }
+            Err(e.into())
+        }
+    }
+}
+
+/// Remove entries of `.git/worktrees` without a `gitdir` file, as `git worktree
+/// prune` does. They are what an interrupted creation leaves behind. A locked
+/// one belongs to a `git worktree add` that is still running.
+fn remove_damaged_entries(admin_dir: &Path) {
+    for entry in std::fs::read_dir(admin_dir).into_iter().flatten().flatten() {
+        let has = |file: &str| entry.path().join(file).exists();
+        if entry.path().is_dir() && !has("gitdir") && !has("locked") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Delete a worktree.
@@ -400,5 +446,55 @@ mod tests {
 
         assert_eq!(names(&bare), [("wt".to_string(), false)]);
         assert_eq!(names(&path), [("wt".to_string(), false)]);
+    }
+
+    #[test]
+    fn entry_of_a_running_git_worktree_add_is_kept() {
+        let admin = tempfile::TempDir::new().unwrap();
+        for name in ["stray", "running"] {
+            std::fs::create_dir(admin.path().join(name)).unwrap();
+        }
+        std::fs::write(admin.path().join("running/locked"), "initializing").unwrap();
+
+        remove_damaged_entries(admin.path());
+
+        assert!(!admin.path().join("stray").exists());
+        assert!(admin.path().join("running").exists());
+    }
+
+    #[test]
+    fn worktree_can_be_created_in_an_empty_or_nested_directory() {
+        let (dir, _repo) = init_repo();
+        let other = tempfile::TempDir::new().unwrap();
+
+        // The folder picker can only return a directory that exists.
+        let empty = tempfile::TempDir::new().unwrap();
+        create_worktree_internal(dir.path(), options(empty.path(), Some("a"), true)).unwrap();
+        assert!(empty.path().join(".git").exists());
+
+        let mut nested = options(&other.path().join("x/y"), Some("b"), true);
+        nested.name = "feature/y".to_string();
+        assert_eq!(create_worktree_internal(dir.path(), nested).unwrap().name, "feature-y");
+    }
+
+    #[test]
+    fn failed_creation_leaves_nothing_behind() {
+        let (dir, repo) = init_repo();
+        let other = tempfile::TempDir::new().unwrap();
+        std::fs::write(other.path().join("precious"), "x").unwrap();
+
+        let err = create_worktree_internal(dir.path(), options(other.path(), Some("new"), true))
+            .unwrap_err();
+        assert!(matches!(err, GitError::PathExists(_)), "{err:?}");
+        // Refused by libgit2 itself: `main` is checked out already.
+        let path = other.path().join("wt");
+        create_worktree_internal(dir.path(), options(&path, Some("main"), false)).unwrap_err();
+
+        assert!(other.path().join("precious").exists());
+        assert!(repo.find_branch("new", git2::BranchType::Local).is_err());
+        assert!(!repo.path().join("worktrees/wt").exists());
+        // Retrying in the right place works, even next to a stray entry.
+        std::fs::create_dir_all(repo.path().join("worktrees/stray")).unwrap();
+        create_worktree_internal(dir.path(), options(&path, Some("new"), true)).unwrap();
     }
 }
