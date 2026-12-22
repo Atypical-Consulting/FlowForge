@@ -241,11 +241,15 @@ mod tests {
         assert!(matches!(err, GitError::FileNotConflicted(_)), "got {err:?}");
     }
 
+    /// A path with its content on our side and on theirs; `None` deletes it.
+    #[cfg(unix)]
+    type Sides<'a> = (&'a str, Option<&'a [u8]>, Option<&'a [u8]>);
+
     /// `main` and `topic` both changed every file of `files`:
     /// `(name, ours, theirs)`, with `None` for a deletion.
     #[cfg(unix)]
     fn conflicting(
-        files: &[(&str, Option<&[u8]>, Option<&[u8]>)],
+        files: &[Sides],
         link: bool,
     ) -> (tempfile::TempDir, git2::Repository) {
         let (dir, repo) = init_repo();
@@ -283,18 +287,18 @@ mod tests {
     #[test]
     fn picking_a_side_of_a_binary_conflict_keeps_its_bytes() {
         let ours = Some(&b"\0\x01\xffours"[..]);
-        let theirs = Some(&b"\0\x02\xfetheirs"[..]);
-        let (dir, repo) = conflicting(&[("a.bin", ours, theirs), ("b.bin", ours, theirs)], false);
+        let theirs = &b"\0\x02\xfetheirs"[..];
+        let (dir, repo) = conflicting(&[("a.bin", ours, Some(theirs)), ("b.bin", ours, Some(theirs))], false);
         std::fs::write(dir.path().join("b.bin"), "in progress").unwrap();
-        let shown = String::from_utf8_lossy(theirs.unwrap()).to_string();
+        let shown = String::from_utf8_lossy(theirs).to_string();
 
         resolve_in_repo(&repo, "a.bin", &format!("{shown} edited")).unwrap_err();
         resolve_in_repo(&repo, "a.bin", &shown).unwrap();
 
-        assert_eq!(std::fs::read(dir.path().join("a.bin")).unwrap(), theirs.unwrap());
+        assert_eq!(std::fs::read(dir.path().join("a.bin")).unwrap(), theirs);
         let index = repo.index().unwrap();
         let staged = index.get_path(Path::new("a.bin"), 0).unwrap();
-        assert_eq!(repo.find_blob(staged.id).unwrap().content(), theirs.unwrap());
+        assert_eq!(repo.find_blob(staged.id).unwrap().content(), theirs);
         // The other conflict is left alone.
         assert_eq!(read_file(&repo, "b.bin"), "in progress");
         assert!(index.conflict_get(Path::new("a.bin")).is_err());
