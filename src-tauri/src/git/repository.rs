@@ -186,8 +186,10 @@ impl RepositoryState {
                     }
                 }
                 Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
-                    // Fresh repo with no commits - get default branch name
-                    "main".to_string()
+                    // Fresh repo with no commits - HEAD names the future branch
+                    let head = repo.find_reference("HEAD")?;
+                    let target = head.symbolic_target()?.unwrap_or("HEAD");
+                    target.strip_prefix("refs/heads/").unwrap_or(target).to_string()
                 }
                 Err(e) => return Err(GitError::from(e)),
             };
@@ -352,6 +354,15 @@ mod tests {
 mod open_tests {
     use super::*;
     use crate::gitflow::test_support::init_repo;
+
+    #[tokio::test]
+    async fn an_empty_repository_reports_its_real_branch_name() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.set_head("refs/heads/trunk").unwrap();
+        let status = RepositoryState::new().open(dir.path().to_path_buf()).await.unwrap();
+        assert_eq!(status.branch_name, "trunk");
+    }
 
     #[tokio::test]
     async fn a_repository_that_fails_to_open_does_not_replace_the_current_one() {
