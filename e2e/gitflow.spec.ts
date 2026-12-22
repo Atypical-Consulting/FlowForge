@@ -224,4 +224,20 @@ test.describe("gitflow init", () => {
     });
     expect(reply.err).toBeDefined();
   });
+
+  test("leaves no develop branch behind when it is refused", async ({
+    app,
+    repo,
+  }) => {
+    repo.git("checkout", "-q", "-b", "wip");
+    repo.commit("feat: wip", { "README.md": "wip\n" });
+    repo.write("README.md", "local\n");
+    await call(app, "open_repository", { path: repo.path });
+    const reply = await call(app, "init_gitflow", {
+      config: CONFIG,
+      pushDevelop: false,
+    });
+    expect(reply.err).toBeDefined();
+    expect(repo.git("branch", "--list", "develop")).toBe("");
+  });
 });

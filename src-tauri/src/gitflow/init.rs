@@ -291,7 +291,15 @@ pub fn init_gitflow_in_repo(
     //
     //    `checkout_branch_safe` is a no-op when develop is already checked out
     //    and never forces the working tree.
-    let switched_to_develop = checkout_branch_safe(repo, &config.develop_branch)?;
+    let switched_to_develop =
+        checkout_branch_safe(repo, &config.develop_branch).inspect_err(|_| {
+            if develop_created
+                && let Ok(mut branch) =
+                    repo.find_branch(&config.develop_branch, git2::BranchType::Local)
+            {
+                let _ = branch.delete();
+            }
+        })?;
 
     // 4. Store config in .git/config
     store_gitflow_config(repo, config)?;
