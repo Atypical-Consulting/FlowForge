@@ -79,6 +79,7 @@ export function ConventionalCommitBlade({
   // Success state for auto-navigate
   const [commitSuccess, setCommitSuccess] = useState(false);
   const [stayHere, setStayHere] = useState(false);
+  const mountedRef = useRef(true);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Amend pre-fill
@@ -88,9 +89,16 @@ export function ConventionalCommitBlade({
 
   const { commit, commitAndPush, isCommitting, isPushing } = useCommitExecution(
     {
-      onCommitSuccess: () => {
-        setCommitSuccess(true);
+      onCommitSuccess: (committed) => {
+        // Keep whatever was typed while the commit was running.
+        if (store.getState().buildCommitMessage() !== committed) {
+          store.getState().setIsAmend(false);
+          return;
+        }
         reset();
+        // The form was closed meanwhile: there is nothing to go back from.
+        if (!mountedRef.current) return;
+        setCommitSuccess(true);
 
         if (!stayHere) {
           timerRef.current = setTimeout(() => {
@@ -103,7 +111,9 @@ export function ConventionalCommitBlade({
 
   // Cleanup timer on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);

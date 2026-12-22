@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ok = (data: unknown) => ({ status: "ok", data });
 const mocks = vi.hoisted(() => ({
+  goBack: vi.fn(),
   createCommit: vi.fn(),
   getLastCommitMessage: vi.fn(),
   getStagingStatus: vi.fn(),
@@ -15,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../../../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("../../../../core/hooks/useBladeNavigation", () => ({
-  useBladeNavigation: () => ({ goBack: vi.fn() }),
+  useBladeNavigation: () => ({ goBack: mocks.goBack }),
 }));
 
 import { useConventionalStore } from "../../store";
@@ -93,5 +94,42 @@ describe("ConventionalCommitBlade", () => {
       "aria-pressed",
       "true",
     );
+  });
+
+  describe("when the commit takes a while", () => {
+    let finish = () => {};
+    const commit = async () => {
+      mocks.createCommit.mockReturnValue(
+        new Promise((resolve) => {
+          finish = () => resolve(ok({}));
+        }),
+      );
+      useConventionalStore.setState({ commitType: "feat", description: "x" });
+      const blade = renderBlade();
+      const button = screen.getByRole("button", { name: "Commit" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => expect(mocks.createCommit).toHaveBeenCalled());
+      return blade;
+    };
+
+    it("keeps the next message typed meanwhile", async () => {
+      await commit();
+      fireEvent.change(description(), { target: { value: "next one" } });
+      finish();
+      await screen.findByRole("button", { name: "Commit" });
+      expect(description()).toHaveValue("next one");
+    });
+
+    it("does not close another panel once its own is gone", async () => {
+      const { unmount } = await commit();
+      vi.useFakeTimers();
+      unmount();
+      finish();
+      await vi.advanceTimersByTimeAsync(2000);
+      vi.useRealTimers();
+      expect(useConventionalStore.getState().description).toBe("");
+      expect(mocks.goBack).not.toHaveBeenCalled();
+    });
   });
 });
