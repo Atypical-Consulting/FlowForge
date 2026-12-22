@@ -2,7 +2,7 @@
   "id": "viewer-3d",
   "name": "3D Model Viewer",
   "version": "1.0.0",
-  "description": "Renders 3D model files (.obj, .stl, .gltf) using Three.js with orbit controls and lighting.",
+  "description": "Renders 3D model files (.glb, .gltf) using Three.js with orbit controls and lighting.",
   "apiVersion": "1",
   "main": "index.ts",
   "contributes": {
