@@ -101,6 +101,12 @@ export function CommitForm({ slot }: CommitFormProps) {
       // Keep whatever was typed while the commit was running.
       setMessage((current) => (current === committed ? "" : current));
       amendPrefill.setAmend(false);
+      // The button is disabled again: write the next message.
+      const focused = document.activeElement;
+      if (focused === document.body || formRef.current?.contains(focused)) {
+        focusRequested.current = true;
+        takeFocus();
+      }
     },
   });
 
