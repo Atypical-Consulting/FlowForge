@@ -4,6 +4,7 @@ use specta::Type;
 use std::path::Path;
 use tauri::State;
 
+use crate::git::cli::download_missing_files;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -544,6 +545,7 @@ fn commit_file_diff(
     let commit_oid = git2::Oid::from_str(oid)
         .map_err(|e| GitError::OperationFailed(format!("Invalid OID '{}': {}", oid, e)))?;
     let commit = repo.find_commit(commit_oid)?;
+    download_missing_files(repo, commit_oid)?;
     let commit_tree = commit.tree()?;
     let parent_tree = match commit.parent_count() {
         0 => None,
@@ -646,6 +648,7 @@ pub async fn get_commit_file_base64(
         let commit_oid = git2::Oid::from_str(&oid)
             .map_err(|e| GitError::OperationFailed(format!("Invalid OID: {}", e)))?;
         let commit = repo.find_commit(commit_oid)?;
+        download_missing_files(&repo, commit_oid)?;
         let tree = commit.tree()?;
 
         let entry = tree

@@ -15,6 +15,11 @@ pub(crate) fn git_command() -> Command {
     let mut command = Command::new("git");
     // Nobody could answer a prompt: the operation would hang.
     command.env("GIT_TERMINAL_PROMPT", "0");
+    // Messages are read here. Not LC_ALL: hooks and filters may need UTF-8.
+    command.env("LANGUAGE", "en");
+    // Whatever the machine is configured with.
+    #[cfg(test)]
+    command.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
     #[cfg(target_os = "macos")]
     command.env("PATH", search_path());
     #[cfg(windows)]
@@ -55,13 +60,30 @@ fn search_path() -> &'static str {
     })
 }
 
+/// Whether there is a git to call. It writes working trees the way the user's
+/// other tools expect: filters, sparse checkouts, submodules, merge drivers.
+/// libgit2, which knows none of these, only stands in when git is missing.
+pub(crate) fn git_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        // Without the developer tools, /usr/bin/git only offers to install them.
+        #[cfg(target_os = "macos")]
+        if search_path().split(':').find(|dir| std::path::Path::new(dir).join("git").exists()) == Some("/usr/bin")
+            && !Command::new("xcode-select").arg("-p").output().is_ok_and(|o| o.status.success())
+        {
+            return false;
+        }
+        git_command().arg("--version").output().is_ok_and(|o| o.status.success())
+    })
+}
+
 /// Run git in the working tree of `repo`. The error is what git printed.
 pub(crate) fn run_git(
     repo: &git2::Repository,
     args: &[&str],
     envs: &[(&str, String)],
     input: &[u8],
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let mut child = git_command()
         .args(args)
         .envs(envs.iter().map(|(name, value)| (name, value)))
@@ -73,14 +95,37 @@ pub(crate) fn run_git(
         .map_err(|e| format!("the git command could not be started ({e})"))?;
     let written = child.stdin.take().map_or(Ok(()), |mut stdin| stdin.write_all(input));
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    // `repo` keeps the index in memory; git may have written another.
+    if let Ok(mut index) = repo.index() {
+        let _ = index.read(true);
+    }
     if output.status.success() {
-        return written.map_err(|e| e.to_string());
+        return written.map(|()| output.stdout).map_err(|e| e.to_string());
     }
     let printed = [output.stderr, output.stdout].concat();
     let printed = String::from_utf8_lossy(&printed);
     // Linters run by a hook can print pages; the end says what is wrong.
     let lines: Vec<&str> = printed.trim().lines().collect();
     Err(lines[lines.len().saturating_sub(20)..].join("\n"))
+}
+
+/// Have the files that `commit` changed at hand. A partial clone downloads those
+/// of past commits when they are needed, which libgit2 cannot do.
+pub(crate) fn download_missing_files(
+    repo: &git2::Repository,
+    commit: git2::Oid,
+) -> Result<(), GitError> {
+    let mut partial = repo.config()?.snapshot()?.entries(Some("remote\\..*\\.promisor"))?.next().is_some();
+    partial |= repo.config()?.get_string("extensions.partialclone").is_ok();
+    if partial && git_available() {
+        let commit = commit.to_string();
+        let show = ["show", "--first-parent", "-m", "--format=", "--numstat", "--no-ext-diff"];
+        run_git(repo, &[&show, &["--no-textconv", &commit][..]].concat(), &[], &[])
+            .map_err(|e| {
+                GitError::OperationFailed(format!("The files of this commit are missing: {e}"))
+            })?;
+    }
+    Ok(())
 }
 
 /// Whether git would run the hook `name` in this repository.
@@ -102,6 +147,13 @@ pub(crate) fn has_hook(repo: &git2::Repository, name: &str) -> bool {
     metadata.is_file()
 }
 
+/// Run a hook that git runs once something is done. Its failure changes nothing.
+pub(crate) fn run_hook(repo: &git2::Repository, name: &str, args: &[&str]) {
+    if has_hook(repo, name) {
+        let _ = run_git(repo, &[&["hook", "run", name, "--"], args].concat(), &[], &[]);
+    }
+}
+
 /// Whether commits of this repository are to be signed.
 pub(crate) fn signs_commits(repo: &git2::Repository) -> bool {
     repo.config().and_then(|c| c.get_bool("commit.gpgsign")).unwrap_or(false)
@@ -109,7 +161,10 @@ pub(crate) fn signs_commits(repo: &git2::Repository) -> bool {
 
 /// Whether a commit made by libgit2 would skip something the user set up.
 pub(crate) fn commit_needs_git(repo: &git2::Repository) -> bool {
-    signs_commits(repo) || COMMIT_HOOKS.iter().any(|hook| has_hook(repo, hook))
+    // Work that `git merge --autostash` put aside comes back with the commit.
+    signs_commits(repo)
+        || repo.path().join("MERGE_AUTOSTASH").exists()
+        || COMMIT_HOOKS.iter().any(|hook| has_hook(repo, hook))
 }
 
 /// Commit the index with `git commit`, on behalf of `author` if given. Also
