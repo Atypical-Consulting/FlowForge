@@ -267,3 +267,18 @@ test("keeps the remaining requests up to date", async ({
   await run(app, "View Pull Requests");
   await expect(ui.getByLabel(/4998 requests remaining/)).toBeVisible();
 });
+
+test("does not offer a detached commit as a pull request", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.git("checkout", "-q", "--detach");
+  await signedIn(app, repo);
+  await run(app, "Create Pull Request");
+  await expect(page.getByText(/No branch is checked out/)).toBeVisible();
+  await page.getByLabel("Title").fill("Anything");
+  await expect(
+    page.getByRole("main").getByRole("button", { name: "Create Pull Request" }),
+  ).toBeDisabled();
+});

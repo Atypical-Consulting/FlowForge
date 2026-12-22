@@ -36,6 +36,7 @@ export function CreatePullRequestBlade({
   const [body, setBody] = useState("");
   const [isDraft, setIsDraft] = useState(false);
   const [isLoadingInfo, setIsLoadingInfo] = useState(true);
+  const [isDetached, setIsDetached] = useState(false);
 
   const mutation = useCreatePullRequest(owner, repo);
 
@@ -48,6 +49,8 @@ export function CreatePullRequestBlade({
         const result = await commands.githubGetBranchInfoForPr();
         if (cancelled) return;
         if (result.status === "ok") {
+          setIsDetached(result.data.currentBranch === "HEAD");
+          if (result.data.currentBranch === "HEAD") return;
           setTitle(result.data.suggestedTitle);
           setBase(result.data.defaultBase);
           if (result.data.commitMessages.length > 0) {
@@ -75,6 +78,7 @@ export function CreatePullRequestBlade({
     title.trim().length > 0 &&
     base.trim().length > 0 &&
     !isSameBranch &&
+    !isDetached &&
     !mutation.isPending;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -119,6 +123,12 @@ export function CreatePullRequestBlade({
             placeholder="main"
           />
         </div>
+
+        {isDetached && (
+          <p className="text-xs text-ctp-yellow">
+            No branch is checked out. Switch to the branch to propose first.
+          </p>
+        )}
 
         {/* Same branch warning */}
         {isSameBranch && (
