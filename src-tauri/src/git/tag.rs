@@ -27,6 +27,71 @@ pub struct TagInfo {
     pub created_at_ms: f64,
 }
 
+fn collect_tags(repo: &git2::Repository) -> Result<Vec<TagInfo>, GitError> {
+    let tag_names = repo.tag_names(None)?;
+    let mut tags = Vec::new();
+
+    for name in tag_names.iter().filter_map(|n| n.ok().flatten()) {
+        // A tag may legally name a tree, a file or a missing commit. Such a tag
+        // has nothing to show here and must not hide all the others.
+        let ref_name = format!("refs/tags/{}", name);
+        let reference = repo.find_reference(&ref_name)?;
+        let resolved = reference.resolve()?;
+        let oid = resolved
+            .target()
+            .ok_or_else(|| GitError::Internal(format!("Tag {} has no target", name)))?;
+        let Ok(obj) = repo.find_object(oid, None) else {
+            continue;
+        };
+
+        let tag_info = if let Some(tag) = obj.as_tag() {
+            let Ok(target) = tag.as_object().peel_to_commit() else {
+                continue;
+            };
+            let tagger_info = tag.tagger().map(|sig: git2::Signature| {
+                format!(
+                    "{} <{}>",
+                    sig.name().unwrap_or(""),
+                    sig.email().unwrap_or("")
+                )
+            });
+            TagInfo {
+                name: name.to_string(),
+                oid: oid.to_string(),
+                target_oid: target.id().to_string(),
+                message: tag.message().ok().flatten().map(|m: &str| m.trim().to_string()),
+                tagger: tagger_info,
+                is_annotated: true,
+                created_at_ms: tag
+                    .tagger()
+                    .map(|sig| (sig.when().seconds() as f64) * 1000.0)
+                    .unwrap_or_else(|| (target.time().seconds() as f64) * 1000.0),
+            }
+        } else {
+            let Ok(commit) = obj.peel_to_commit() else {
+                continue;
+            };
+            TagInfo {
+                name: name.to_string(),
+                oid: commit.id().to_string(),
+                target_oid: commit.id().to_string(),
+                message: None,
+                tagger: None,
+                is_annotated: false,
+                created_at_ms: (commit.time().seconds() as f64) * 1000.0,
+            }
+        };
+        tags.push(tag_info);
+    }
+
+    tags.sort_by(|a, b| {
+        b.created_at_ms
+            .partial_cmp(&a.created_at_ms)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    Ok(tags)
+}
+
 /// List all tags in the repository.
 #[tauri::command]
 pub async fn list_tags(state: State<'_, RepositoryState>) -> Result<Vec<TagInfo>, GitError> {
@@ -37,60 +102,7 @@ pub async fn list_tags(state: State<'_, RepositoryState>) -> Result<Vec<TagInfo>
 
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
-        let tag_names = repo.tag_names(None)?;
-        let mut tags = Vec::new();
-
-        for name in tag_names.iter().filter_map(|n| n.ok().flatten()) {
-            let ref_name = format!("refs/tags/{}", name);
-            let reference = repo.find_reference(&ref_name)?;
-            let resolved = reference.resolve()?;
-            let oid = resolved
-                .target()
-                .ok_or_else(|| GitError::Internal(format!("Tag {} has no target", name)))?;
-            let obj = repo.find_object(oid, None)?;
-
-            let tag_info = if let Some(tag) = obj.as_tag() {
-                let target = tag.target()?.peel_to_commit()?;
-                let tagger_info = tag.tagger().map(|sig: git2::Signature| {
-                    format!(
-                        "{} <{}>",
-                        sig.name().unwrap_or(""),
-                        sig.email().unwrap_or("")
-                    )
-                });
-                TagInfo {
-                    name: name.to_string(),
-                    oid: oid.to_string(),
-                    target_oid: target.id().to_string(),
-                    message: tag.message().ok().flatten().map(|m: &str| m.trim().to_string()),
-                    tagger: tagger_info,
-                    is_annotated: true,
-                    created_at_ms: tag
-                        .tagger()
-                        .map(|sig| (sig.when().seconds() as f64) * 1000.0)
-                        .unwrap_or_else(|| (target.time().seconds() as f64) * 1000.0),
-                }
-            } else {
-                let commit = obj.peel_to_commit()?;
-                TagInfo {
-                    name: name.to_string(),
-                    oid: commit.id().to_string(),
-                    target_oid: commit.id().to_string(),
-                    message: None,
-                    tagger: None,
-                    is_annotated: false,
-                    created_at_ms: (commit.time().seconds() as f64) * 1000.0,
-                }
-            };
-            tags.push(tag_info);
-        }
-
-        tags.sort_by(|a, b| {
-            b.created_at_ms
-                .partial_cmp(&a.created_at_ms)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        Ok(tags)
+        collect_tags(&repo)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -192,4 +204,28 @@ pub async fn delete_tag(name: String, state: State<'_, RepositoryState>) -> Resu
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gitflow::test_support::{init_repo};
+
+    #[test]
+    fn tag_on_a_tree_does_not_hide_the_others() {
+        let (_dir, repo) = init_repo();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let sig = repo.signature().unwrap();
+        repo.tag("tree-tag", head.tree().unwrap().as_object(), &sig, "m", false)
+            .unwrap();
+        repo.tag_lightweight("raw-tree", head.tree().unwrap().as_object(), false)
+            .unwrap();
+        repo.tag("v1", head.as_object(), &sig, "one", false).unwrap();
+
+        let tags = collect_tags(&repo).unwrap();
+
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].name, "v1");
+        assert_eq!(tags[0].target_oid, head.id().to_string());
+    }
 }
