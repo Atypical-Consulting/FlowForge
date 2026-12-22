@@ -58,7 +58,7 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
         return;
       }
 
-      // Step 2: Write init files
+      // Step 2: Compose the files to write
       const files: Array<{ filename: string; content: string }> = [];
 
       if (store.selectedTemplates.length > 0) {
@@ -79,17 +79,6 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
         files.push({ filename: "README.md", content: readme });
       }
 
-      if (files.length > 0) {
-        const writeResult = await commands.writeInitFiles(
-          store.directoryPath,
-          files,
-        );
-        if (writeResult.status === "error") {
-          store.setInitError(getErrorMessage(writeResult.error));
-          return;
-        }
-      }
-
       // Step 3: Open repository
       if (onComplete) {
         await onComplete(store.directoryPath);
@@ -98,11 +87,46 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
         await addRecentRepo(store.directoryPath);
       }
 
-      // Step 4: Optional initial commit
+      // Step 4: Write the files, except those the folder already has: writing
+      // truncates them and they are not in Git yet, so they would be lost.
+      // The wizard is gone by now, hence toasts for errors.
+      let toCommit = files.map((f) => f.filename);
+      if (files.length > 0) {
+        const status = await commands.getStagingStatus();
+        if (status.status === "error") {
+          toast.error(
+            `The files were not created: ${getErrorMessage(status.error)}`,
+          );
+          return;
+        }
+        // Ignore case: readme.md and README.md are one file on macOS and Windows
+        const existing = new Map(
+          status.data.untracked.map((f) => [f.path.toLowerCase(), f.path]),
+        );
+        const nameInFolder = (name: string) => existing.get(name.toLowerCase());
+        const missing = files.filter((f) => !nameInFolder(f.filename));
+        const kept = toCommit.flatMap((name) => nameInFolder(name) ?? []);
+        toCommit = toCommit.map((name) => nameInFolder(name) ?? name);
+        if (kept.length > 0) {
+          toast.info(`Kept your existing ${kept.join(" and ")}`);
+        }
+        const writeResult = await commands.writeInitFiles(
+          store.directoryPath,
+          missing,
+        );
+        if (writeResult.status === "error") {
+          toast.error(
+            `The files were not created: ${getErrorMessage(writeResult.error)}`,
+          );
+          return;
+        }
+      }
+
+      // Step 5: Optional initial commit
       if (store.commitEnabled && files.length > 0) {
         let result: Awaited<
           ReturnType<typeof commands.stageFiles | typeof commands.createCommit>
-        > = await commands.stageFiles(files.map((file) => file.filename));
+        > = await commands.stageFiles(toCommit);
         if (result.status === "ok") {
           result = await commands.createCommit(
             store.commitMessage || "Initial commit",

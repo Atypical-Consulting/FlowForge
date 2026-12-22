@@ -95,4 +95,22 @@ describe("InitRepoForm", () => {
       ]),
     );
   });
+
+  it("does not overwrite a README.md that is already in the folder", async () => {
+    mockCommands.getStagingStatus.mockResolvedValue(
+      ok({
+        staged: [],
+        unstaged: [],
+        untracked: [{ path: "Readme.md", status: "untracked" }],
+      }),
+    );
+    render(<InitRepoForm onComplete={vi.fn()} />);
+    initialize();
+
+    await waitFor(() => expect(mockCommands.createCommit).toHaveBeenCalled());
+    const [, written] = mockCommands.writeInitFiles.mock.calls[0];
+    expect(written.map((f: { filename: string }) => f.filename)).toEqual([
+      ".gitignore",
+    ]);
+  });
 });
