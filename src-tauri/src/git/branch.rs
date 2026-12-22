@@ -8,7 +8,7 @@ use tauri::State;
 
 use crate::git::cli::{git_available, run_git, run_hook};
 use crate::git::error::GitError;
-use crate::git::history::decode;
+use crate::git::history::commit_text;
 use crate::git::repository::{RepositoryState, patiently};
 
 /// How many commits a local branch is ahead/behind its upstream.
@@ -75,21 +75,27 @@ fn unmerged_tips(
     Ok(unmerged)
 }
 
-/// Tips of the local or remote branches that `head` does not contain.
-fn unmerged_branch_tips(
-    repo: &git2::Repository,
-    head: Option<&git2::Commit<'_>>,
+/// The branches of one kind with their last commit, and the tips that `head`
+/// does not contain. Leaves out a branch without a commit.
+#[allow(clippy::type_complexity)]
+fn branches_and_unmerged<'r>(
+    repo: &'r git2::Repository,
+    head: Option<git2::Oid>,
     kind: git2::BranchType,
-) -> Result<HashSet<git2::Oid>, git2::Error> {
-    let tips: HashSet<_> = repo
-        .branches(Some(kind))?
-        .flatten()
-        .filter_map(|(branch, _)| Some(branch.get().peel_to_commit().ok()?.id()))
-        .collect();
-    match head {
-        Some(head) => unmerged_tips(repo, head.id(), &tips),
-        None => Ok(tips),
+) -> Result<(Vec<(git2::Branch<'r>, git2::Commit<'r>)>, HashSet<git2::Oid>), git2::Error> {
+    let mut branches = Vec::new();
+    for branch in repo.branches(Some(kind))? {
+        let (branch, _) = branch?;
+        if let Ok(commit) = branch.get().peel_to_commit() {
+            branches.push((branch, commit));
+        }
     }
+    let tips: HashSet<_> = branches.iter().map(|(_, commit)| commit.id()).collect();
+    let unmerged = match head {
+        Some(head) => unmerged_tips(repo, head, &tips)?,
+        None => tips,
+    };
+    Ok((branches, unmerged))
 }
 
 /// List all local branches of the repository at `repo_path`.
@@ -99,32 +105,37 @@ fn unmerged_branch_tips(
 /// repository was opened, whether by the app (gitflow start) or externally.
 pub fn list_local_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, GitError> {
     let repo = git2::Repository::open(repo_path)?;
+    let head = head_if_born(&repo)?;
+    local_branches(&repo, head.as_ref())
+}
 
-    // Get HEAD commit for merge check
-    let head_commit = match repo.head() {
-        Ok(head) => Some(head.peel_to_commit()?),
-        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
-        Err(e) => return Err(e.into()),
-    };
+fn head_if_born(repo: &git2::Repository) -> Result<Option<git2::Reference<'_>>, git2::Error> {
+    match repo.head() {
+        Ok(head) => Ok(Some(head)),
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Ok(None),
+        Err(e) => Err(e),
+    }
+}
 
-    let unmerged = unmerged_branch_tips(&repo, head_commit.as_ref(), git2::BranchType::Local)?;
+fn local_branches(
+    repo: &git2::Repository,
+    head: Option<&git2::Reference<'_>>,
+) -> Result<Vec<BranchInfo>, GitError> {
+    let head_oid = head.map(|head| head.peel_to_commit()).transpose()?.map(|commit| commit.id());
+    let (listed, unmerged) = branches_and_unmerged(repo, head_oid, git2::BranchType::Local)?;
     let mut branches = Vec::new();
 
-    for branch_result in repo.branches(Some(git2::BranchType::Local))? {
-        let (branch, _branch_type) = branch_result?;
-
+    for (branch, commit) in listed {
         // Leave out a branch that cannot be shown (non-UTF-8 name, missing tip
         // commit) rather than failing the whole list because of it.
         let Ok(name) = branch.name().map(str::to_string) else {
             continue;
         };
-        let Ok(commit) = branch.get().peel_to_commit() else {
-            continue;
-        };
 
-        let is_head = branch.is_head();
+        // `Branch::is_head` reads HEAD again each time.
+        let is_head = head.is_some_and(|head| head.name_bytes() == branch.get().name_bytes());
         let last_commit_oid = format!("{:.7}", commit.id());
-        let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
+        let last_commit_message = commit_text(&commit, commit.summary_bytes().unwrap_or_default());
 
         let is_merged = (!is_head).then(|| !unmerged.contains(&commit.id()));
 
@@ -441,7 +452,7 @@ pub async fn create_branch(
                 name: name.clone(),
                 is_head: checkout,
                 last_commit_oid: format!("{:.7}", commit.id()),
-                last_commit_message: decode(commit.summary_bytes().unwrap_or_default()),
+                last_commit_message: commit_text(&commit, commit.summary_bytes().unwrap_or_default()),
                 is_merged: if checkout {
                     None
                 } else {
@@ -552,22 +563,17 @@ pub async fn list_all_branches(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let head_commit = match repo.head() {
-            Ok(head) => Some(head.peel_to_commit()?),
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
-            Err(e) => return Err(e.into()),
-        };
+        let head = head_if_born(&repo)?;
 
         // Always include local branches
-        let mut branches = list_local_branches(&repo_path)?;
+        let mut branches = local_branches(&repo, head.as_ref())?;
 
         // Optionally include remote branches
         if include_remote {
-            let unmerged =
-                unmerged_branch_tips(&repo, head_commit.as_ref(), git2::BranchType::Remote)?;
-            for branch_result in repo.branches(Some(git2::BranchType::Remote))? {
-                let (branch, _branch_type) = branch_result?;
-
+            let head_oid = head.map(|head| head.peel_to_commit()).transpose()?.map(|c| c.id());
+            let (listed, unmerged) =
+                branches_and_unmerged(&repo, head_oid, git2::BranchType::Remote)?;
+            for (branch, commit) in listed {
                 // Not UTF-8: leave it out, not the whole list.
                 let Ok(name) = branch.name().map(str::to_string) else {
                     continue;
@@ -583,12 +589,8 @@ pub async fn list_all_branches(
                     name.split('/').next().map(str::to_string)
                 });
 
-                let commit = match branch.get().peel_to_commit() {
-                    Ok(c) => c,
-                    Err(_) => continue,
-                };
                 let last_commit_oid = format!("{:.7}", commit.id());
-                let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
+                let last_commit_message = commit_text(&commit, commit.summary_bytes().unwrap_or_default());
 
                 let is_merged = Some(!unmerged.contains(&commit.id()));
 

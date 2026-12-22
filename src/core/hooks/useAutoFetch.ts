@@ -12,10 +12,12 @@ async function fetchInBackground(): Promise<string | null> {
   const remotes = await commands.getRemotes();
   // Nothing to fetch from is not a failure.
   if (remotes.status === "ok" && remotes.data.length === 0) return null;
-  const result = await commands.fetchFromRemote(
-    await getSyncRemote(),
-    new Channel<SyncProgress>(),
-  );
+  const channel = new Channel<SyncProgress>();
+  channel.onmessage = ({ event, data }) => {
+    // Nobody asked for this fetch: it fails without a passphrase.
+    if (event === "question") void commands.answerQuestion(data.id, null);
+  };
+  const result = await commands.fetchFromRemote(await getSyncRemote(), channel);
   return result.status === "error" ? getErrorMessage(result.error) : null;
 }
 

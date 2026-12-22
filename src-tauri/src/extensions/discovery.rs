@@ -1,3 +1,4 @@
+use super::install::read_manifest;
 use super::manifest::ExtensionManifest;
 use std::path::PathBuf;
 
@@ -40,7 +41,7 @@ pub async fn discover_extensions(extensions_dir: String) -> Result<Vec<Extension
             continue;
         }
 
-        let content = match tokio::fs::read_to_string(&manifest_path).await {
+        let content = match read_manifest(&manifest_path).await {
             Ok(c) => c,
             Err(e) => {
                 eprintln!(

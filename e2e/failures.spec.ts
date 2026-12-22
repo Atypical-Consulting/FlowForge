@@ -662,6 +662,7 @@ test("covers every command", () => {
     "fetch_nuget_info",
     "cancel_clone",
     "cancel_sync",
+    "answer_question",
     "git_init",
     "list_gitignore_templates",
     "get_gitignore_template",

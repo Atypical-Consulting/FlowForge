@@ -4,6 +4,7 @@ use tauri::State;
 
 use crate::git::cli::{commit_needs_git, commit_with_git};
 use crate::git::error::GitError;
+use crate::git::history::commit_text;
 use crate::git::repository::{RepositoryState, patiently};
 
 /// Information about a created commit.
@@ -48,29 +49,18 @@ pub async fn get_last_commit_message(
         .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
 
     tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        // Get HEAD commit
-        let head = repo
-            .head()
-            .map_err(|_| GitError::EmptyRepository)?;
-        let commit = head
-            .peel_to_commit()
-            .map_err(|_| GitError::EmptyRepository)?;
-
-        let full_message = commit.message().unwrap_or("").to_string();
-
-        // Parse message into subject and body
-        let (subject, body) = parse_commit_message(&full_message);
-
-        Ok(LastCommitMessage {
-            subject,
-            body,
-            full_message,
-        })
+        last_commit_message(&git2::Repository::open(&repo_path)?)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+fn last_commit_message(repo: &git2::Repository) -> Result<LastCommitMessage, GitError> {
+    let head = repo.head().map_err(|_| GitError::EmptyRepository)?;
+    let commit = head.peel_to_commit().map_err(|_| GitError::EmptyRepository)?;
+    let full_message = commit_text(&commit, commit.message_bytes());
+    let (subject, body) = parse_commit_message(&full_message);
+    Ok(LastCommitMessage { subject, body, full_message })
 }
 
 /// Parse a commit message into subject and body.
@@ -257,6 +247,13 @@ pub(crate) fn conflicted_paths(index: &git2::Index) -> Result<Vec<String>, GitEr
     Ok(paths)
 }
 
+/// The author of `commit` for a new commit, which is written in UTF-8.
+fn author_in_utf8(commit: &git2::Commit<'_>) -> git2::Signature<'static> {
+    let author = commit.author();
+    let (name, email) = (commit_text(commit, author.name_bytes()), commit_text(commit, author.email_bytes()));
+    git2::Signature::new(&name, &email, &author.when()).unwrap_or_else(|_| author.to_owned())
+}
+
 /// Synchronous core of [`create_commit`], operating on an open repository.
 pub(crate) fn create_commit_in_repo(
     repo: &git2::Repository,
@@ -346,7 +343,7 @@ pub(crate) fn create_commit_in_repo(
         PendingOperation::RebaseStep => Some(repo.revparse_single("REBASE_HEAD")?.peel_to_commit()?),
         _ => None,
     };
-    let picked_author = picked.as_ref().map(|commit| commit.author());
+    let picked_author = picked.as_ref().map(author_in_utf8);
 
     let oid = if commit_needs_git(repo) {
         let options: &[&str] = if amend { &["--amend"] } else { &[] };
@@ -354,7 +351,12 @@ pub(crate) fn create_commit_in_repo(
     } else if amend {
         // Like git, amending changes the committer but keeps the author.
         let head = repo.head()?.peel_to_commit()?;
-        patiently(|| head.amend(Some("HEAD"), None, Some(&sig), None, Some(message), Some(&tree)))?
+        // Not in the encoding that the commit had: everything is UTF-8 now.
+        let encoding = head.message_encoding().ok().flatten().map(|_| "UTF-8");
+        let author = author_in_utf8(&head);
+        patiently(|| {
+            head.amend(Some("HEAD"), Some(&author), Some(&sig), encoding, Some(message), Some(&tree))
+        })?
     } else {
         // Normal commit: HEAD is the first parent (if it exists), followed by
         // every MERGE_HEAD when completing a merge.
@@ -783,6 +785,61 @@ mod tests {
         assert_eq!(commit.author().name().unwrap(), "Bob");
         assert_eq!(commit.author().when().seconds(), 1_000_000);
         assert_eq!(commit.committer().name().unwrap(), "Test");
+    }
+
+    /// Commit `message` by René, both in Latin-1.
+    fn latin1_commit(repo: &git2::Repository, message: &[u8]) -> git2::Oid {
+        let tree = repo.index().unwrap().write_tree().unwrap();
+        let parent = head_oid(repo);
+        let mut raw = format!("tree {tree}\nparent {parent}\n").into_bytes();
+        raw.extend_from_slice(b"author Ren\xe9 <r@x> 1700000000 +0100\n");
+        raw.extend_from_slice(b"committer Ren\xe9 <r@x> 1700000000 +0100\n");
+        raw.extend_from_slice(b"encoding ISO-8859-1\n\n");
+        raw.extend_from_slice(message);
+        let oid = repo.odb().unwrap().write(git2::ObjectType::Commit, &raw).unwrap();
+        repo.reference("refs/heads/main", oid, true, "").unwrap();
+        oid
+    }
+
+    #[test]
+    fn amending_a_commit_in_another_encoding_starts_from_its_message() {
+        let (_dir, repo) = init_repo();
+        latin1_commit(&repo, b"caf\xe9\n\ncr\xe8me\n");
+        let last = last_commit_message(&repo).unwrap();
+        assert_eq!((last.subject.as_str(), last.body.as_deref()), ("caf\u{e9}", Some("cr\u{e8}me")));
+    }
+
+    #[test]
+    fn a_commit_in_another_encoding_is_amended_and_picked_legibly() {
+        use crate::gitflow::test_support::git;
+        let (_dir, repo) = init_repo();
+        write_file(&repo, "a.txt", "a\n");
+        stage_file(&repo, "a.txt");
+        let latin1 = latin1_commit(&repo, b"caf\xe9\n");
+        let shown = || git(&repo, &["log", "-1", "--format=%an|%s"]);
+
+        create_commit_in_repo(&repo, "th\u{e9}", true).unwrap();
+        assert_eq!(shown(), "Ren\u{e9}|th\u{e9}");
+
+        // With libgit2, then with git because of a hook.
+        for hook in [false, true] {
+            repo.reset(repo.find_commit(latin1).unwrap().parent(0).unwrap().as_object(), git2::ResetType::Hard, None)
+                .unwrap();
+            git(&repo, &["cherry-pick", "--no-commit", &latin1.to_string()]);
+            std::fs::write(repo.path().join("CHERRY_PICK_HEAD"), format!("{latin1}\n")).unwrap();
+            if hook {
+                let path = repo.path().join("hooks/pre-commit");
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, "#!/bin/sh\n").unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                }
+            }
+            create_commit_in_repo(&repo, "th\u{e9}", false).unwrap();
+            assert_eq!(shown(), "Ren\u{e9}|th\u{e9}", "hook: {hook}");
+        }
     }
 
     #[test]

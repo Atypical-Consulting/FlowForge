@@ -43,6 +43,13 @@ fn validate_ext_id(ext_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The text of a manifest, without the byte order mark that some editors write
+/// on Windows and that JSON does not know.
+pub(super) async fn read_manifest(path: &std::path::Path) -> std::io::Result<String> {
+    let text = tokio::fs::read_to_string(path).await?;
+    Ok(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text))
+}
+
 /// Where repositories are cloned while the user reviews the manifest.
 fn clone_dir() -> PathBuf {
     std::env::temp_dir().join("flowforge-ext-install")
@@ -98,7 +105,7 @@ pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchR
 
     // Clone the repository (blocking)
     tokio::task::spawn_blocking(move || {
-        clone_into(&url_clone, &path_clone, Channel::new(|_| Ok(())), || false)
+        clone_into(&url_clone, &path_clone, Channel::new(|_| Ok(())), false, || false)
             .map_err(|e| e.to_string())
     })
     .await
@@ -123,7 +130,7 @@ async fn read_cloned_manifest(temp_path: &std::path::Path) -> Result<String, Str
         return Err("No flowforge.extension.json found in repository root".to_string());
     }
 
-    let manifest_json = tokio::fs::read_to_string(&manifest_path)
+    let manifest_json = read_manifest(&manifest_path)
         .await
         .map_err(|e| format!("Failed to read manifest: {}", e))?;
 
@@ -151,7 +158,7 @@ pub async fn extension_install(
     let temp = fetched_clone(&temp_path)?;
     let manifest_path = temp.join("flowforge.extension.json");
 
-    let manifest_str = tokio::fs::read_to_string(&manifest_path)
+    let manifest_str = read_manifest(&manifest_path)
         .await
         .map_err(|e| format!("Failed to read manifest: {}", e))?;
 
@@ -419,6 +426,22 @@ mod tests {
         let paths: std::collections::HashSet<_> =
             fetches.into_iter().flat_map(|fetch| fetch.join().unwrap()).collect();
         assert_eq!(paths.len(), 8_000);
+    }
+
+    #[tokio::test]
+    async fn a_manifest_with_a_byte_order_mark_is_accepted() {
+        let (dir, _repo) = extension_repo(
+            "\u{feff}{\"id\":\"bom\",\"name\":\"Demo\",\"version\":\"1.0.0\",\"apiVersion\":\"1\",\"main\":\"index.js\"}",
+        );
+        let url = dir.path().to_string_lossy().into_owned();
+        let fetched = extension_fetch_manifest(url).await.unwrap();
+        // The window parses it too.
+        serde_json::from_str::<ExtensionManifest>(&fetched.manifest_json).unwrap();
+        let extensions = tempfile::tempdir().unwrap();
+        let target = extensions.path().to_string_lossy().into_owned();
+        extension_install(fetched.temp_path, target.clone()).await.unwrap();
+        let found = crate::extensions::discovery::discover_extensions(target).await.unwrap();
+        assert_eq!(found.len(), 1);
     }
 
     #[tokio::test]

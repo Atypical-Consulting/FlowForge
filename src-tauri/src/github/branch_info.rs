@@ -5,8 +5,10 @@
 //! and collects commit messages ahead of the base.
 
 use super::error::GitHubError;
+use super::remote::parse_github_url;
 use super::types::BranchInfoForPr;
 use crate::git::RepositoryState;
+use crate::git::history::commit_text;
 use tauri::State;
 
 /// Get branch information for pre-filling the Create PR form.
@@ -55,19 +57,35 @@ pub async fn github_get_branch_info_for_pr(
     .map_err(|e| GitHubError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Remote that a pull request goes to: origin, else the first one on GitHub.
+fn base_remote(repo: &git2::Repository) -> String {
+    let on_github = |name: &str| {
+        let remote = repo.find_remote(name).ok();
+        remote.is_some_and(|remote| remote.url().is_ok_and(|url| parse_github_url(url).is_some()))
+    };
+    let origin = "origin".to_string();
+    if repo.find_remote(&origin).is_ok() {
+        return origin;
+    }
+    let remotes = repo.remotes().ok();
+    let mut names = remotes.iter().flat_map(|names| names.iter()).filter_map(Result::ok);
+    names.find(|name| on_github(name)).map_or(origin, str::to_string)
+}
+
 /// The remote's default branch: the one origin/HEAD points to, else whichever
 /// of main and master exists.
 fn detect_default_base(repo: &git2::Repository) -> String {
-    let remote_head = repo.find_reference("refs/remotes/origin/HEAD").ok();
+    let remote = base_remote(repo);
+    let remote_head = repo.find_reference(&format!("refs/remotes/{remote}/HEAD")).ok();
     if let Some(name) = remote_head
         .as_ref()
         .and_then(|r| r.symbolic_target().ok().flatten())
-        .and_then(|target| target.strip_prefix("refs/remotes/origin/"))
+        .and_then(|target| target.strip_prefix(&format!("refs/remotes/{remote}/")))
     {
         return name.to_string();
     }
     let exists = |name: &str| {
-        repo.find_reference(&format!("refs/remotes/origin/{name}"))
+        repo.find_reference(&format!("refs/remotes/{remote}/{name}"))
             .is_ok()
     };
     if !exists("main") && exists("master") {
@@ -113,7 +131,7 @@ fn collect_commits_ahead(
         git2::Error::from_str("HEAD is not a direct reference")
     })?;
 
-    let base_ref_name = format!("refs/remotes/origin/{}", default_base);
+    let base_ref_name = format!("refs/remotes/{}/{}", base_remote(repo), default_base);
     let base_ref = match repo.find_reference(&base_ref_name) {
         Ok(r) => r,
         Err(_) => return Ok(vec![]), // No remote base to compare against
@@ -137,8 +155,8 @@ fn collect_commits_ahead(
     for oid_result in revwalk {
         let oid = oid_result?;
         if let Ok(commit) = repo.find_commit(oid)
-            && let Ok(Some(summary)) = commit.summary() {
-                messages.push(summary.to_string());
+            && let Some(summary) = commit.summary_bytes() {
+                messages.push(commit_text(&commit, summary));
             }
     }
 
@@ -170,6 +188,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(detect_default_base(&repo), "develop");
+    }
+
+    #[test]
+    fn a_github_remote_of_any_name_is_the_base() {
+        let (_dir, repo) = init_repo();
+        let tip = repo.head().unwrap().target().unwrap();
+        repo.remote("backup", "https://example.test/me/x.git").unwrap();
+        repo.remote("github", "git@github.com:me/x.git").unwrap();
+        repo.reference("refs/remotes/github/develop", tip, true, "").unwrap();
+        repo.reference_symbolic(
+            "refs/remotes/github/HEAD",
+            "refs/remotes/github/develop",
+            true,
+            "",
+        )
+        .unwrap();
+        commit_file(&repo, "a.txt", "a", "feat: a");
+        let base = detect_default_base(&repo);
+        assert_eq!(base, "develop");
+        assert_eq!(collect_commits_ahead(&repo, &base).unwrap(), ["feat: a"]);
     }
 
     #[test]

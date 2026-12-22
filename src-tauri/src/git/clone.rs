@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::ipc::Channel;
 
+use crate::git::askpass::Question;
 use crate::git::cli::git_available;
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
@@ -39,6 +40,8 @@ pub enum CloneProgress {
         total: u32,
         path: String,
     },
+    /// To be answered with `answer_question`
+    Question { id: u32, prompt: String },
     /// Clone completed successfully
     Finished { path: String },
 }
@@ -155,7 +158,7 @@ pub async fn clone_repository(
     let run = CLONE_RUN.load(Ordering::SeqCst);
 
     let result = tokio::task::spawn_blocking(move || {
-        clone_into(&url, &dest_path, progress_channel, || {
+        clone_into(&url, &dest_path, progress_channel, true, || {
             CLONE_RUN.load(Ordering::SeqCst) != run
         })?;
         Ok::<_, GitError>(destination)
@@ -190,16 +193,22 @@ fn cancelled_error() -> GitError {
 }
 
 /// Clone with git, for its settings of all kinds and its filters (Git LFS...).
+/// With `may_ask`, somebody answers the questions sent as progress.
 pub(crate) fn clone_into(
     url: &str,
     destination: &Path,
     progress: Channel<CloneProgress>,
+    may_ask: bool,
     cancelled: impl Fn() -> bool,
 ) -> Result<(), GitError> {
     if !git_available() {
         return clone_with_libgit2(url, destination, progress, cancelled);
     }
     let folder = destination.to_string_lossy();
+    let ask = progress.clone();
+    let on_question = move |Question { id, prompt }| {
+        let _ = ask.send(CloneProgress::Question { id, prompt });
+    };
     let on_progress = move |Progress { phase, current, total, bytes }: Progress| {
         let event = match phase {
             "Receiving objects" => CloneProgress::Receiving { received: current, total, bytes },
@@ -212,7 +221,7 @@ pub(crate) fn clone_into(
         let _ = progress.send(event);
     };
     let args = ["clone", "--progress", "--", url, &*folder];
-    let (cloned, _, said) = transport::run(None, &args, on_progress, &cancelled)
+    let (cloned, _, said) = transport::run(None, &args, on_progress, may_ask.then_some(on_question), &cancelled)
         .map_err(GitError::CloneFailed)?;
     if cancelled() {
         let _ = std::fs::remove_dir_all(destination);
@@ -367,7 +376,7 @@ mod tests {
         let path = source.path().to_string_lossy().replace('\\', "/");
         let url = format!("file:///{}", path.trim_start_matches('/'));
         let clone = |url: &str, cancel: bool| {
-            clone_into(url, &destination, Channel::new(|_| Ok(())), || cancel)
+            clone_into(url, &destination, Channel::new(|_| Ok(())), false, || cancel)
         };
 
         let err = clone(&url, true).unwrap_err();
@@ -381,7 +390,7 @@ mod tests {
 
         // Cancelled once everything is received, while the files are written.
         let received = || destination.join(".git/packed-refs").exists();
-        clone_into(&url, &destination, Channel::new(|_| Ok(())), received).unwrap_err();
+        clone_into(&url, &destination, Channel::new(|_| Ok(())), false, received).unwrap_err();
         assert!(!destination.exists());
     }
 
@@ -394,7 +403,7 @@ mod tests {
         let destination = parent.path().join("clone");
         let start = std::time::Instant::now();
         let cancelled = || start.elapsed() > std::time::Duration::from_millis(300);
-        let err = clone_into(&url, &destination, Channel::new(|_| Ok(())), cancelled).unwrap_err();
+        let err = clone_into(&url, &destination, Channel::new(|_| Ok(())), false, cancelled).unwrap_err();
         assert!(err.to_string().contains("Clone cancelled"), "{err}");
         assert!(!destination.exists());
     }
@@ -411,7 +420,7 @@ mod tests {
         let destination = parent.path().join("clone");
 
         let url = source.path().display().to_string();
-        clone_into(&url, &destination, Channel::new(|_| Ok(())), || false).unwrap();
+        clone_into(&url, &destination, Channel::new(|_| Ok(())), false, || false).unwrap();
 
         assert_eq!(std::fs::read(destination.join("a.txt")).unwrap(), b"a\0\n\0");
     }

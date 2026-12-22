@@ -21,6 +21,7 @@ import { Header } from "./core/components/Header";
 import { RepositoryView } from "./core/components/RepositoryView";
 import { ConfirmDialogHost } from "./core/components/ui/ConfirmDialogHost";
 import { ContextMenuPortal } from "./core/components/ui/ContextMenu";
+import { QuestionDialogHost } from "./core/components/ui/QuestionDialogHost";
 import { StatusBar } from "./core/components/ui/StatusBar";
 import { ToastContainer } from "./core/components/ui/ToastContainer";
 import { useAutoFetch } from "./core/hooks/useAutoFetch";
@@ -520,6 +521,7 @@ function App() {
         <CommandPalette />
         <ContextMenuPortal />
         <ConfirmDialogHost />
+        <QuestionDialogHost />
       </div>
     </NavigationProvider>
   );

@@ -205,6 +205,11 @@ export const commands = {
 	 * ponytail: without git, libgit2 goes on to the end.
 	 */
 	cancelSync: (options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("cancel_sync", undefined, options)),
+	/**
+	 * Answer a question of a push, pull, fetch or clone. Without an answer, ssh and
+	 * git go on as if they had not been able to ask.
+	 */
+	answerQuestion: (id: number, answer: string | null, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("answer_question", { id, answer }, options)),
 	/** List all local branches in the repository. */
 	listBranches: (options?: InvokeOptions) => typedError<BranchInfo[], GitError>(__TAURI_INVOKE("list_branches", undefined, options)),
 	/** Create a new branch from `target_oid`, or from HEAD. */
@@ -787,6 +792,11 @@ export type CloneProgress =
 	current: number,
 	total: number,
 	path: string,
+} } | 
+/**  To be answered with `answer_question` */
+{ event: "question"; data: {
+	id: number,
+	prompt: string,
 } } | 
 /**  Clone completed successfully */
 { event: "finished"; data: {
@@ -1721,6 +1731,11 @@ export type SyncProgress = { event: "started"; data: {
 } } | { event: "resolving"; data: {
 	current: number,
 	total: number,
+} } | 
+/**  To be answered with `answer_question` */
+{ event: "question"; data: {
+	id: number,
+	prompt: string,
 } } | { event: "finished"; data: {
 	operation: string,
 } } | { event: "error"; data: {

@@ -63,3 +63,33 @@ it("leaves a repository without a remote alone", async () => {
   unmount();
   vi.useRealTimers();
 });
+
+it("never asks for a passphrase", async () => {
+  vi.useFakeTimers();
+  const fetch = vi
+    .spyOn(commands, "fetchFromRemote")
+    .mockClear()
+    .mockResolvedValue({ status: "ok", data: {} as never });
+  vi.spyOn(commands, "getRemotes").mockResolvedValue({
+    status: "ok",
+    data: [{ name: "origin", url: "" }],
+  });
+  const answer = vi
+    .spyOn(commands, "answerQuestion")
+    .mockResolvedValue({ status: "ok", data: null });
+  const { settingsData } = usePreferencesStore.getState();
+  usePreferencesStore.setState({
+    settingsData: {
+      ...settingsData,
+      git: { defaultRemote: "origin", autoFetchInterval: 5 },
+    },
+  });
+  useGitOpsStore.setState({ repoStatus: createRepoStatus() });
+  const { unmount } = render(<Harness />);
+  await vi.advanceTimersByTimeAsync(6 * 60_000);
+  const channel = fetch.mock.calls[0][1];
+  channel.onmessage({ event: "question", data: { id: 3, prompt: "?" } });
+  expect(answer).toHaveBeenCalledWith(3, null);
+  unmount();
+  vi.useRealTimers();
+});

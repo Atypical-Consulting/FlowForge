@@ -1,3 +1,4 @@
+pub mod askpass;
 pub mod branch;
 pub mod browse;
 pub mod changelog;

@@ -23,6 +23,9 @@ fn send(message: Value) {
 }
 
 pub fn serve_stdio() {
+    if let Some(code) = crate::git::askpass::answer_as_helper() {
+        std::process::exit(code);
+    }
     let app = mock_builder()
         .manage(RepositoryState::new())
         .manage(Mutex::new(WatcherState::new()))
