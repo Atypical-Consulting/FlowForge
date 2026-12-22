@@ -104,7 +104,7 @@ sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget openssl gtk3 libappi
 
 **Option 1 -- Pre-built Releases** *(recommended)*
 
-Download the latest release from the [Releases page](https://github.com/Atypical-Consulting/FlowForge/releases).
+Download the installer for your system from the [website](https://atypical-consulting.github.io/FlowForge/download) or the [Releases page](https://github.com/Atypical-Consulting/FlowForge/releases).
 
 - **macOS (Apple Silicon):** Download the `.dmg` file and drag FlowForge to your Applications folder.
 - **Windows:** Download the `.msi` installer and run it.

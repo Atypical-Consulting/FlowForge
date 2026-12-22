@@ -1,0 +1,106 @@
+/*
+ * Steel, and the colours it takes in the fire. The plate and its lanes are the
+ * same in both themes, as the logo is.
+ */
+:root {
+  --ground: #e3e8eb;
+  --raised: #f2f5f6;
+  --line: #bcc6cc;
+  --ink: #1a2026;
+  --ink-soft: #47525b;
+  --heat: #b83a08;
+  --heat-hover: #962d04;
+  --on-heat: #fff;
+
+  --plate: #1a2026;
+  --plate-line: #39434c;
+  --plate-ink: #e9eef1;
+  --plate-soft: #a7b3bc;
+  --lane-main: #6faee6;
+  --lane-hotfix: #ff7d4a;
+  --lane-release: #7ccbc6;
+  --lane-develop: #e8c35c;
+  --lane-feature: #c592e4;
+
+  --vp-font-family-base:
+    "Archivo Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --vp-font-family-mono:
+    "JetBrains Mono Variable", ui-monospace, "Cascadia Code", monospace;
+
+  --vp-c-bg: var(--ground);
+  --vp-c-bg-alt: #d8dfe3;
+  --vp-c-bg-elv: var(--raised);
+  --vp-c-bg-soft: #d5dce1;
+  --vp-c-divider: var(--line);
+  --vp-c-gutter: var(--line);
+  --vp-c-border: var(--line);
+  --vp-c-text-1: var(--ink);
+  --vp-c-text-2: var(--ink-soft);
+  --vp-c-text-3: #55616a;
+  --vp-c-brand-1: var(--heat);
+  --vp-c-brand-2: var(--heat-hover);
+  --vp-c-brand-3: var(--heat);
+  --vp-c-brand-soft: rgb(184 58 8 / 12%);
+  --vp-code-color: var(--ink);
+  --vp-home-hero-name-color: var(--ink);
+}
+
+.dark {
+  --ground: #252c33;
+  --raised: #2e363e;
+  --line: #46515b;
+  --ink: #e9eef1;
+  --ink-soft: #b3bec6;
+  --heat: #ff8a57;
+  --heat-hover: #ffa67e;
+  --on-heat: #24120a;
+  --plate: #161b20;
+
+  --vp-c-bg-alt: #1f252b;
+  --vp-c-bg-soft: #1f252b;
+  --vp-c-text-3: #9daab3;
+  --vp-c-brand-soft: rgb(255 138 87 / 14%);
+}
+
+.VPNavBarTitle .title {
+  font-weight: 800;
+  font-stretch: 112%;
+  letter-spacing: -0.01em;
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3 {
+  font-stretch: 108%;
+  letter-spacing: -0.015em;
+}
+
+.vp-doc h1 {
+  font-weight: 800;
+}
+
+:focus-visible {
+  outline: 3px solid var(--heat);
+  outline-offset: 3px;
+}
+
+/* The one button that is on fire: download. */
+.ff-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.95rem 1.5rem;
+  border-radius: 4px;
+  background: var(--heat);
+  color: var(--on-heat);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: background-color 0.15s;
+}
+
+.ff-button:hover {
+  background: var(--heat-hover);
+  color: var(--on-heat);
+}
