@@ -1,7 +1,8 @@
 import type { StateCreator } from "zustand";
 import { gitHookBus } from "@/core/services/gitHookBus";
-import type { BranchInfo, GitError } from "../../../../bindings";
+import type { AheadBehind, BranchInfo, GitError } from "../../../../bindings";
 import { commands } from "../../../../bindings";
+import type { SyncOperation } from "../../../../extensions/sync/lib/syncMessages";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
 import { trackRepository } from "./trackRepository";
@@ -13,6 +14,13 @@ export interface BranchSlice {
   branchList: BranchInfo[];
   branchAllList: BranchInfo[];
   branchIsLoading: boolean;
+  /**
+   * The current branch against its upstream; null when there is nothing to
+   * compare (no commit, detached HEAD, no remote).
+   */
+  branchSync: AheadBehind | null;
+  /** The running push, pull or fetch, if any. Set by `runSync` only. */
+  syncOperation: SyncOperation | null;
   /**
    * Last error of any branch operation, shown as the branch panel banner.
    * Reset whenever a list reload starts.
@@ -27,6 +35,7 @@ export interface BranchSlice {
    */
   branchMutationError: string | null;
 
+  /** Loads `branchSync` too. */
   loadBranches: () => Promise<void>;
   loadAllBranches: (includeRemote: boolean) => Promise<void>;
   /** Reload both branch lists (sidebar + header/count) after a mutation. */
@@ -71,6 +80,8 @@ export const createBranchSlice: StateCreator<
     branchList: [],
     branchAllList: [],
     branchIsLoading: false,
+    branchSync: null,
+    syncOperation: null,
     branchError: null,
     branchMutationError: null,
 
@@ -89,6 +100,13 @@ export const createBranchSlice: StateCreator<
           undefined,
           "gitOps:branch/loadOk",
         );
+        const head = result.data.find((b) => b.isHead)?.name;
+        const branchSync = head ? await readBranchSync(head) : null;
+        const isStillHead =
+          get().branchList.find((b) => b.isHead)?.name === head;
+        if (isSameRepository() && isStillHead) {
+          set({ branchSync }, undefined, "gitOps:branch/sync");
+        }
       } else {
         set({
           branchError: getErrorMessage(result.error),
@@ -198,6 +216,14 @@ export const createBranchSlice: StateCreator<
       ),
   };
 };
+
+async function readBranchSync(branch: string): Promise<AheadBehind | null> {
+  const sync = await commands.getBranchAheadBehind(branch);
+  if (sync.status === "error") return null;
+  if (sync.data.upstream) return sync.data;
+  const remotes = await commands.getRemotes();
+  return remotes.status === "ok" && remotes.data.length > 0 ? sync.data : null;
+}
 
 /**
  * Live current-branch name, shared by the toolbar branch indicator and the

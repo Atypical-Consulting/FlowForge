@@ -28,16 +28,16 @@ export function Toolbar() {
   const hiddenActions = usePreferencesStore(
     (s) => s.settingsData.toolbar?.hiddenActions ?? [],
   );
-  // when() reads the git store imperatively (repository open, undo available):
-  // re-evaluate it whenever that store changes.
-  const visibleIds = useRepositoryStore(() =>
+  // when() and status() read the git store imperatively (repository open, undo
+  // available, commits to push): re-evaluate them whenever that store changes.
+  const content = useRepositoryStore(() =>
     Array.from(actions.values(), (a) =>
-      a.when?.() === false ? "" : a.id,
+      a.when?.() === false ? "" : `${a.id} ${a.status?.().label ?? ""}`,
     ).join(),
   );
 
   // Build the flattened ordered action list
-  // biome-ignore lint/correctness/useExhaustiveDependencies: actions/visibilityTick/visibleIds are intentional recompute triggers — getGroupedToolbarActions() reads the registry and evaluates when() imperatively.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: actions/visibilityTick/content are intentional recompute triggers — getGroupedToolbarActions() reads the registry and evaluates when() imperatively.
   const { orderedActions, groupBoundaries } = useMemo(() => {
     const grouped = getGroupedToolbarActions();
     const ordered: ToolbarAction[] = [];
@@ -53,9 +53,12 @@ export function Toolbar() {
     }
 
     return { orderedActions: ordered, groupBoundaries: boundaries };
-  }, [hiddenActions, actions, visibilityTick, visibleIds]);
+  }, [hiddenActions, actions, visibilityTick, content]);
 
-  const { containerRef, visibleCount } = useToolbarOverflow(orderedActions);
+  const { containerRef, visibleCount } = useToolbarOverflow(
+    orderedActions,
+    content,
+  );
 
   // Split into inline and overflowed
   const inlineActions = orderedActions.slice(0, visibleCount);
@@ -82,8 +85,9 @@ export function Toolbar() {
       onKeyDown={handleKeyDown}
       // Width comes from the header (flex-1 min-w-0), never from the content:
       // overflow measurement relies on it (see useToolbarOverflow). The minimum
-      // is the built-in actions; only the overflow trigger in a small window.
-      className="flex flex-1 min-w-12 md:min-w-72 h-full items-center justify-end gap-1"
+      // is what the actions were measured to need, within reason; only the
+      // overflow trigger in a small window.
+      className="flex flex-1 min-w-12 md:min-w-[min(var(--toolbar-width,18rem),22rem)] xl:min-w-[min(var(--toolbar-width,18rem),32rem)] h-full items-center justify-end gap-1"
     >
       {groupBoundaries.map(({ group, startIndex }, groupIdx) => {
         // Determine which actions from this group are still inline

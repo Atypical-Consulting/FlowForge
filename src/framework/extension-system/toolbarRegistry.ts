@@ -24,6 +24,16 @@ export const TOOLBAR_GROUP_ORDER: ToolbarGroup[] = [
   "app",
 ];
 
+/** What an action says right now, in place of its static label. */
+export interface ToolbarActionStatus {
+  /** Short text, shown beside the icon and used as the accessible name */
+  label: string;
+  /** Longer text for the tooltip (default: `label`) */
+  tooltip?: string;
+  /** Something is waiting to be done: accented, and the text always shows */
+  highlight?: boolean;
+}
+
 /**
  * A single toolbar action registration.
  *
@@ -60,6 +70,12 @@ export interface ToolbarAction {
   execute: () => void | Promise<void>;
   /** Loading/pending state indicator */
   isLoading?: () => boolean;
+  /**
+   * Current text of the button. Reads store .getState() at eval time, like
+   * `when`. With it the text shows beside the icon: always when highlighted,
+   * else only in a wide window.
+   */
+  status?: () => ToolbarActionStatus;
   /** "core" for built-in, "ext:{extId}" for extensions */
   source?: string;
   /** Badge callback returning a count or label to overlay on the button */

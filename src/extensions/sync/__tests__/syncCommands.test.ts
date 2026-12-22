@@ -2,6 +2,7 @@ import { getCommandById } from "@/framework/command-palette/commandRegistry";
 import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
 import { useToastStore } from "@/framework/stores/toast";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import { usePreferencesStore } from "../../../core/stores/domain/preferences";
 import { err, ok } from "../../../core/test-utils/mocks/tauri-commands";
 
@@ -104,4 +105,30 @@ it("does not start a second sync while one is running", async () => {
   expect(mockCommands.pullFromRemote).not.toHaveBeenCalled();
   expect(toasts()).toContain("info: Wait for the running push to finish");
   expect(pushButton?.isLoading?.()).toBe(false);
+});
+
+it.each([
+  [null, "Pull", "Push"],
+  [{ ahead: 0, behind: 0, upstream: "origin/main" }, "Pull", "Push"],
+  [{ ahead: 3, behind: 2, upstream: "origin/main" }, "Pull 2", "Push 3"],
+  [{ ahead: 0, behind: 0, upstream: null }, "Pull", "Publish"],
+])("says what there is to sync: %o", (branchSync, pull, push) => {
+  useGitOpsStore.setState({ branchSync });
+  const status = (id: string) =>
+    useToolbarRegistry.getState().items.get(`ext:sync:${id}`)?.status?.();
+  expect(status("pull")).toMatchObject({ label: pull });
+  expect(status("push")).toMatchObject({ label: push });
+  // Calm when there is nothing to do.
+  expect(!!status("push")?.highlight).toBe(push !== "Push");
+  expect(!!status("pull")?.highlight).toBe(pull !== "Pull");
+});
+
+it("tells the store about a sync started from the palette", async () => {
+  mockCommands.pullFromRemote.mockImplementation(async () => {
+    expect(useGitOpsStore.getState().syncOperation).toBe("pull");
+    return pushed;
+  });
+  await run("pull");
+  expect(mockCommands.pullFromRemote).toHaveBeenCalled();
+  expect(useGitOpsStore.getState().syncOperation).toBeNull();
 });

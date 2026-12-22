@@ -243,7 +243,7 @@ test("sync: publish a branch without upstream, then fetch and pull", async ({
   repo.commit("feat: x", { "x.txt": "x\n" });
   await app.open(repo);
 
-  await toolbar(page, "arrow-up").click();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(
     page.getByText(/upstream set to origin\/feature\/x/),
   ).toBeVisible();
@@ -253,6 +253,8 @@ test("sync: publish a branch without upstream, then fetch and pull", async ({
   expect(repo.git("rev-parse", "--abbrev-ref", "@{u}")).toBe(
     "origin/feature/x",
   );
+  // In sync: nothing to announce.
+  await expect(toolbar(page, "arrow-up")).toHaveAccessibleName("Push");
 
   colleague.git("fetch", "-q");
   colleague.git("checkout", "-q", "feature/x");
@@ -265,7 +267,7 @@ test("sync: publish a branch without upstream, then fetch and pull", async ({
   expect(repo.git("rev-parse", "origin/feature/x")).toBe(theirs);
   expect(existsSync(join(repo.path, "y.txt"))).toBe(false);
 
-  await toolbar(page, "arrow-down").click();
+  await page.getByRole("button", { name: "Pull 1", exact: true }).click();
   await expect(page.getByText("Pulled 1 commit into feature/x")).toBeVisible();
   expect(repo.git("rev-parse", "HEAD")).toBe(theirs);
 

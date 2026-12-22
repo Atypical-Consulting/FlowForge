@@ -45,7 +45,7 @@ test("a rejected push names what is missing", async ({
   // As if the remote had moved since the last fetch.
   repo.git("update-ref", "refs/remotes/origin/main", "HEAD~1");
   await app.open(repo);
-  await page.getByRole("button", { name: "Push", exact: true }).click();
+  await page.getByRole("button", { name: "Push 1", exact: true }).click();
   await expect(
     page.getByText(/origin\/main has commits you do not have/),
   ).toBeVisible();

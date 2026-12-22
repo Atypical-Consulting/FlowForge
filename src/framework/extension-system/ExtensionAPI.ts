@@ -28,7 +28,11 @@ import {
   type StatusBarAlignment,
   useStatusBarRegistry,
 } from "./statusBarRegistry";
-import { type ToolbarGroup, useToolbarRegistry } from "./toolbarRegistry";
+import {
+  type ToolbarActionStatus,
+  type ToolbarGroup,
+  useToolbarRegistry,
+} from "./toolbarRegistry";
 
 // --- Navigation event type for extensions ---
 
@@ -88,6 +92,8 @@ export interface ExtensionToolbarConfig {
   when?: () => boolean;
   execute: () => void | Promise<void>;
   isLoading?: () => boolean;
+  /** Current text of the button, shown beside its icon. */
+  status?: () => ToolbarActionStatus;
   /** Optional custom render function for toolbar widget (e.g., badge, toggle). */
   renderCustom?: (action: any, tabIndex: number) => ReactNode;
 }

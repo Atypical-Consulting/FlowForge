@@ -151,6 +151,29 @@ test("the header stays on one row in a narrow window", async ({
   await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 });
 });
 
+test("names are not cut while the header has room", async ({
+  app,
+  createRepo,
+  page,
+}) => {
+  const repo = createRepo("atypical-invoicing-platform-backend");
+  repo.commit("feat: first", { "a.txt": "a\n" });
+  const branch = "feature/invoice-export-templates";
+  repo.git("checkout", "-q", "-b", branch);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await app.open(repo);
+  for (const name of ["atypical-invoicing-platform-backend", branch]) {
+    const text = page.getByRole("banner").getByText(name, { exact: true });
+    await expect(text).toBeVisible();
+    expect(
+      await text.evaluate((e) => e.scrollWidth - e.clientWidth),
+    ).toBeLessThanOrEqual(0);
+  }
+  await expect(page.getByRole("button", { name: "More actions" })).toHaveCount(
+    0,
+  );
+});
+
 test("switching repository keeps the branch that is checked out there", async ({
   app,
   repo,

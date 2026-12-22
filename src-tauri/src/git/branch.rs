@@ -18,6 +18,8 @@ pub struct AheadBehind {
     pub ahead: u32,
     /// Commits on upstream not yet on local
     pub behind: u32,
+    /// Short name of the upstream (`origin/main`), if the branch has one
+    pub upstream: Option<String>,
 }
 
 /// Information about a branch (local or remote).
@@ -766,7 +768,7 @@ pub async fn batch_delete_branches(
 
 /// Get ahead/behind counts for a local branch relative to its upstream.
 ///
-/// Returns `{ ahead: 0, behind: 0 }` when the branch has no upstream tracking branch.
+/// Returns 0/0 and no `upstream` when the branch has no upstream tracking branch.
 #[tauri::command]
 pub async fn get_branch_ahead_behind(
     branch_name: String,
@@ -793,7 +795,13 @@ pub async fn get_branch_ahead_behind(
         // Try to get the upstream; if none exists, return 0/0
         let upstream = match local_branch.upstream() {
             Ok(up) => up,
-            Err(_) => return Ok(AheadBehind { ahead: 0, behind: 0 }),
+            Err(_) => {
+                return Ok(AheadBehind {
+                    ahead: 0,
+                    behind: 0,
+                    upstream: None,
+                })
+            }
         };
 
         let upstream_oid = upstream
@@ -807,6 +815,7 @@ pub async fn get_branch_ahead_behind(
         Ok(AheadBehind {
             ahead: ahead as u32,
             behind: behind as u32,
+            upstream: upstream.name().ok().flatten().map(str::to_string),
         })
     })
     .await

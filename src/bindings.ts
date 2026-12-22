@@ -238,7 +238,7 @@ export const commands = {
 	/**
 	 * Get ahead/behind counts for a local branch relative to its upstream.
 	 * 
-	 * Returns `{ ahead: 0, behind: 0 }` when the branch has no upstream tracking branch.
+	 * Returns 0/0 and no `upstream` when the branch has no upstream tracking branch.
 	 */
 	getBranchAheadBehind: (branchName: string, options?: InvokeOptions) => typedError<AheadBehind, GitError>(__TAURI_INVOKE("get_branch_ahead_behind", { branchName }, options)),
 	/** List all stash entries in the repository. */
@@ -663,6 +663,8 @@ export type AheadBehind = {
 	ahead: number,
 	/**  Commits on upstream not yet on local */
 	behind: number,
+	/**  Short name of the upstream (`origin/main`), if the branch has one */
+	upstream?: string | null,
 };
 
 /**

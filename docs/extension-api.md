@@ -76,8 +76,16 @@ api.contributeToolbar({
   priority: 50,              // sort order within group
   execute: () => { /* ... */ },
   when: () => true,          // optional: visibility condition
+  isLoading: () => false,    // optional: shows a spinner, blocks the button
+  status: () => ({           // optional: text shown beside the icon
+    label: "Push 3",         // always shown when highlighted, else only in a wide window
+    tooltip: "Push 3 commits to origin/main",
+    highlight: true,         // something is waiting to be done
+  }),
 });
 ```
+
+`when`, `isLoading` and `status` are read again on every change of the Git store: read the store in them, not a value captured earlier.
 
 **Config interface:** `ExtensionToolbarConfig`
 **Sandbox safety:** requires-trust (accepts React render functions and LucideIcon)

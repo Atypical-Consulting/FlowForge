@@ -28,4 +28,6 @@ Pin frequently used branches for quick access — they appear at the top of the 
 
 ## Remote Operations
 
-Push the current branch from the toolbar or with **Cmd/Ctrl+Shift+U**. Fetch and pull operations keep your remote branch list up to date.
+**Fetch**, **Pull** and **Push** are in the toolbar. When the current branch differs from its upstream, they say by how much: **Pull 2**, **Push 3**. A branch that is not on the remote yet has **Publish** instead, which pushes it and sets its upstream. In a narrow window, a button with nothing to announce shows its icon only.
+
+The counts follow the last fetch; set an auto-fetch interval in the Git settings to keep them fresh. See [Keyboard Shortcuts](/reference/keyboard-shortcuts) for the shortcuts.

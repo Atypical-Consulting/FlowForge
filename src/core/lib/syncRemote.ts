@@ -7,6 +7,7 @@ import {
   formatSyncException,
   type SyncOperation,
 } from "../../extensions/sync/lib/syncMessages";
+import { useGitOpsStore } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
 import { queryClient } from "./queryClient";
 
@@ -35,6 +36,12 @@ let running: SyncOperation | null = null;
 
 export const getRunningSync = () => running;
 
+/** Mirrored in the store, whose changes make the toolbar look again. */
+function setRunning(operation: SyncOperation | null) {
+  running = operation;
+  useGitOpsStore.setState({ syncOperation: operation });
+}
+
 /**
  * Push, pull or fetch, announce the outcome in a toast and tell the panels.
  * Resolves to whether it succeeded; never rejects.
@@ -44,7 +51,7 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     toast.info(`Wait for the running ${running} to finish`);
     return false;
   }
-  running = operation;
+  setRunning(operation);
   try {
     const run = {
       push: commands.pushToRemote,
@@ -71,6 +78,6 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     });
     return false;
   } finally {
-    running = null;
+    setRunning(null);
   }
 }

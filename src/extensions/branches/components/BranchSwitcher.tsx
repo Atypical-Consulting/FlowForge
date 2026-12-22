@@ -202,7 +202,14 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
           {currentBranch || "No branch"}
         </span>
         {isDirty && (
-          <Circle className="w-2 h-2 fill-ctp-yellow text-ctp-yellow shrink-0 motion-safe:animate-dirty-pulse" />
+          <span
+            role="img"
+            className="shrink-0"
+            title="Uncommitted changes"
+            aria-label="Uncommitted changes"
+          >
+            <Circle className="w-2 h-2 fill-ctp-yellow text-ctp-yellow motion-safe:animate-dirty-pulse" />
+          </span>
         )}
         <ChevronDown
           className={cn(

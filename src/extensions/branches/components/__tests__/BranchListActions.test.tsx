@@ -22,6 +22,7 @@ const mockCommands = vi.hoisted(() => ({
   getMergeStatus: vi.fn(),
   mergeBranch: vi.fn(),
   getBranchAheadBehind: vi.fn(),
+  getRemotes: vi.fn(async () => ({ status: "ok", data: [] })),
 }));
 
 vi.mock("../../../../bindings", () => ({ commands: mockCommands }));

@@ -7,7 +7,7 @@ import {
   Undo2,
 } from "lucide-react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
-import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
+import type { ToolbarActionStatus } from "@/framework/extension-system/toolbarRegistry";
 import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
 import { commands as tauriCommands } from "../../bindings";
@@ -18,16 +18,36 @@ import {
   isRepositoryOpen,
   useGitOpsStore as useRepositoryStore,
 } from "../../core/stores/domain/git-ops";
-import type { SyncOperation } from "./lib/syncMessages";
 
 const whenRepoOpen = isRepositoryOpen;
 
-/** Run a sync operation, with the toolbar showing it while it lasts. */
-async function sync(operation: SyncOperation): Promise<void> {
-  const done = runSync(operation);
-  useToolbarRegistry.getState().refreshVisibility();
-  await done;
-  useToolbarRegistry.getState().refreshVisibility();
+const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+
+function pullStatus(): ToolbarActionStatus {
+  const sync = useRepositoryStore.getState().branchSync;
+  if (!sync?.behind) return { label: "Pull", tooltip: "Pull from the remote" };
+  return {
+    label: `Pull ${sync.behind}`,
+    tooltip: `Pull ${commits(sync.behind)} from ${sync.upstream}`,
+    highlight: true,
+  };
+}
+
+function pushStatus(): ToolbarActionStatus {
+  const sync = useRepositoryStore.getState().branchSync;
+  if (sync && !sync.upstream) {
+    return {
+      label: "Publish",
+      tooltip: "Publish this branch: it is not on the remote yet",
+      highlight: true,
+    };
+  }
+  if (!sync?.ahead) return { label: "Push", tooltip: "Push to the remote" };
+  return {
+    label: `Push ${sync.ahead}`,
+    tooltip: `Push ${commits(sync.ahead)} to ${sync.upstream}`,
+    highlight: true,
+  };
 }
 
 const canUndo = () =>
@@ -64,7 +84,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+u",
     icon: ArrowUp,
-    action: () => sync("push"),
+    action: async () => void (await runSync("push")),
     enabled: whenRepoOpen,
   });
 
@@ -75,7 +95,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+l",
     icon: ArrowDown,
-    action: () => sync("pull"),
+    action: async () => void (await runSync("pull")),
     enabled: whenRepoOpen,
   });
 
@@ -86,7 +106,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+f",
     icon: CloudDownload,
-    action: () => sync("fetch"),
+    action: async () => void (await runSync("fetch")),
     enabled: whenRepoOpen,
   });
 
@@ -146,7 +166,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     commandId: "ext:sync:push",
     when: whenRepoOpen,
     isLoading: () => getRunningSync() === "push",
-    execute: () => sync("push"),
+    status: pushStatus,
+    execute: async () => void (await runSync("push")),
   });
 
   api.contributeToolbar({
@@ -158,7 +179,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     commandId: "ext:sync:pull",
     when: whenRepoOpen,
     isLoading: () => getRunningSync() === "pull",
-    execute: () => sync("pull"),
+    status: pullStatus,
+    execute: async () => void (await runSync("pull")),
   });
 
   api.contributeToolbar({
@@ -170,7 +192,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     commandId: "ext:sync:fetch",
     when: whenRepoOpen,
     isLoading: () => getRunningSync() === "fetch",
-    execute: () => sync("fetch"),
+    status: () => ({ label: "Fetch", tooltip: "Fetch from the remote" }),
+    execute: async () => void (await runSync("fetch")),
   });
 
   api.contributeToolbar({

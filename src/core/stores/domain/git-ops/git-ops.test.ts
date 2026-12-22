@@ -10,6 +10,11 @@ import { useGitOpsStore } from "./index";
 
 const mockCommands = vi.hoisted(() => ({
   listBranches: vi.fn(),
+  getRemotes: vi.fn(),
+  getBranchAheadBehind: vi.fn(async () => ({
+    status: "ok",
+    data: { ahead: 0, behind: 0, upstream: "origin/main" },
+  })),
   listAllBranches: vi.fn(),
   createBranch: vi.fn(),
   checkoutBranch: vi.fn(),
@@ -118,6 +123,30 @@ describe("useGitOpsStore", () => {
       expect(state.branchList[0].name).toBe("main");
       expect(state.branchIsLoading).toBe(false);
     });
+
+    it.each([
+      ["an upstream", { upstream: "origin/main" }, [], true],
+      ["no upstream but a remote", {}, [{ name: "origin", url: "" }], true],
+      ["no remote", {}, [], false],
+    ])(
+      "loadBranches compares the current branch: %s",
+      async (_, extra, remotes, kept) => {
+        const sync = { ahead: 1, behind: 2, ...extra };
+        mockCommands.listBranches.mockResolvedValueOnce(
+          ok([createBranchInfo()]),
+        );
+        mockCommands.getBranchAheadBehind.mockResolvedValueOnce(
+          ok(sync) as never,
+        );
+        mockCommands.getRemotes.mockResolvedValue(ok(remotes));
+
+        await useGitOpsStore.getState().loadBranches();
+
+        expect(useGitOpsStore.getState().branchSync).toEqual(
+          kept ? sync : null,
+        );
+      },
+    );
 
     it("loadBranches sets error on failure", async () => {
       mockCommands.listBranches.mockResolvedValueOnce(
