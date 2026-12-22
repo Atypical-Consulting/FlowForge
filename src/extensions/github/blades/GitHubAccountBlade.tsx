@@ -148,6 +148,7 @@ export function GitHubAccountBlade() {
                   href={`https://github.com/${remote.owner}/${remote.repo}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  aria-label={`Open ${remote.owner}/${remote.repo} on GitHub`}
                   className="text-ctp-blue hover:text-ctp-sapphire"
                   onClick={async (e) => {
                     e.preventDefault();

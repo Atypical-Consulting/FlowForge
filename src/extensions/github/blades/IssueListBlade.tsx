@@ -50,6 +50,7 @@ export function IssueListBlade() {
       {detectedRemotes.length > 1 && (
         <div className="px-3 pt-2">
           <select
+            aria-label="Repository"
             value={selectedRemoteIndex}
             onChange={(e) =>
               useGitHubStore

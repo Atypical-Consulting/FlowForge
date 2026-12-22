@@ -97,6 +97,7 @@ export function CreatePullRequestBlade({
           <span>&rarr;</span>
           <input
             type="text"
+            aria-label="Base branch"
             value={base}
             onChange={(e) => setBase(e.target.value)}
             className="font-mono bg-ctp-mantle border border-ctp-surface1 rounded px-1.5 py-0.5 text-xs text-ctp-subtext1 w-24 focus:outline-none focus:border-ctp-blue"
