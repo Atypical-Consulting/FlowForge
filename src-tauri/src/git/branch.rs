@@ -50,6 +50,45 @@ fn is_merged_into(
     Ok(head == tip || repo.graph_descendant_of(head, tip)?)
 }
 
+/// Those of `tips` with commits that `head` lacks. A single walk for all of
+/// them: asking for each branch in turn takes seconds with a few hundred.
+fn unmerged_tips(
+    repo: &git2::Repository,
+    head: git2::Oid,
+    tips: &HashSet<git2::Oid>,
+) -> Result<HashSet<git2::Oid>, git2::Error> {
+    let mut walk = repo.revwalk()?;
+    for tip in tips {
+        walk.push(*tip)?;
+    }
+    walk.hide(head)?;
+    let mut unmerged = HashSet::new();
+    for oid in walk {
+        let oid = oid?;
+        if tips.contains(&oid) {
+            unmerged.insert(oid);
+        }
+    }
+    Ok(unmerged)
+}
+
+/// Tips of the local or remote branches that `head` does not contain.
+fn unmerged_branch_tips(
+    repo: &git2::Repository,
+    head: Option<&git2::Commit<'_>>,
+    kind: git2::BranchType,
+) -> Result<HashSet<git2::Oid>, git2::Error> {
+    let tips: HashSet<_> = repo
+        .branches(Some(kind))?
+        .flatten()
+        .filter_map(|(branch, _)| Some(branch.get().peel_to_commit().ok()?.id()))
+        .collect();
+    match head {
+        Some(head) => unmerged_tips(repo, head.id(), &tips),
+        None => Ok(tips),
+    }
+}
+
 /// List all local branches of the repository at `repo_path`.
 ///
 /// Opens a fresh repository handle, so the result always reflects the refs
@@ -65,6 +104,7 @@ pub fn list_local_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, GitError
         Err(e) => return Err(e.into()),
     };
 
+    let unmerged = unmerged_branch_tips(&repo, head_commit.as_ref(), git2::BranchType::Local)?;
     let mut branches = Vec::new();
 
     for branch_result in repo.branches(Some(git2::BranchType::Local))? {
@@ -83,13 +123,7 @@ pub fn list_local_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, GitError
         let last_commit_oid = format!("{:.7}", commit.id());
         let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
 
-        let is_merged = if is_head {
-            None
-        } else if let Some(ref head) = head_commit {
-            Some(is_merged_into(&repo, head.id(), commit.id())?)
-        } else {
-            Some(false)
-        };
+        let is_merged = (!is_head).then(|| !unmerged.contains(&commit.id()));
 
         branches.push(BranchInfo {
             name,
@@ -474,6 +508,8 @@ pub async fn list_all_branches(
 
         // Optionally include remote branches
         if include_remote {
+            let unmerged =
+                unmerged_branch_tips(&repo, head_commit.as_ref(), git2::BranchType::Remote)?;
             for branch_result in repo.branches(Some(git2::BranchType::Remote))? {
                 let (branch, _branch_type) = branch_result?;
 
@@ -499,14 +535,7 @@ pub async fn list_all_branches(
                 let last_commit_oid = format!("{:.7}", commit.id());
                 let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
 
-                let is_merged = if let Some(ref head) = head_commit {
-                    match repo.merge_base(head.id(), commit.id()) {
-                        Ok(merge_base) => Some(merge_base == commit.id()),
-                        Err(_) => Some(false),
-                    }
-                } else {
-                    Some(false)
-                };
+                let is_merged = Some(!unmerged.contains(&commit.id()));
 
                 branches.push(BranchInfo {
                     name,
@@ -932,6 +961,37 @@ mod tests {
         assert!(!after[1].is_head, "main is no longer HEAD");
         assert_eq!(after[0].is_merged, None, "HEAD branch has no merged flag");
         assert_eq!(after[1].is_merged, Some(true));
+    }
+
+    #[test]
+    fn merged_branches_are_told_from_unmerged_ones() {
+        let (dir, repo) = init_repo();
+        for name in ["old", "ahead", "forked"] {
+            create_and_checkout(&repo, name);
+            if name != "old" {
+                commit_file(&repo, name, "x\n", name);
+            }
+            switch_to_local_branch(&repo, "main").unwrap();
+        }
+        commit_file(&repo, "main.txt", "x\n", "main");
+        create_and_checkout(&repo, "same");
+        switch_to_local_branch(&repo, "main").unwrap();
+
+        let merged: Vec<_> = list_local_branches(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|b| (b.name, b.is_merged))
+            .collect();
+        assert_eq!(
+            merged,
+            [
+                ("main".to_string(), None),
+                ("ahead".to_string(), Some(false)),
+                ("forked".to_string(), Some(false)),
+                ("old".to_string(), Some(true)),
+                ("same".to_string(), Some(true)),
+            ]
+        );
     }
 
     #[test]

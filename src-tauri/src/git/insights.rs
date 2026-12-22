@@ -246,6 +246,8 @@ pub async fn get_branch_health(
 
         let stale_cutoff = Utc::now().timestamp() - (stale_days as i64 * 86400);
         let mut branches = Vec::new();
+        // A branch and its upstream mostly point at the same commit.
+        let mut counts = HashMap::new();
 
         for branch_result in repo.branches(None)? {
             let (branch, branch_type) = branch_result?;
@@ -275,23 +277,15 @@ pub async fn get_branch_health(
 
             // Compute ahead/behind vs HEAD
             let branch_oid = commit.id();
-            let (ahead, behind) = if branch_oid == head_oid {
-                (0, 0)
-            } else {
-                repo.graph_ahead_behind(branch_oid, head_oid)
-                    .unwrap_or((0, 0))
+            let (ahead, behind) = match counts.get(&branch_oid) {
+                Some(known) => *known,
+                None => repo.graph_ahead_behind(branch_oid, head_oid)?,
             };
+            counts.insert(branch_oid, (ahead, behind));
 
             let is_stale = ts < stale_cutoff;
 
-            let is_merged = if is_head {
-                None
-            } else {
-                match repo.merge_base(head_oid, branch_oid) {
-                    Ok(merge_base) => Some(merge_base == branch_oid),
-                    Err(_) => Some(false),
-                }
-            };
+            let is_merged = (!is_head).then_some(ahead == 0);
 
             branches.push(BranchHealthInfo {
                 name,
