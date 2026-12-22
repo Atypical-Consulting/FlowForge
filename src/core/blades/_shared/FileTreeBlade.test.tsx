@@ -20,3 +20,14 @@ it("shows every file of a commit that turns a file into a folder", () => {
   expect(screen.getByTitle("lib")).toBeInTheDocument();
   expect(screen.getByTitle("lib/a.ts")).toBeInTheDocument();
 });
+
+it("tells files of the same name apart in the flat list", () => {
+  render(
+    <FileTreeBlade
+      files={[file("src/a/index.ts"), file("src/b/index.ts")]}
+      onSelectFile={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("src/a")).toBeInTheDocument();
+  expect(screen.getByText("src/b")).toBeInTheDocument();
+});

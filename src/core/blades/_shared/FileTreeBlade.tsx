@@ -93,13 +93,16 @@ function FileRow({
   file,
   onSelect,
   isSelected,
+  showFolder = false,
 }: {
   file: FileChanged;
+  showFolder?: boolean;
   onSelect: () => void;
   isSelected: boolean;
 }) {
   const statusInfo = getStatusInfo(file.status);
   const fileName = file.path.split("/").pop() || file.path;
+  const folder = showFolder && file.path.slice(0, -fileName.length - 1);
 
   return (
     <button
@@ -121,6 +124,9 @@ function FileRow({
       </span>
       <span className="text-ctp-subtext1 truncate flex-1" title={file.path}>
         {fileName}
+        {folder && (
+          <span className="ml-2 text-xs text-ctp-overlay0">{folder}</span>
+        )}
       </span>
       <StatsBar additions={file.additions} deletions={file.deletions} />
     </button>
@@ -281,6 +287,7 @@ export function FileTreeBlade({
               <FileRow
                 key={file.path}
                 file={file}
+                showFolder
                 onSelect={() => onSelectFile(file.path)}
                 isSelected={selectedFile === file.path}
               />
