@@ -23,6 +23,7 @@ import { ConfirmDialogHost } from "./core/components/ui/ConfirmDialogHost";
 import { ContextMenuPortal } from "./core/components/ui/ContextMenu";
 import { StatusBar } from "./core/components/ui/StatusBar";
 import { ToastContainer } from "./core/components/ui/ToastContainer";
+import { useAutoFetch } from "./core/hooks/useAutoFetch";
 import { useKeyboardShortcuts } from "./core/hooks/useKeyboardShortcuts";
 import { useRepositorySession } from "./core/hooks/useRepositorySession";
 import { installNativeContextMenuGuard } from "./core/lib/nativeContextMenu";
@@ -217,6 +218,7 @@ function App() {
 
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   useRepositorySession(settingsLoaded);
+  useAutoFetch();
 
   // Register global keyboard shortcuts
   useKeyboardShortcuts();
