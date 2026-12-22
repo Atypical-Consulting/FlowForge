@@ -1,0 +1,45 @@
+import { open } from "@tauri-apps/plugin-dialog";
+import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
+import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { useGitOpsStore } from "../../core/stores/domain/git-ops";
+
+const mockCommands = vi.hoisted(() => ({
+  isGitRepository: vi.fn(),
+  openRepository: vi.fn(),
+}));
+
+vi.mock("../../bindings", () => ({ commands: mockCommands }));
+
+import { onActivate } from "../repository";
+
+describe("repository extension, with a repository open", () => {
+  let api: ExtensionAPI;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    useGitOpsStore.setState({ repoStatus: { repoPath: "/a" } as never });
+    getNavigationActor().send({ type: "RESET_STACK" });
+    api = new ExtensionAPI("repository");
+    await onActivate(api);
+  });
+
+  afterEach(() => api.cleanup());
+
+  it("opens another repository from the Open Repository command", async () => {
+    vi.mocked(open).mockResolvedValue("/b");
+    mockCommands.isGitRepository.mockResolvedValue({
+      status: "ok",
+      data: true,
+    });
+    mockCommands.openRepository.mockResolvedValue({
+      status: "ok",
+      data: { repoPath: "/b" },
+    });
+
+    document.dispatchEvent(new CustomEvent("open-repository-dialog"));
+
+    await vi.waitFor(() =>
+      expect(useGitOpsStore.getState().repoStatus?.repoPath).toBe("/b"),
+    );
+  });
+});

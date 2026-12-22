@@ -8,6 +8,7 @@ import {
   isRepositoryOpen,
   useGitOpsStore as useRepositoryStore,
 } from "../../core/stores/domain/git-ops";
+import { pickAndSwitchRepository } from "./lib/switchRepository";
 
 /** Shared repo-open condition (same source as the welcome-screen switch). */
 const whenRepoOpen = isRepositoryOpen;
@@ -38,6 +39,16 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
       <BladeBreadcrumb path={props.path || ""} />
     ),
   });
+
+  // ── Open / clone while a repository is open ─────────────────────────
+  // The welcome screen answers these events itself when none is.
+  const openDialog = () => {
+    if (isRepositoryOpen()) pickAndSwitchRepository();
+  };
+  document.addEventListener("open-repository-dialog", openDialog);
+  api.onDispose(() =>
+    document.removeEventListener("open-repository-dialog", openDialog),
+  );
 
   // ── Commands ────────────────────────────────────────────────────────
   api.registerCommand({

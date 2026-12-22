@@ -11,6 +11,47 @@ export interface RecentRepo {
 const MAX_RECENT_REPOS = 10;
 const RECENT_REPOS_KEY = "recent-repositories";
 
+/**
+ * Put a repository at the front of the persisted recent list. Usable outside
+ * React; returns the new list, or null when it could not be saved.
+ */
+export async function recordRecentRepo(
+  path: string,
+  name?: string,
+): Promise<RecentRepo[] | null> {
+  try {
+    const store = await getStore();
+    const existing = (await store.get<RecentRepo[]>(RECENT_REPOS_KEY)) || [];
+
+    // Extract folder name from path if not provided
+    const repoName = name || path.split(/[/\\]/).filter(Boolean).pop() || path;
+
+    // Preserve isPinned when re-adding an existing repo
+    const existingEntry = existing.find((r) => r.path === path);
+    const filtered = existing.filter((r) => r.path !== path);
+
+    // Add to front with updated timestamp, preserving pin state
+    const updated: RecentRepo[] = [
+      {
+        path,
+        name: repoName,
+        lastOpened: Date.now(),
+        isPinned: existingEntry?.isPinned,
+      },
+      ...filtered,
+    ].slice(0, MAX_RECENT_REPOS);
+
+    await store.set(RECENT_REPOS_KEY, updated);
+    // Flush to disk: nothing else is guaranteed to save the store before the
+    // app closes, and a lost timestamp reorders the welcome-screen list.
+    await store.save();
+    return updated;
+  } catch (e) {
+    console.error("Failed to add recent repo:", e);
+    return null;
+  }
+}
+
 export function useRecentRepos() {
   const [recentRepos, setRecentRepos] = useState<RecentRepo[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -34,37 +75,8 @@ export function useRecentRepos() {
   }, [loadRecentRepos]);
 
   const addRecentRepo = useCallback(async (path: string, name?: string) => {
-    try {
-      const store = await getStore();
-      const existing = (await store.get<RecentRepo[]>(RECENT_REPOS_KEY)) || [];
-
-      // Extract folder name from path if not provided
-      const repoName =
-        name || path.split(/[/\\]/).filter(Boolean).pop() || path;
-
-      // Preserve isPinned when re-adding an existing repo
-      const existingEntry = existing.find((r) => r.path === path);
-      const filtered = existing.filter((r) => r.path !== path);
-
-      // Add to front with updated timestamp, preserving pin state
-      const updated: RecentRepo[] = [
-        {
-          path,
-          name: repoName,
-          lastOpened: Date.now(),
-          isPinned: existingEntry?.isPinned,
-        },
-        ...filtered,
-      ].slice(0, MAX_RECENT_REPOS);
-
-      await store.set(RECENT_REPOS_KEY, updated);
-      // Flush to disk: nothing else is guaranteed to save the store before the
-      // app closes, and a lost timestamp reorders the welcome-screen list.
-      await store.save();
-      setRecentRepos(updated);
-    } catch (e) {
-      console.error("Failed to add recent repo:", e);
-    }
+    const updated = await recordRecentRepo(path, name);
+    if (updated) setRecentRepos(updated);
   }, []);
 
   const removeRecentRepo = useCallback(async (path: string) => {
