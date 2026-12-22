@@ -235,17 +235,19 @@ pub(crate) fn apply_changes(
 
 /// Detect Monaco language ID from file extension.
 fn detect_language(path: &str) -> String {
-    let ext = Path::new(path)
+    let path = Path::new(path);
+    // Files such as `Dockerfile` are known by their name.
+    let ext = path
         .extension()
+        .or(path.file_name())
         .and_then(|e| e.to_str())
         .unwrap_or("");
 
     match ext.to_lowercase().as_str() {
         "rs" => "rust",
-        "ts" => "typescript",
-        "tsx" => "typescriptreact",
-        "js" => "javascript",
-        "jsx" => "javascriptreact",
+        // Monaco has no separate languages for the JSX variants.
+        "ts" | "tsx" => "typescript",
+        "js" | "jsx" => "javascript",
         "json" => "json",
         "md" => "markdown",
         "html" => "html",
@@ -834,5 +836,13 @@ mod tests {
             get_blob_content(&repo, &tree, "sub").unwrap(),
             format!("Subproject commit {commit}\n")
         );
+    }
+
+    #[test]
+    fn languages_are_ones_monaco_knows() {
+        assert_eq!(detect_language("src/App.tsx"), "typescript");
+        assert_eq!(detect_language("src/App.jsx"), "javascript");
+        assert_eq!(detect_language("docker/Dockerfile"), "dockerfile");
+        assert_eq!(detect_language("LICENSE"), "plaintext");
     }
 }
