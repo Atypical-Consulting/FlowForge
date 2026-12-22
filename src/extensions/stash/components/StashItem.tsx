@@ -66,7 +66,7 @@ export function StashItem({ stash, onApply, onPop, onDrop }: StashItemProps) {
           </span>
         </div>
       </div>
-      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+      <div className="flex items-center gap-0.5 max-w-0 opacity-0 overflow-hidden group-hover:max-w-none group-hover:opacity-100 group-focus-within:max-w-none group-focus-within:opacity-100 transition-opacity">
         <button
           type="button"
           onClick={() => handleAction("apply", onApply)}

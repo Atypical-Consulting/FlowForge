@@ -61,7 +61,7 @@ export function TagItem({ tag, onSelect, onDelete }: TagItemProps) {
           </span>
         )}
       </button>
-      <div className="pr-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+      <div className="pr-2 max-w-0 opacity-0 overflow-hidden group-hover:max-w-none group-hover:opacity-100 group-focus-within:max-w-none group-focus-within:opacity-100 transition-opacity">
         <button
           type="button"
           onClick={handleDelete}
