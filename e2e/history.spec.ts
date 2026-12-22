@@ -164,6 +164,30 @@ test("loads the whole history without moving or recolouring a row", async ({
   expect(await graphOf(1695)).toBe(before);
 });
 
+test("a page that fails leaves the commits, and can be asked for again", async ({
+  app,
+  page,
+  repo,
+}) => {
+  longHistory(repo, 700);
+  await openHistory(app, page, repo);
+  app.stubs.set("get_commit_graph", () => ({
+    err: { type: "Internal", message: "disk gone" },
+  }));
+  await grid(page).focus();
+  await page.keyboard.press("End");
+  await expect(page.getByText(/Could not load more commits/)).toBeVisible();
+  await expect(selected(page)).toBeInViewport();
+
+  app.stubs.delete("get_commit_graph");
+  await page.getByRole("button", { name: "Load more commits" }).click();
+  await expect(async () => {
+    await page.keyboard.press("End");
+    await grid(page).focus();
+    await expect(rows(page).last()).toContainText("number 1");
+  }).toPass();
+});
+
 test("a commit made elsewhere leaves the view where it is", async ({
   app,
   page,
