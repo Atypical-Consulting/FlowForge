@@ -19,7 +19,7 @@ use tauri::State;
 
 use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
-use crate::git::cli::{git_available, run_hook};
+use crate::git::cli::{git_available, run_git, run_hook};
 use crate::git::error::GitError;
 use crate::git::repository::{lock_index, patiently, unhide_racy_edits};
 use crate::git::RepositoryState;
@@ -800,6 +800,37 @@ pub fn pull_branch(
     }
 
     if analysis.is_normal() {
+        let config = repo.config()?.snapshot()?;
+        let get = |key: &str| config.get_string(key).ok();
+        // `branch.<name>.rebase` and `pull.rebase`: yes, no, or a kind of rebase.
+        let rebase = get(&format!("branch.{branch_name}.rebase"))
+            .or_else(|| get("pull.rebase"))
+            .filter(|how| git_available() && git2::Config::parse_bool(how.as_str()).unwrap_or(true));
+        if let Some(how) = rebase {
+            let onto = fetch_commit.id().to_string();
+            let mut args = vec!["rebase", "--quiet"];
+            args.extend(matches!(how.as_str(), "merges" | "m").then_some("--rebase-merges"));
+            args.push(&onto);
+            if let Err(said) = run_git(repo, &args, &[], &[]) {
+                if repo.state() == git2::RepositoryState::Clean {
+                    return Err(GitError::OperationFailed(said));
+                }
+                run_git(repo, &["rebase", "--abort"], &[], &[]).map_err(GitError::OperationFailed)?;
+                let message = format!(
+                    "{branch_name} could not be rebased onto {tracking_name}, as pull.rebase asks. \
+                     Nothing was changed. Run `git rebase {tracking_name}` in a terminal to resolve \
+                     the conflicts."
+                );
+                return Ok(base(false, message, 0, false));
+            }
+            let message = format!("Rebased {branch_name} onto {tracking_name}");
+            return Ok(base(true, message, incoming, false));
+        }
+        if get("pull.ff").as_deref() == Some("only") {
+            return Err(GitError::OperationFailed(format!(
+                "{branch_name} and {tracking_name} have diverged, and pull.ff=only allows no merge"
+            )));
+        }
         if !crate::git::merge::merge_into_working_tree(repo, &fetch_commit, None)? {
             // Edits the merge did not touch stay.
             crate::git::merge::abort_merge_in_repo(repo)?;
@@ -1110,6 +1141,48 @@ mod tests {
         assert_eq!(config.get_string("branch.new.merge").unwrap(), "refs/heads/new");
         assert!(push_branch(&clone, "origin", noop_sink()).unwrap().up_to_date);
         assert!(pull_branch(&clone, "origin", noop_sink()).unwrap().up_to_date);
+    }
+
+    #[test]
+    fn a_pull_rebases_or_refuses_to_merge_when_git_is_set_to() {
+        for (key, value) in
+            [("pull.rebase", "true"), ("branch.main.rebase", "merges"), ("pull.ff", "only")]
+        {
+            let fx = fixture();
+            let other = other_clone(&fx);
+            let theirs = commit_file(&other, "theirs.txt", "t");
+            push_branch(&other, "origin", noop_sink()).unwrap();
+            let mine = commit_file(&fx.work, "mine.txt", "m");
+            fx.work.config().unwrap().set_str(key, value).unwrap();
+
+            let pulled = pull_branch(&fx.work, "origin", noop_sink());
+
+            let head = fx.work.head().unwrap().peel_to_commit().unwrap();
+            assert_eq!(fx.work.state(), git2::RepositoryState::Clean, "{key}");
+            if key == "pull.ff" {
+                pulled.unwrap_err();
+                assert_eq!(head.id(), mine);
+            } else {
+                assert_eq!(pulled.unwrap().commits_transferred, 1);
+                assert_eq!(head.parent_id(0).unwrap(), theirs, "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pull_that_cannot_rebase_changes_nothing() {
+        let fx = fixture();
+        let other = other_clone(&fx);
+        commit_file(&other, "a.txt", "theirs");
+        push_branch(&other, "origin", noop_sink()).unwrap();
+        let mine = commit_file(&fx.work, "a.txt", "mine");
+        fx.work.config().unwrap().set_str("pull.rebase", "true").unwrap();
+
+        assert!(!pull_branch(&fx.work, "origin", noop_sink()).unwrap().success);
+
+        assert_eq!(fx.work.state(), git2::RepositoryState::Clean);
+        assert_eq!(fx.work.head().unwrap().target(), Some(mine));
+        assert_eq!(fs::read_to_string(fx.work.workdir().unwrap().join("a.txt")).unwrap(), "mine");
     }
 
     #[test]
