@@ -44,7 +44,7 @@ pub enum CloneProgress {
 /// - `git@github.com:user/repo.git` -> `repo`
 /// - `https://github.com/user/repo` -> `repo`
 fn extract_repo_name(url: &str) -> Option<String> {
-    let url = url.trim();
+    let url = url.trim().trim_end_matches('/');
 
     // Handle SSH format: git@host:user/repo.git
     let path_part = if url.contains('@') && url.contains(':') && !url.contains("://") {
@@ -93,6 +93,8 @@ pub async fn clone_repository(
             "Destination path cannot be empty".to_string(),
         ));
     }
+
+    let url = url.trim().to_string();
 
     // Validate URL has extractable repo name
     if extract_repo_name(&url).is_none() {
@@ -247,5 +249,13 @@ mod tests {
     fn test_extract_repo_name_invalid() {
         assert_eq!(extract_repo_name(""), None);
         assert_eq!(extract_repo_name(".git"), None);
+    }
+
+    #[test]
+    fn test_extract_repo_name_trailing_slash() {
+        assert_eq!(
+            extract_repo_name("https://github.com/user/repo/"),
+            Some("repo".to_string())
+        );
     }
 }
