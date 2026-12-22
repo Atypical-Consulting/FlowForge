@@ -6,7 +6,7 @@ use specta::Type;
 use tauri::State;
 
 use crate::git::repository::RepositoryState;
-use crate::gitflow::checkout::{checkout_branch_safe, ensure_clean_working_tree};
+use crate::gitflow::checkout::{checkout_branch_safe, ensure_clean_working_tree, start_branch};
 use crate::gitflow::error::GitflowError;
 use crate::gitflow::init::{effective_config, version_tag_prefix, GitflowConfig};
 use crate::gitflow::machine::GitflowState;
@@ -179,12 +179,7 @@ fn start_feature_in_repo(repo: &git2::Repository, name: &str) -> Result<String, 
         return Err(GitflowError::BranchExists(branch_name));
     }
 
-    // Create branch from HEAD
-    let head_commit = repo.head()?.peel_to_commit()?;
-    repo.branch(&branch_name, &head_commit, false)?;
-
-    // Checkout new branch (safe checkout preserves uncommitted changes)
-    checkout_branch_safe(repo, &branch_name)?;
+    start_branch(repo, &branch_name)?;
 
     Ok(branch_name)
 }
@@ -274,10 +269,7 @@ pub async fn start_release(
                 return Err(GitflowError::BranchExists(branch_name));
             }
 
-            // Create and checkout (safe checkout preserves uncommitted changes)
-            let head_commit = repo.head()?.peel_to_commit()?;
-            repo.branch(&branch_name, &head_commit, false)?;
-            checkout_branch_safe(repo, &branch_name)?;
+            start_branch(repo, &branch_name)?;
 
             Ok(branch_name)
         })
@@ -351,10 +343,7 @@ pub async fn start_hotfix(
                 return Err(GitflowError::BranchExists(branch_name));
             }
 
-            // Safe checkout preserves uncommitted changes
-            let head_commit = repo.head()?.peel_to_commit()?;
-            repo.branch(&branch_name, &head_commit, false)?;
-            checkout_branch_safe(repo, &branch_name)?;
+            start_branch(repo, &branch_name)?;
 
             Ok(branch_name)
         })
