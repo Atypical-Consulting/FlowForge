@@ -100,4 +100,15 @@ describe("WorktreeSidebarPanel", () => {
       "merge state unknown",
     );
   });
+
+  it("reports a folder that cannot be shown in the file manager", async () => {
+    revealItemInDir.mockRejectedValue(new Error("no such file"));
+    await renderPanel();
+    await click(screen.getAllByTitle("Open in file explorer")[1]);
+    await vi.waitFor(() =>
+      expect(useToastStore.getState().toasts.at(-1)?.message).toBe(
+        "Could not open the folder: no such file",
+      ),
+    );
+  });
 });

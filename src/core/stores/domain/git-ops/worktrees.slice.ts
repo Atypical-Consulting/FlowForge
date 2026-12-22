@@ -106,8 +106,14 @@ export const createWorktreeSlice: StateCreator<
     set({ worktreeSelected: name }, undefined, "gitOps:worktree/select"),
 
   openInExplorer: async (path) => {
-    const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
-    await revealItemInDir(path);
+    try {
+      const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+      await revealItemInDir(path);
+    } catch (e) {
+      toast.error(
+        `Could not open the folder: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   },
 
   switchToWorktree: async (path) => {
