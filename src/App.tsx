@@ -232,7 +232,7 @@ function WelcomeScreen() {
 
 function App() {
   const queryClient = useQueryClient();
-  const status = useRepositoryStore((s) => s.repoStatus);
+  const repoPath = useRepositoryStore((s) => s.repoStatus?.repoPath);
   const initTheme = useThemeStore((s) => s.initTheme);
   const initSettings = useSettingsStore((s) => s.initSettings);
   const initNavigation = useNavigationStore((s) => s.initNavigation);
@@ -475,9 +475,9 @@ function App() {
     // repo after cleanup already ran.
     let cancelled = false;
 
-    if (status) {
+    if (repoPath) {
       // Repository opened -- discover and activate extensions
-      discoverExtensions(status.repoPath).then(() => {
+      discoverExtensions(repoPath).then(() => {
         if (!cancelled) {
           activateAll();
         }
@@ -492,11 +492,11 @@ function App() {
       cancelled = true;
       deactivateAll();
     };
-  }, [status, discoverExtensions, activateAll, deactivateAll]);
+  }, [repoPath, discoverExtensions, activateAll, deactivateAll]);
 
   // Listen for file watcher events
   useEffect(() => {
-    if (!status) return;
+    if (!repoPath) return;
 
     const unlisten = listen<{ paths: string[] }>(
       "repository-changed",
@@ -529,16 +529,16 @@ function App() {
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [status, queryClient, loadUndoInfo]);
+  }, [repoPath, queryClient, loadUndoInfo]);
 
   return (
     <NavigationProvider>
       <div className="flex flex-col h-screen bg-ctp-base text-ctp-text font-sans">
         <Header />
         <main className="flex-1 min-h-0 overflow-hidden">
-          {status ? <RepositoryView /> : <WelcomeScreen />}
+          {repoPath ? <RepositoryView /> : <WelcomeScreen />}
         </main>
-        {status && <StatusBar />}
+        {repoPath && <StatusBar />}
         <ToastContainer />
         <CommandPalette />
         <ContextMenuPortal />
