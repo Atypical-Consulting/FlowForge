@@ -114,6 +114,28 @@ test("shows a new pull request instead of the form", async ({
   await expect(page.getByLabel("Title")).toBeHidden();
 });
 
+test("sends the merge message as a title and a body", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
+  app.stubs.set("github_get_pull_request", () => ({ ok: pull(1) }));
+  app.stubs.set("github_merge_pull_request", () => ({
+    ok: { merged: true, sha: "x", message: "" },
+  }));
+  await run(app, "View Pull Requests");
+  await ui.getByText("Pull 1").click();
+  await ui.getByRole("button", { name: "Merge", exact: true }).click();
+  await ui.getByLabel(/Commit message/).fill("Add login\n\nWith a form.");
+  await ui.getByRole("button", { name: "Merge Pull Request" }).click();
+  await expect(ui.getByRole("dialog")).toBeHidden();
+  expect(sent(app, "github_merge_pull_request")).toMatchObject([
+    { commitTitle: "Add login", commitMessage: "With a form." },
+  ]);
+});
+
 test("names the remote selector", async ({ app, page: ui, repo }) => {
   repo.git("remote", "add", "fork", "https://github.com/me/r.git");
   await signedIn(app, repo);
