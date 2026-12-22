@@ -139,6 +139,17 @@ fn categorize_template(name: &str) -> &'static str {
 
 // ── Commands ─────────────────────────────────────────────────────────────────
 
+/// GitHub's list lacks its "global" templates (macOS, Windows, JetBrains, VS
+/// Code...). The bundled copies are served when one of those is requested.
+fn add_bundled_names(names: &mut Vec<String>) {
+    for template in load_bundled_templates().templates {
+        if !names.contains(&template.name) {
+            names.push(template.name);
+        }
+    }
+    names.sort_by_key(|name| name.to_lowercase());
+}
+
 /// List all available .gitignore template names.
 ///
 /// Attempts to fetch from GitHub API with a 5s timeout, falling back to
@@ -156,7 +167,8 @@ pub async fn list_gitignore_templates() -> Result<GitignoreTemplateList, GitErro
 
     match result {
         Ok(resp) if resp.status().is_success() => {
-            if let Ok(names) = resp.json::<Vec<String>>().await {
+            if let Ok(mut names) = resp.json::<Vec<String>>().await {
+                add_bundled_names(&mut names);
                 let templates = names
                     .into_iter()
                     .map(|name| {
@@ -468,5 +480,14 @@ mod tests {
         let mut types: Vec<_> = detected.detected_types.into_iter().map(|d| d.project_type).collect();
         types.sort();
         assert_eq!(types, ["C# / .NET", "Python", "Swift / Xcode"]);
+    }
+
+    #[test]
+    fn github_list_is_completed_with_bundled_templates() {
+        let mut names = vec!["Rust".to_string(), "Ada".to_string()];
+        add_bundled_names(&mut names);
+        assert_eq!(names[0], "Ada");
+        assert_eq!(names.iter().filter(|n| *n == "Rust").count(), 1);
+        assert!(names.iter().any(|n| n == "macOS"));
     }
 }
