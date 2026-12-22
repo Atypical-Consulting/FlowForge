@@ -6,11 +6,22 @@ FlowForge supports keyboard shortcuts for common operations. On macOS, **Cmd** i
 
 | Shortcut | Action |
 | --- | --- |
+| `Cmd/Ctrl + K` | Open command palette (`Cmd/Ctrl + Shift + P` works too) |
 | `Cmd/Ctrl + O` | Open repository |
+| `Cmd/Ctrl + Shift + O` | Clone repository |
+| `Cmd/Ctrl + N` | Initialize a new repository |
 | `Cmd/Ctrl + ,` | Open settings |
-| `Cmd/Ctrl + Shift + P` | Open command palette |
-| `Escape` | Close current blade / panel |
+| `Escape` | Leave focus mode, or close the current blade |
 | `Backspace` | Navigate back (pop blade) |
+
+## Views
+
+| Shortcut | Action |
+| --- | --- |
+| `Cmd/Ctrl + 1` | Show changes |
+| `Cmd/Ctrl + 2` | Show history |
+| `Cmd/Ctrl + B` | Show branches |
+| `Cmd/Ctrl + \` | Show or hide the sidebar |
 
 ## Git Operations
 
@@ -21,6 +32,17 @@ FlowForge supports keyboard shortcuts for common operations. On macOS, **Cmd** i
 | `Cmd/Ctrl + Shift + L` | Pull from remote (Latest) |
 | `Cmd/Ctrl + Shift + F` | Fetch from remote |
 | `Cmd/Ctrl + Shift + M` | Toggle amend commit mode |
+| `Cmd/Ctrl + Shift + N` | Create a branch |
+
+## Changes View
+
+| Shortcut | Action |
+| --- | --- |
+| `↓` / `J` | Select the next file |
+| `↑` / `K` | Select the previous file |
+| `Space` | Stage or unstage the selected file |
+| `Enter` | Expand the diff of the selected file |
+| `Alt + ↓` / `Alt + ↑` | Next or previous file in the expanded diff |
 
 ## Topology View
 
