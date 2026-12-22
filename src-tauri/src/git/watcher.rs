@@ -2,6 +2,7 @@ use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watche
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -164,7 +165,7 @@ type BatchSink = Box<dyn Fn(Vec<PathBuf>) + Send + 'static>;
 pub struct RepositoryWatcher {
     // Dropping the watcher drops its event handler and therefore the sender
     // side of the channel, which terminates the debounce thread.
-    watcher: RecommendedWatcher,
+    watcher: Arc<Mutex<RecommendedWatcher>>,
 }
 
 impl RepositoryWatcher {
@@ -176,18 +177,19 @@ impl RepositoryWatcher {
         let (tx, rx) = mpsc::channel::<PathBuf>();
         let sink: BatchSink = Box::new(sink);
 
-        thread::Builder::new()
-            .name("repository-watcher-debounce".into())
-            .spawn(move || run_debounce_loop(rx, delay, sink))
-            .map_err(|e| notify::Error::generic(&e.to_string()))?;
-
         let handler_root = root.clone();
         let git_dirs = external_git_dirs(&root);
         let handler_git_dirs = git_dirs.clone();
         let mut watcher = RecommendedWatcher::new(
             move |result: Result<Event, notify::Error>| match result {
                 Ok(event) => forward_event(&tx, &event, &handler_root, &handler_git_dirs),
-                Err(e) => eprintln!("Watcher error: {:?}", e),
+                Err(e) => {
+                    eprintln!("Watcher error: {:?}", e);
+                    // The watch has ended: the folder was replaced too quickly to see.
+                    if cfg!(windows) {
+                        let _ = tx.send(handler_root.clone());
+                    }
+                }
             },
             Config::default(),
         )?;
@@ -202,12 +204,31 @@ impl RepositoryWatcher {
             }
         }
 
+        let watcher = Arc::new(Mutex::new(watcher));
+        let weak = Arc::downgrade(&watcher);
+        thread::Builder::new()
+            .name("repository-watcher-debounce".into())
+            .spawn(move || run_debounce_loop(rx, delay, sink, &root, || watch_again(&weak, &root)))
+            .map_err(|e| notify::Error::generic(&e.to_string()))?;
+
         Ok(Self { watcher })
     }
 
     pub fn unwatch(&mut self, root: &Path) -> Result<(), notify::Error> {
-        self.watcher.unwatch(root)
+        self.watcher.lock().unwrap_or_else(|e| e.into_inner()).unwatch(root)
     }
+}
+
+/// Watch the folder that is at `root` now: Linux and Windows go on watching the
+/// one that was there, deleted or moved away. Returns whether there is one.
+fn watch_again(watcher: &Weak<Mutex<RecommendedWatcher>>, root: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        return true; // watches paths
+    }
+    let Some(watcher) = watcher.upgrade() else { return true };
+    let mut watcher = watcher.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = watcher.unwatch(root);
+    root.is_dir() && watcher.watch(root, RecursiveMode::Recursive).is_ok()
 }
 
 fn forward_event(tx: &Sender<PathBuf>, event: &Event, root: &Path, git_dirs: &[PathBuf]) {
@@ -219,12 +240,39 @@ fn forward_event(tx: &Sender<PathBuf>, event: &Event, root: &Path, git_dirs: &[P
     }
 }
 
+/// How often to look whether a folder that is gone has come back.
+const RETURN_DELAY: Duration = Duration::from_secs(1);
+
 /// Collect paths for `delay` after the first one arrives, then deliver the
-/// deduplicated batch. Exits when the sender side is dropped.
-fn run_debounce_loop(rx: Receiver<PathBuf>, delay: Duration, sink: BatchSink) {
-    while let Ok(first) = rx.recv() {
+/// deduplicated batch. Exits when the sender side is dropped. When something
+/// happened to `root` itself, calls `watch_again` until it returns true.
+fn run_debounce_loop(
+    rx: Receiver<PathBuf>,
+    delay: Duration,
+    sink: BatchSink,
+    root: &Path,
+    watch_again: impl Fn() -> bool,
+) {
+    let mut lost = false;
+    loop {
         let mut batch = BTreeSet::new();
-        batch.insert(first);
+        let first = if lost {
+            rx.recv_timeout(RETURN_DELAY)
+        } else {
+            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
+        match first {
+            Ok(first) => batch.insert(first),
+            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {
+                lost = !watch_again();
+                if !lost {
+                    // Nobody saw what happened meanwhile.
+                    sink(vec![root.to_path_buf(), root.join(".git")]);
+                }
+                continue;
+            }
+        };
 
         let deadline = Instant::now() + delay;
         loop {
@@ -242,6 +290,7 @@ fn run_debounce_loop(rx: Receiver<PathBuf>, delay: Duration, sink: BatchSink) {
             }
         }
 
+        lost |= batch.contains(root) && !watch_again();
         sink(batch.into_iter().collect());
     }
 }
@@ -425,6 +474,8 @@ mod tests {
                 Box::new(move |batch| {
                     let _ = out_tx.send(batch);
                 }),
+                &p("/repo"),
+                || true,
             )
         });
 
@@ -562,6 +613,26 @@ mod tests {
             }
             assert!(seen.iter().any(|p| p.ends_with("refs/heads/other")), "{seen:?}");
             assert!(!seen.iter().any(|p| p.ends_with("logs/HEAD")), "{seen:?}");
+        }
+
+        #[test]
+        fn a_folder_that_was_deleted_and_made_again_is_watched() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("repo");
+            std::fs::create_dir(&root).unwrap();
+            let (_watcher, rx) = watch(&root);
+
+            // With and without the time to notice that it is gone.
+            for pause in [DELAY * 3, Duration::ZERO] {
+                std::fs::remove_dir_all(&root).unwrap();
+                std::thread::sleep(pause);
+                std::fs::create_dir(&root).unwrap();
+                while rx.recv_timeout(RETURN_DELAY * 2).is_ok() {}
+
+                std::fs::write(root.join("new.txt"), "x").unwrap();
+                let batch = next_batch(&rx);
+                assert!(batch.iter().any(|p| p.ends_with("new.txt")), "{batch:?}");
+            }
         }
 
         #[test]
