@@ -100,8 +100,7 @@ fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>,
             && let Ok(read_dir) = std::fs::read_dir(&dir_to_scan) {
                 for dir_entry in read_dir.flatten() {
                     let name = dir_entry.file_name().to_string_lossy().into_owned();
-                    // Skip hidden files/dirs (like .git) and already-known entries
-                    if name.starts_with('.') || known_names.contains(&name) {
+                    if name == ".git" || known_names.contains(&name) {
                         continue;
                     }
                     let entry_path = if path.is_empty() {
@@ -350,6 +349,16 @@ mod tests {
             let err = list_files(&repo, path).unwrap_err();
             assert!(matches!(err, GitError::InvalidPath(_)), "{path}: {err:?}");
         }
+    }
+
+    #[test]
+    fn untracked_dotfiles_are_listed() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        fs::write(dir.path().join(".env"), "A=1").unwrap();
+        fs::create_dir(dir.path().join(".github")).unwrap();
+
+        let names: Vec<_> = list_files(&repo, "").unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, [".github", ".env"]);
     }
 
     #[test]
