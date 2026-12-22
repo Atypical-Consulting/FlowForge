@@ -3,6 +3,7 @@ import type {
   ToolbarAction,
   ToolbarActionStatus,
 } from "@/framework/extension-system/toolbarRegistry";
+import { toast } from "@/framework/stores/toast";
 import { useGitOpsStore } from "../../stores/domain/git-ops";
 
 /**
@@ -21,11 +22,14 @@ export function useToolbarActionState(action: ToolbarAction) {
   const [isRunning, setIsRunning] = useState(false);
 
   const run = async () => {
-    const result = action.execute();
-    if (!result) return;
-    setIsRunning(true);
     try {
+      const result = action.execute();
+      if (!result) return;
+      setIsRunning(true);
       await result;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      toast.error(`${action.label} failed: ${reason}`);
     } finally {
       setIsRunning(false);
     }

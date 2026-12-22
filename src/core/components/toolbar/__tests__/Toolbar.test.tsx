@@ -3,6 +3,7 @@ import {
   type ToolbarAction,
   useToolbarRegistry,
 } from "@/framework/extension-system/toolbarRegistry";
+import { useToastStore } from "@/framework/stores/toast";
 import { useGitOpsStore } from "../../../stores/domain/git-ops";
 import {
   act,
@@ -220,4 +221,28 @@ describe("Toolbar state", () => {
     fireEvent.keyDown(screen.getByRole("toolbar"), { key: "End" });
     expect(button("Dark theme")).toHaveFocus();
   });
+});
+
+it("says so when an action fails", async () => {
+  const failing = (id: string, execute: () => void | Promise<void>) => ({
+    ...staging,
+    id,
+    label: id,
+    execute,
+  });
+  useToolbarRegistry.getState().registerMany([
+    failing("Rejects", () => Promise.reject(new Error("no disk"))),
+    failing("Throws", () => {
+      throw new Error("no memory");
+    }),
+  ]);
+  render(<Toolbar />);
+  for (const label of ["Rejects", "Throws"]) {
+    await act(async () => fireEvent.click(button(label) as HTMLElement));
+  }
+  expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+    "Rejects failed: no disk",
+    "Throws failed: no memory",
+  ]);
+  expect(button("Rejects")).toBeEnabled();
 });
