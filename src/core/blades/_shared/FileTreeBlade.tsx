@@ -268,7 +268,7 @@ export function FileTreeBlade({
             placeholder="Filter files..."
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
-            className="w-full pl-7 pr-2 py-1.5 text-xs bg-ctp-surface0/50 border border-ctp-surface1 rounded text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-1 focus:ring-ctp-blue/50"
+            className="w-full pl-7 pr-2 py-1.5 text-xs bg-ctp-surface0/50 border border-ctp-surface1 rounded text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-1 focus:ring-ctp-blue"
           />
         </div>
       </div>

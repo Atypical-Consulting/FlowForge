@@ -109,7 +109,7 @@ export function TemplatePicker() {
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search templates..."
-            className="w-full pl-9 pr-3 py-2 text-sm bg-ctp-surface0 border border-ctp-surface1 rounded-md text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue/50"
+            className="w-full pl-9 pr-3 py-2 text-sm bg-ctp-surface0 border border-ctp-surface1 rounded-md text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue"
             aria-label="Search gitignore templates"
           />
         </div>
@@ -159,7 +159,7 @@ export function TemplatePicker() {
             aria-activedescendant={
               focusIndex >= 0 ? `${listId}-${focusIndex}` : undefined
             }
-            className="max-h-80 overflow-y-auto space-y-0.5 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ctp-blue/50"
+            className="max-h-80 overflow-y-auto space-y-0.5 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ctp-blue"
             onKeyDown={handleKeyDown}
           >
             {filteredTemplates.map((t, idx) => {

@@ -209,7 +209,7 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
               value={store.defaultBranch}
               onChange={(e) => store.setDefaultBranch(e.target.value)}
               placeholder="main"
-              className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-md px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue/50"
+              className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-md px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue"
             />
           </div>
 
@@ -272,7 +272,7 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
                   type="checkbox"
                   checked={store.readmeEnabled}
                   onChange={(e) => store.setReadmeEnabled(e.target.checked)}
-                  className="rounded border-ctp-surface2 bg-ctp-surface0 text-ctp-blue focus:ring-ctp-blue/50"
+                  className="rounded border-ctp-surface2 bg-ctp-surface0 text-ctp-blue focus:ring-ctp-blue"
                 />
                 <span className="text-sm text-ctp-text">
                   Generate README.md
@@ -292,7 +292,7 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
                       type="text"
                       value={store.readmeName}
                       onChange={(e) => store.setReadmeName(e.target.value)}
-                      className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-md px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue/50"
+                      className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-md px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -310,7 +310,7 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
                       }
                       placeholder="A brief description of this project"
                       rows={3}
-                      className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-md px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue/50 resize-none"
+                      className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-md px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue resize-none"
                     />
                   </div>
                 </div>
@@ -343,7 +343,7 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
                   type="checkbox"
                   checked={store.commitEnabled}
                   onChange={(e) => store.setCommitEnabled(e.target.checked)}
-                  className="rounded border-ctp-surface2 bg-ctp-surface0 text-ctp-blue focus:ring-ctp-blue/50"
+                  className="rounded border-ctp-surface2 bg-ctp-surface0 text-ctp-blue focus:ring-ctp-blue"
                 />
                 <span className="text-sm text-ctp-text">
                   Create initial commit
@@ -362,7 +362,7 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
                     type="text"
                     value={store.commitMessage}
                     onChange={(e) => store.setCommitMessage(e.target.value)}
-                    className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-md px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue/50"
+                    className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-md px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue"
                   />
                   <p className="text-xs text-ctp-subtext0">
                     Commits .gitignore and README.md (if enabled)

@@ -41,7 +41,7 @@ export function CommitSearch({
           "w-full pl-7 pr-7 py-1.5 text-sm",
           "bg-ctp-surface0 border border-ctp-surface1 rounded",
           "text-ctp-text placeholder:text-ctp-overlay0",
-          "focus:outline-none focus:border-ctp-blue focus:ring-1 focus:ring-ctp-blue/50",
+          "focus:outline-none focus:border-ctp-blue focus:ring-1 focus:ring-ctp-blue",
         )}
       />
       {localValue && (

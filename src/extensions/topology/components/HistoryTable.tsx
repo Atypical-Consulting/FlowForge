@@ -463,7 +463,7 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
             onChange={(e) =>
               updateSetting("history", "scope", e.target.value as GraphScope)
             }
-            className="h-8.5 cursor-pointer rounded border border-ctp-surface1 bg-ctp-surface0 px-2 text-sm text-ctp-text focus:border-ctp-blue focus:outline-none focus:ring-1 focus:ring-ctp-blue/50"
+            className="h-8.5 cursor-pointer rounded border border-ctp-surface1 bg-ctp-surface0 px-2 text-sm text-ctp-text focus:border-ctp-blue focus:outline-none focus:ring-1 focus:ring-ctp-blue"
           >
             <option value="all">All branches</option>
             <option value="head">Current branch</option>
