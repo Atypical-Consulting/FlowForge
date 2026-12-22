@@ -150,4 +150,15 @@ test.describe("gitflow commands", () => {
     expect(branch(repo)).toBe("feature/x");
     expect(repo.git("status", "--porcelain")).toBe("");
   });
+
+  test("add no empty merge commit when there is nothing to merge", async ({
+    app,
+    repo,
+  }) => {
+    await openAndInit(app, repo);
+    await call(app, "start_feature", { name: "x" });
+    const develop = repo.git("rev-parse", "develop");
+    expect(await call(app, "finish_feature")).toMatchObject({ ok: null });
+    expect(repo.git("rev-parse", "develop")).toBe(develop);
+  });
 });
