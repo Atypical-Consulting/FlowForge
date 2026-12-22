@@ -144,13 +144,37 @@ async fn the_token_is_kept_unless_github_refuses_it() {
     }
 }
 
+/// GitHub gives the token once: what fails after that is tried again with it.
+/// One test, as the token is kept in one place.
 #[tokio::test]
-async fn a_keychain_that_cannot_be_used_fails_the_sign_in() {
-    let (address, _) = serve(|path| {
-        reply(200, "", if path.contains("login") { r#"{"access_token":"t"}"# } else { r#"{"login":"me","avatar_url":"a"}"# })
+async fn a_sign_in_survives_what_fails_after_the_user_agreed() {
+    let (token, user) = ("POST /login/oauth/access_token", "GET /user");
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let (address, asked) = serve(move |path| match calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+        0 => reply(200, "", r#"{"access_token":"t","scope":"repo"}"#),
+        1 | 2 => String::new(), // hangs up
+        _ if path == "GET /user" => reply(200, "", r#"{"login":"me","avatar_url":"a"}"#),
+        _ => reply(200, "", r#"{"error":"bad_verification_code"}"#),
     });
-    let keychain = RefCell::new(Err("locked".to_string()));
-    let poll = super::auth::github_poll_auth("locked".into(), 5);
-    let err = TEST_SERVER.scope(address, TEST_KEYCHAIN.scope(keychain, poll)).await.unwrap_err();
-    assert_eq!(err.to_string(), "Keychain error: locked");
+    let poll = || super::auth::github_poll_auth("device".into(), 5);
+    let locked = RefCell::new(Err("locked".to_string()));
+    TEST_SERVER
+        .scope(address, async {
+            for _ in 0..2 {
+                let err = poll().await.unwrap_err();
+                assert!(matches!(err, GitHubError::NetworkError(_)), "{err}");
+            }
+            let err = TEST_KEYCHAIN.scope(locked, poll()).await.unwrap_err();
+            assert_eq!(err.to_string(), "Keychain error: locked");
+            TEST_KEYCHAIN
+                .scope(RefCell::new(Ok(None)), async {
+                    assert_eq!(poll().await.unwrap().scopes, ["repo"]);
+                    assert_eq!(super::token::get_token().await.unwrap(), "t");
+                })
+                .await;
+        })
+        .await;
+    let asked = asked.lock().unwrap();
+    let asked: Vec<_> = asked.iter().map(|head| head.split(" HTTP/").next().unwrap()).collect();
+    assert_eq!(asked, [token, user, user, user, user]);
 }
