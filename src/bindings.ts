@@ -495,7 +495,9 @@ export const commands = {
 	/**
 	 * Check if the user is authenticated and return their info.
 	 * Validates the stored token against the GitHub API.
-	 * If the token is invalid, auto-deletes it from the keychain.
+	 * If GitHub rejects the token, auto-deletes it from the keychain. Any other
+	 * failure (offline, outage, rate limit) says nothing about the token: it is
+	 * kept and the error returned.
 	 */
 	githubGetAuthStatus: (options?: InvokeOptions) => typedError<AuthResult, GitHubError>(__TAURI_INVOKE("github_get_auth_status", undefined, options)),
 	/** Sign out by deleting the token from the OS keychain. */

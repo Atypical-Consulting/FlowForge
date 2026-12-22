@@ -120,7 +120,7 @@ pub async fn github_put<T: Serialize>(path: &str, body: &T) -> Result<reqwest::R
 }
 
 /// Check the HTTP response status and map errors to GitHubError variants.
-async fn check_response_status(resp: reqwest::Response) -> Result<reqwest::Response, GitHubError> {
+pub(super) async fn check_response_status(resp: reqwest::Response) -> Result<reqwest::Response, GitHubError> {
     let status = resp.status();
 
     if status.is_success() {
@@ -217,4 +217,33 @@ pub fn extract_rate_limit(resp: &reqwest::Response) -> (Option<u32>, Option<u32>
         .and_then(|v| v.parse::<u32>().ok());
 
     (remaining, limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn failure(status: u16, headers: &[(&str, &str)], body: &str) -> GitHubError {
+        let mut resp = tauri::http::Response::builder().status(status);
+        for (name, value) in headers {
+            resp = resp.header(*name, *value);
+        }
+        let resp = resp.body(body.to_string()).unwrap();
+        check_response_status(resp.into()).await.unwrap_err()
+    }
+
+    /// Only this variant makes the stored token be deleted.
+    #[tokio::test]
+    async fn only_a_401_means_the_token_is_bad() {
+        assert!(matches!(
+            failure(401, &[], "").await,
+            GitHubError::NotAuthenticated
+        ));
+        for status in [403, 500, 502, 503] {
+            assert!(!matches!(
+                failure(status, &[], "").await,
+                GitHubError::NotAuthenticated
+            ));
+        }
+    }
 }

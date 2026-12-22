@@ -329,7 +329,15 @@ export const useGitHubStore = create<GitHubState>()(
       checkAuth: async () => {
         try {
           const result = await commands.githubGetAuthStatus();
-          if (result.status === "error") return;
+          if (result.status === "error") {
+            // Offline at launch: restore the session once back online
+            if (result.error.type === "NetworkError") {
+              window.addEventListener("online", () => get().checkAuth(), {
+                once: true,
+              });
+            }
+            return;
+          }
 
           const data = result.data;
           if (data.authenticated) {

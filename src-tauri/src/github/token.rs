@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 
+use super::client::check_response_status;
 use super::error::GitHubError;
 use super::types::{AuthResult, GitHubUser};
 
@@ -81,12 +82,7 @@ pub async fn fetch_github_user(
         .await
         .map_err(|e| GitHubError::NetworkError(e.to_string()))?;
 
-    if !resp.status().is_success() {
-        return Err(GitHubError::OAuthFailed(format!(
-            "GitHub API returned {}",
-            resp.status()
-        )));
-    }
+    let resp = check_response_status(resp).await?;
 
     resp.json::<GitHubUser>()
         .await
@@ -95,7 +91,9 @@ pub async fn fetch_github_user(
 
 /// Check if the user is authenticated and return their info.
 /// Validates the stored token against the GitHub API.
-/// If the token is invalid, auto-deletes it from the keychain.
+/// If GitHub rejects the token, auto-deletes it from the keychain. Any other
+/// failure (offline, outage, rate limit) says nothing about the token: it is
+/// kept and the error returned.
 #[tauri::command]
 pub async fn github_get_auth_status() -> Result<AuthResult, GitHubError> {
     let token = match get_token().await {
@@ -120,7 +118,7 @@ pub async fn github_get_auth_status() -> Result<AuthResult, GitHubError> {
             avatar_url: Some(user.avatar_url),
             scopes: vec![], // Scopes not available from /user endpoint
         }),
-        Err(_) => {
+        Err(GitHubError::NotAuthenticated) => {
             // Token is invalid -- clean up and report not authenticated
             let _ = delete_token().await;
             Ok(AuthResult {
@@ -130,6 +128,7 @@ pub async fn github_get_auth_status() -> Result<AuthResult, GitHubError> {
                 scopes: vec![],
             })
         }
+        Err(e) => Err(e),
     }
 }
 
