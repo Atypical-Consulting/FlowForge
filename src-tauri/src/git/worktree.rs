@@ -3,7 +3,7 @@ use specta::Type;
 use std::path::Path;
 use tauri::State;
 
-use crate::git::branch::head_commit;
+use crate::git::branch::{ensure_merged, head_commit};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -275,7 +275,8 @@ fn remove_damaged_entries(admin_dir: &Path) {
 /// Delete a worktree.
 ///
 /// If `force` is true, delete even if the worktree has uncommitted changes.
-/// If `delete_branch` is true, also delete the branch checked out in the worktree.
+/// If `delete_branch` is true, also delete the branch checked out in the
+/// worktree; nothing at all is deleted when that branch is not merged into HEAD.
 pub fn delete_worktree_internal(
     repo_path: &Path,
     name: &str,
@@ -285,19 +286,19 @@ pub fn delete_worktree_internal(
     let repo = git2::Repository::open(repo_path)?;
     let worktree = repo.find_worktree(name)?;
 
-    // Get branch name before deletion if we need to delete it
+    // Look at the branch before removing anything. `force` is about uncommitted
+    // changes; it never allows losing commits that only this branch has.
     let branch_to_delete = if delete_branch {
-        if let Ok(wt_repo) = git2::Repository::open(worktree.path()) {
-            wt_repo
-                .head()
-                .ok()
-                .and_then(|h| h.shorthand().ok().map(String::from))
-        } else {
-            None
-        }
+        git2::Repository::open(worktree.path())
+            .ok()
+            .and_then(|wt_repo| checked_out_branch(&wt_repo))
+            .and_then(|name| repo.find_branch(&name, git2::BranchType::Local).ok())
     } else {
         None
     };
+    if let Some(branch) = &branch_to_delete {
+        ensure_merged(&repo, branch, branch.name()?.unwrap_or_default())?;
+    }
 
     // Check if worktree is dirty (unless forcing)
     if !force
@@ -316,12 +317,9 @@ pub fn delete_worktree_internal(
 
     worktree.prune(Some(&mut prune_opts))?;
 
-    // Delete branch if requested
-    if let Some(branch_name) = branch_to_delete
-        && let Ok(mut branch) = repo.find_branch(&branch_name, git2::BranchType::Local) {
-            // Silent fail is OK, branch might not be merged or might be checked out elsewhere
-            let _ = branch.delete();
-        }
+    if let Some(mut branch) = branch_to_delete {
+        branch.delete()?;
+    }
 
     Ok(())
 }
@@ -496,5 +494,21 @@ mod tests {
         // Retrying in the right place works, even next to a stray entry.
         std::fs::create_dir_all(repo.path().join("worktrees/stray")).unwrap();
         create_worktree_internal(dir.path(), options(&path, Some("new"), true)).unwrap();
+    }
+
+    #[test]
+    fn deleting_a_worktree_never_drops_unmerged_commits() {
+        let (dir, repo) = init_repo();
+        let other = tempfile::TempDir::new().unwrap();
+        let path = other.path().join("wt");
+        create_worktree_internal(dir.path(), options(&path, Some("topic"), true)).unwrap();
+        let wt = git2::Repository::open(&path).unwrap();
+        commit_file(&wt, "work.txt", "w\n", "only here");
+
+        let err = delete_worktree_internal(dir.path(), "wt", true, true).unwrap_err();
+
+        assert!(matches!(err, GitError::BranchNotMerged(b) if b == "topic"));
+        assert!(path.exists());
+        assert!(repo.find_branch("topic", git2::BranchType::Local).is_ok());
     }
 }

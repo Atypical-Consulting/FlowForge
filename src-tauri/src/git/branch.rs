@@ -406,19 +406,31 @@ fn delete_local_branch(
     }
 
     if !force {
-        let tip = branch.get().peel_to_commit()?.id();
-        let merged = match repo.head() {
-            Ok(head) => is_merged_into(repo, head.peel_to_commit()?.id(), tip)?,
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => false,
-            Err(e) => return Err(e.into()),
-        };
-        if !merged {
-            return Err(GitError::BranchNotMerged(name.to_string()));
-        }
+        ensure_merged(repo, &branch, name)?;
     }
 
     branch.delete()?;
     Ok(())
+}
+
+/// Fail with [`GitError::BranchNotMerged`] if deleting `branch` could lose
+/// commits, i.e. HEAD does not contain them all.
+pub(crate) fn ensure_merged(
+    repo: &git2::Repository,
+    branch: &git2::Branch<'_>,
+    name: &str,
+) -> Result<(), GitError> {
+    let tip = branch.get().peel_to_commit()?.id();
+    let merged = match repo.head() {
+        Ok(head) => is_merged_into(repo, head.peel_to_commit()?.id(), tip)?,
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => false,
+        Err(e) => return Err(e.into()),
+    };
+    if merged {
+        Ok(())
+    } else {
+        Err(GitError::BranchNotMerged(name.to_string()))
+    }
 }
 
 /// Delete a local branch.
