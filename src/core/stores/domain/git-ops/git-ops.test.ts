@@ -591,6 +591,25 @@ describe("useGitOpsStore", () => {
       expect(state.topologyHasMore).toBe(true);
     });
 
+    it("a failed refresh keeps the commits already shown", async () => {
+      mockCommands.getCommitGraph.mockResolvedValueOnce(
+        ok({ nodes: makeNodes(3, "c"), edges: [] }),
+      );
+      await useGitOpsStore.getState().loadGraph();
+      mockCommands.getCommitGraph.mockResolvedValueOnce(
+        err({ type: "Internal", message: "disk gone" }),
+      );
+
+      await useGitOpsStore.getState().loadGraph();
+
+      const state = useGitOpsStore.getState();
+      expect(state.topologyError).toBeNull();
+      expect(state.nodes).toHaveLength(3);
+      expect(useToastStore.getState().toasts.at(-1)?.message).toBe(
+        "Could not refresh the graph: disk gone",
+      );
+    });
+
     it("a failed 'Load More' keeps the commits already shown", async () => {
       mockCommands.getCommitGraph.mockResolvedValueOnce(
         ok({ nodes: makeNodes(100, "c"), edges: [] }),

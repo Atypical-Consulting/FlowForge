@@ -50,6 +50,15 @@ export const createTopologySlice: StateCreator<
   topologyCurrentOffset: 0,
 
   loadGraph: async () => {
+    // `topologyError` replaces the whole graph: only for want of a better one.
+    const fail = (message: string) => {
+      const hasGraph = get().nodes.length > 0;
+      set({
+        topologyError: hasGraph ? null : message,
+        topologyIsLoading: false,
+      });
+      if (hasGraph) toast.error(`Could not refresh the graph: ${message}`);
+    };
     // A fresh full load supersedes any in-flight load (including loadMore).
     const myToken = ++topologyLoadToken;
     set(
@@ -88,14 +97,11 @@ export const createTopologySlice: StateCreator<
           "gitOps:topology/loadOk",
         );
       } else {
-        set({
-          topologyError: getErrorMessage(result.error),
-          topologyIsLoading: false,
-        });
+        fail(getErrorMessage(result.error));
       }
     } catch (e) {
       if (myToken !== topologyLoadToken) return;
-      set({ topologyError: String(e), topologyIsLoading: false });
+      fail(String(e));
     }
   },
 

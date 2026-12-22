@@ -5,6 +5,7 @@ import { Virtuoso } from "react-virtuoso";
 import { useContextMenuRegistry } from "@/framework/extension-system/contextMenuRegistry";
 import { cn } from "@/framework/lib/utils";
 import { type CommitSummary, commands } from "../../../bindings";
+import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
 import { EmptyState } from "../../../core/components/ui/EmptyState";
 import { Skeleton } from "../../../core/components/ui/Skeleton";
 import { getErrorMessage } from "../../../core/lib/errors";
@@ -67,7 +68,12 @@ export function CommitHistory({
   const allCommits = isSearching
     ? (searchQueryResult.data ?? [])
     : (historyQuery.data?.pages.flat() ?? []);
-  const error = isSearching ? searchQueryResult.error : historyQuery.error;
+  const { error, refetch } = isSearching ? searchQueryResult : historyQuery;
+  // After a failed page, only that page is missing; otherwise read it all again
+  const retry = () =>
+    void (!isSearching && historyQuery.isFetchNextPageError
+      ? historyQuery.fetchNextPage()
+      : refetch());
 
   // Start from the contributor selected in the insights dashboard (an email).
   useEffect(() => {
@@ -131,6 +137,15 @@ export function CommitHistory({
         />
       </div>
 
+      {error && allCommits.length > 0 && (
+        <div role="alert" className="px-3 py-1.5 text-xs text-ctp-red">
+          Failed to load history: {error.message}{" "}
+          <button type="button" onClick={retry} className="underline">
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Results */}
       <div className="flex-1 min-h-0">
         {isLoading ? (
@@ -148,10 +163,12 @@ export function CommitHistory({
               </div>
             ))}
           </div>
-        ) : error ? (
-          <div className="flex items-center justify-center h-full text-ctp-red text-sm">
-            Failed to load history: {error.message}
-          </div>
+        ) : error && allCommits.length === 0 ? (
+          <BladeContentError
+            message="Failed to load history"
+            detail={error.message}
+            onRetry={retry}
+          />
         ) : commits.length === 0 ? (
           <div className="flex items-center justify-center h-full">
             <EmptyState
