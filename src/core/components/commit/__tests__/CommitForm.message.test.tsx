@@ -65,6 +65,17 @@ describe("CommitForm message", () => {
     renderForm();
   });
 
+  it("goes back to the message once committed from the button", async () => {
+    mocks.createCommit.mockResolvedValue({ status: "ok", data: "abc" });
+    type("first");
+    const button = screen.getByRole("button", { name: "Commit" });
+    await waitFor(() => expect(button).toBeEnabled());
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(box()).toHaveValue(""));
+    expect(box()).toHaveFocus();
+  });
+
   it("keeps text typed while the commit was still running", async () => {
     let finish = (_: unknown) => {};
     mocks.createCommit.mockReturnValue(

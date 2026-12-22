@@ -1,4 +1,9 @@
-import type { commands, GitError, SyncResult } from "../../../bindings";
+import type {
+  commands,
+  GitError,
+  SyncProgress,
+  SyncResult,
+} from "../../../bindings";
 import { getErrorMessage } from "../../../core/lib/errors";
 
 export type SyncOperation = "push" | "pull" | "fetch";
@@ -19,6 +24,21 @@ const OPERATION_LABEL: Record<SyncOperation, string> = {
   pull: "Pull",
   fetch: "Fetch",
 };
+
+const PHASE = {
+  counting: "Counting",
+  compressing: "Compressing",
+  transferring: "Transferring",
+  resolving: "Unpacking",
+};
+
+/** "Transferring 42%", or null for an event without an amount. */
+export function describeProgress(progress: SyncProgress): string | null {
+  if (!("total" in progress.data) || !progress.data.total) return null;
+  const { current, total } = progress.data;
+  const phase = PHASE[progress.event as keyof typeof PHASE];
+  return `${phase} ${Math.floor((current / total) * 100)}%`;
+}
 
 function plural(count: number, noun: string, pluralNoun = `${noun}s`): string {
   return `${count} ${count === 1 ? noun : pluralNoun}`;

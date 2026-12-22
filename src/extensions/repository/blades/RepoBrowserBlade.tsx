@@ -192,7 +192,7 @@ const FileRow = forwardRef<HTMLButtonElement, FileRowProps>(function FileRow(
       className={`
           w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-sm
           hover:bg-ctp-surface0/50 transition-colors
-          focus:bg-ctp-surface0/50 focus:outline-none focus:ring-1 focus:ring-ctp-blue/50 focus:ring-inset
+          focus:bg-ctp-surface0/50 focus:outline-none focus:ring-1 focus:ring-ctp-blue focus:ring-inset
           ${isOpen ? "bg-ctp-blue/20" : isFocused ? "bg-ctp-surface0/30" : ""}
         `}
     >

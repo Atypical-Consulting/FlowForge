@@ -162,15 +162,14 @@ export function BranchList({
     if (store.isBranchPinned(repoPath, branchName)) {
       await store.unpinBranch(repoPath, branchName);
     } else {
-      await store.pinBranch(repoPath, branchName);
-      // The store caps the number of pins and drops the extra one.
-      if (
-        !useBranchMetadataStore.getState().isBranchPinned(repoPath, branchName)
-      ) {
-        toast.warning(
-          `Could not pin ${branchName}: the pin limit is reached. Unpin another branch first.`,
-        );
+      // The pins are limited, and nobody can unpin a branch that is gone.
+      const names = new Set(
+        useBranchStore.getState().branchAllList.map((b) => b.name),
+      );
+      for (const pinned of store.metaPinnedBranches[repoPath] ?? []) {
+        if (!names.has(pinned)) await store.unpinBranch(repoPath, pinned);
       }
+      await store.pinBranch(repoPath, branchName);
     }
   };
 

@@ -647,14 +647,33 @@ pub async fn get_file_base64(
         .await
         .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
 
-    let abs_path = resolve_within_repo(&repo_path, &file_path)?;
-    let data = tokio::fs::read(&abs_path)
-        .await
-        .map_err(|e| GitError::OperationFailed(format!("Failed to read file: {}", e)))?;
+    read_file_base64(&repo_path, &file_path).await
+}
 
-    let mime = mime_from_extension(&file_path);
+async fn read_file_base64(repo_path: &Path, file_path: &str) -> Result<String, GitError> {
+    let abs_path = resolve_within_repo(repo_path, file_path)?;
+    let failed = |e| GitError::OperationFailed(format!("Failed to read file: {}", e));
+    let size = tokio::fs::metadata(&abs_path).await.map_err(failed)?.len();
+    refuse_too_large(size)?;
+    let data = tokio::fs::read(&abs_path).await.map_err(failed)?;
+
+    let mime = mime_from_extension(file_path);
     let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
     Ok(format!("data:{};base64,{}", mime, b64))
+}
+
+const MB: u64 = 1024 * 1024;
+/// Largest file that travels to the window as text; larger ones froze it.
+const MAX_BASE64_MB: u64 = 50;
+
+fn refuse_too_large(size: u64) -> Result<(), GitError> {
+    if size <= MAX_BASE64_MB * MB {
+        return Ok(());
+    }
+    Err(GitError::OperationFailed(format!(
+        "This file is too large to show ({} MB, the limit is {MAX_BASE64_MB} MB)",
+        size.div_ceil(MB)
+    )))
 }
 
 /// Get a file's binary content as a base64 data URI from a specific commit.
@@ -682,6 +701,7 @@ pub async fn get_commit_file_base64(
         let entry = tree
             .get_path(Path::new(&file_path))
             .map_err(|_| GitError::NotFound(format!("File not found in commit: {}", file_path)))?;
+        refuse_too_large(repo.odb()?.read_header(entry.id())?.0 as u64)?;
         let blob = repo.find_blob(entry.id())?;
 
         let mime = mime_from_extension(&file_path);
@@ -990,6 +1010,19 @@ mod tests {
 
         let diff = commit_file_diff(&repo, &oid, "added.txt".into(), 3).unwrap();
         assert_eq!((diff.old_content.as_str(), diff.hunks.len()), ("", 1));
+    }
+
+    #[tokio::test]
+    async fn a_file_too_large_to_show_is_refused_without_reading_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = std::fs::File::create(dir.path().join("huge.png")).unwrap();
+        file.set_len(900 * MB).unwrap();
+        let error = read_file_base64(dir.path(), "huge.png").await.unwrap_err();
+        assert!(error.to_string().contains("900 MB, the limit is 50 MB"));
+
+        std::fs::write(dir.path().join("ok.png"), "x").unwrap();
+        let ok = read_file_base64(dir.path(), "ok.png").await.unwrap();
+        assert_eq!(ok, "data:image/png;base64,eA==");
     }
 
     #[test]

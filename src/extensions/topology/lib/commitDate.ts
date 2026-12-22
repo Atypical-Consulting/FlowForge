@@ -5,6 +5,11 @@ const full = new Intl.DateTimeFormat(undefined, {
   timeStyle: "medium",
 });
 
+/** Beyond it, dates cannot be written, and trying throws. Git allows them. */
+const LAST_DATE_MS = 8.64e15;
+const isWritable = (timestampMs: number) =>
+  Math.abs(timestampMs) <= LAST_DATE_MS;
+
 /** "5m ago" in the last week, otherwise the date. */
 export function shortDate(timestampMs: number, now = Date.now()): string {
   const minutes = Math.floor((now - timestampMs) / 60_000);
@@ -15,8 +20,8 @@ export function shortDate(timestampMs: number, now = Date.now()): string {
     if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`;
     if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / 1440)}d ago`;
   }
-  return day.format(timestampMs);
+  return isWritable(timestampMs) ? day.format(timestampMs) : "Invalid date";
 }
 
 export const fullDate = (timestampMs: number): string =>
-  full.format(timestampMs);
+  isWritable(timestampMs) ? full.format(timestampMs) : "Invalid date";

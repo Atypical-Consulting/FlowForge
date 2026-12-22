@@ -125,7 +125,10 @@ export function MergeDialog({
         </DialogHeader>
 
         {result.success && !result.hasConflicts && (
-          <div className="flex items-center gap-2 text-ctp-green mb-4">
+          <div
+            role="status"
+            className="flex items-center gap-2 text-ctp-green mb-4"
+          >
             <Check className="w-5 h-5" />
             <span>
               {result.fastForwarded ? "Fast-forwarded" : "Merged"} successfully
@@ -136,7 +139,10 @@ export function MergeDialog({
 
         {result.hasConflicts && (
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-ctp-yellow">
+            <div
+              role="alert"
+              className="flex items-center gap-2 text-ctp-yellow"
+            >
               <AlertTriangle className="w-5 h-5" />
               <span>Merge conflicts detected</span>
             </div>

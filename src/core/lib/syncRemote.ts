@@ -3,6 +3,7 @@ import { gitHookBus } from "@/core/services/gitHookBus";
 import { toast } from "@/framework/stores/toast";
 import { commands, type SyncProgress } from "../../bindings";
 import {
+  describeProgress,
   describeSyncResult,
   formatSyncException,
   type SyncOperation,
@@ -44,7 +45,22 @@ export const getRunningSync = () => running;
 /** Mirrored in the store, whose changes make the toolbar look again. */
 function setRunning(operation: SyncOperation | null) {
   running = operation;
-  useGitOpsStore.setState({ syncOperation: operation });
+  useGitOpsStore.setState({ syncOperation: operation, syncProgress: null });
+}
+
+/** Nothing is said of a transfer that is over before one could read it. */
+const PROGRESS_DELAY = 1000;
+
+/** Tells the toolbar how far the running operation is. */
+function progressChannel(): Channel<SyncProgress> {
+  const start = Date.now();
+  const channel = new Channel<SyncProgress>();
+  channel.onmessage = (progress) => {
+    const syncProgress = describeProgress(progress);
+    if (running && syncProgress && Date.now() - start > PROGRESS_DELAY)
+      useGitOpsStore.setState({ syncProgress });
+  };
+  return channel;
 }
 
 /**
@@ -67,7 +83,7 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     const remote = await getSyncRemote(operation);
     // The backend acts on the repository open now, not on the one asked for.
     if (!isSameRepository()) return false;
-    const result = await run(remote, new Channel<SyncProgress>());
+    const result = await run(remote, progressChannel());
     const outcome = describeSyncResult(operation, result, remote);
     if (!outcome.ok) {
       toast.error(outcome.message);

@@ -27,6 +27,7 @@ import { BladeContentError } from "../../../core/blades/_shared/BladeContentErro
 import { EmptyState } from "../../../core/components/ui/EmptyState";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useCommitGraph } from "../../../core/hooks/useCommitGraph";
+import { useMinute } from "../../../core/hooks/useMinute";
 import { classifyBranch } from "../../../core/lib/branchClassifier";
 import { getErrorMessage } from "../../../core/lib/errors";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
@@ -49,6 +50,7 @@ import {
   ROW_HEIGHT,
   usualLaneCount,
 } from "../lib/columns";
+import { shortDate } from "../lib/commitDate";
 import {
   DEVELOP_COLOR,
   type GraphLayout,
@@ -90,6 +92,7 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
   );
   const updateSetting = usePreferencesStore((s) => s.updateSetting);
   useCommitGraph(scope);
+  useMinute();
 
   const loaded = useGitOpsStore((s) => s.graphCommits);
   const heads = useGitOpsStore((s) => s.graphHeads);
@@ -364,6 +367,8 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
     return row ? Number(row.dataset.index) : -1;
   };
 
+  const pressed = useRef<{ oid?: string; y: number }>({ y: 0 });
+
   const [dialog, setDialog] = useState<{
     kind: "branch" | "tag";
     target: CommitSummary;
@@ -460,7 +465,7 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
             onChange={(e) =>
               updateSetting("history", "scope", e.target.value as GraphScope)
             }
-            className="h-8.5 cursor-pointer rounded border border-ctp-surface1 bg-ctp-surface0 px-2 text-sm text-ctp-text focus:border-ctp-blue focus:outline-none focus:ring-1 focus:ring-ctp-blue/50"
+            className="h-8.5 cursor-pointer rounded border border-ctp-surface1 bg-ctp-surface0 px-2 text-sm text-ctp-text focus:border-ctp-blue focus:outline-none focus:ring-1 focus:ring-ctp-blue"
           >
             <option value="all">All branches</option>
             <option value="head">Current branch</option>
@@ -519,7 +524,8 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
             1 + lead + (isFiltered ? commits.length : (heads?.total ?? 0))
           }
           aria-activedescendant={
-            selectedIndex < 0
+            // Scrolled out of view, the row is not there to point at
+            selectedIndex < start || selectedIndex >= end
               ? undefined
               : selectedIndex < lead
                 ? UNCOMMITTED
@@ -549,8 +555,17 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
               panRef.current.scrollLeft += e.deltaX;
           }}
           onKeyDown={onKeyDown}
+          onMouseDown={(e) => {
+            const at = rowAt(e.target) - lead;
+            pressed.current = { oid: commits[at]?.oid, y: e.clientY };
+          }}
           onClick={(e) => {
-            const index = rowAt(e.target);
+            let index = rowAt(e.target);
+            // A new commit may push the rows down before the button is
+            // released, and the click then lands on what holds the rows.
+            const { oid, y } = pressed.current;
+            if (index < 0 && oid && Math.abs(e.clientY - y) < 5)
+              index = commits.findIndex((c) => c.oid === oid) + lead;
             if (index < 0) return;
             select(index);
             open(index);
@@ -650,6 +665,7 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
                     <CommitRow
                       key={commit.oid}
                       commit={commit}
+                      date={shortDate(commit.timestampMs)}
                       index={at + lead}
                       graphRow={hasGraph ? layout.rows[at] : undefined}
                       graphColors={layout.colors}

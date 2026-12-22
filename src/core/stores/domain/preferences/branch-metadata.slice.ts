@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
 import {
   isString,
   listsOf,
@@ -60,13 +61,7 @@ export const createBranchMetadataSlice: StateCreator<
       [repoPath]: [...existing, branchName],
     };
     set({ metaPinnedBranches: updated }, false, "preferences:meta/pinBranch");
-    try {
-      const store = await getStore();
-      await store.set("branch-pinned", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist pinned branches:", e);
-    }
+    await savePreference("branch-pinned", updated);
   },
 
   unpinBranch: async (repoPath: string, branchName: string) => {
@@ -77,13 +72,7 @@ export const createBranchMetadataSlice: StateCreator<
       [repoPath]: existing.filter((b) => b !== branchName),
     };
     set({ metaPinnedBranches: updated }, false, "preferences:meta/unpinBranch");
-    try {
-      const store = await getStore();
-      await store.set("branch-pinned", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist pinned branches:", e);
-    }
+    await savePreference("branch-pinned", updated);
   },
 
   isBranchPinned: (repoPath: string, branchName: string) => {
@@ -104,13 +93,7 @@ export const createBranchMetadataSlice: StateCreator<
       [repoPath]: [entry, ...filtered].slice(0, MAX_RECENT),
     };
     set({ metaRecentBranches: updated }, false, "preferences:meta/recordVisit");
-    try {
-      const store = await getStore();
-      await store.set("branch-recent", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist recent branches:", e);
-    }
+    await savePreference("branch-recent", updated);
   },
 
   getMetaRecentBranches: (repoPath: string) => {
@@ -125,13 +108,7 @@ export const createBranchMetadataSlice: StateCreator<
       false,
       "preferences:meta/setScopePreference",
     );
-    try {
-      const store = await getStore();
-      await store.set("branch-scope", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist scope preference:", e);
-    }
+    await savePreference("branch-scope", updated);
   },
 
   getMetaScopePreference: (repoPath: string) => {

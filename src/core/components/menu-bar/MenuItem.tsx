@@ -3,6 +3,7 @@ import { formatShortcut } from "../../hooks/useKeyboardShortcuts";
 import { cn } from "../../lib/utils";
 
 interface MenuItemProps {
+  id?: string;
   label: string;
   icon?: LucideIcon;
   shortcut?: string;
@@ -13,6 +14,7 @@ interface MenuItemProps {
 }
 
 export function MenuItem({
+  id,
   label,
   icon: Icon,
   shortcut,
@@ -24,6 +26,7 @@ export function MenuItem({
   return (
     <button
       type="button"
+      id={id}
       role="menuitem"
       aria-disabled={disabled || undefined}
       tabIndex={-1}

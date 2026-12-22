@@ -70,7 +70,7 @@ export function ExtensionCard({ extension, onUninstall }: ExtensionCardProps) {
           </span>
           <span className="text-xs text-ctp-overlay0">{extension.version}</span>
           {isBuiltIn && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-subtext0 font-medium">
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text font-medium">
               Built-in
             </span>
           )}

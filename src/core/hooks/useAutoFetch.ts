@@ -7,6 +7,18 @@ import { getRunningSync, getSyncRemote } from "../lib/syncRemote";
 import { useGitOpsStore } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
 
+/** Resolves to why it failed, if it did. */
+async function fetchInBackground(): Promise<string | null> {
+  const remotes = await commands.getRemotes();
+  // Nothing to fetch from is not a failure.
+  if (remotes.status === "ok" && remotes.data.length === 0) return null;
+  const result = await commands.fetchFromRemote(
+    await getSyncRemote(),
+    new Channel<SyncProgress>(),
+  );
+  return result.status === "error" ? getErrorMessage(result.error) : null;
+}
+
 /**
  * Fetch the open repository at the interval chosen in the Git settings. The
  * file watcher picks up the refs that moved. A failure is announced once, not
@@ -25,14 +37,7 @@ export function useAutoFetch() {
     const timer = setInterval(async () => {
       if (isFetching || getRunningSync()) return;
       isFetching = true;
-      const error = await getSyncRemote()
-        .then((remote) =>
-          commands.fetchFromRemote(remote, new Channel<SyncProgress>()),
-        )
-        .then(
-          (r) => (r.status === "error" ? getErrorMessage(r.error) : null),
-          String,
-        );
+      const error = await fetchInBackground().catch(String);
       isFetching = false;
       if (error && !hasFailed) toast.warning(`Auto-fetch failed: ${error}`);
       hasFailed = !!error;

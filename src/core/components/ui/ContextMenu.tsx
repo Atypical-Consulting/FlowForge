@@ -26,10 +26,15 @@ export function clampMenuPosition(
   };
 }
 
+function focus(element: Element | null) {
+  if (element instanceof HTMLElement) element.focus();
+}
+
 export function ContextMenuPortal() {
   const activeMenu = useContextMenuRegistry((s) => s.activeMenu);
   const hideMenu = useContextMenuRegistry((s) => s.hideMenu);
   const menuRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<Element | null>(null);
   const [measured, setMeasured] = useState<{
     width: number;
     height: number;
@@ -90,19 +95,17 @@ export function ContextMenuPortal() {
       setMeasured({ width: offsetWidth, height: offsetHeight });
     }
     const menu = menuRef.current;
-    const previouslyFocused = document.activeElement;
+    openerRef.current = document.activeElement;
     const firstItem =
       menuRef.current.querySelector<HTMLButtonElement>('[role="menuitem"]');
     firstItem?.focus();
     return () => {
       // Only if nothing else took the focus, e.g. a dialog the item opened
       if (
-        previouslyFocused instanceof HTMLElement &&
-        (document.activeElement === document.body ||
-          menu.contains(document.activeElement))
-      ) {
-        previouslyFocused.focus();
-      }
+        document.activeElement === document.body ||
+        menu.contains(document.activeElement)
+      )
+        focus(openerRef.current);
     };
   }, [activeMenu]);
 
@@ -161,6 +164,9 @@ export function ContextMenuPortal() {
                 type="button"
                 className="w-full flex items-center gap-2 px-3 py-1.5 text-sm text-ctp-text hover:bg-ctp-surface0 transition-colors text-left"
                 onClick={() => {
+                  // First: a dialog gives the focus back to what had it when
+                  // it opened, and this item is about to go.
+                  focus(openerRef.current);
                   item.execute(activeMenu.context);
                   hideMenu();
                 }}

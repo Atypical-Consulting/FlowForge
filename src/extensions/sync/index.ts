@@ -21,6 +21,8 @@ import {
 } from "../../core/stores/domain/git-ops";
 import { pinRepository } from "../../core/stores/domain/git-ops/trackRepository";
 
+import type { SyncOperation } from "./lib/syncMessages";
+
 const whenRepoOpen = isRepositoryOpen;
 
 const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
@@ -51,6 +53,16 @@ function pushStatus(): ToolbarActionStatus {
     highlight: true,
   };
 }
+
+/** What a sync button says: how far it is while it runs, else its usual text. */
+const statusOf =
+  (operation: SyncOperation, idle: () => ToolbarActionStatus) =>
+  (): ToolbarActionStatus => {
+    const { syncOperation, syncProgress } = useRepositoryStore.getState();
+    return syncOperation === operation && syncProgress
+      ? { label: syncProgress, highlight: true }
+      : idle();
+  };
 
 const canUndo = () =>
   isRepositoryOpen() && !!useRepositoryStore.getState().undoInfo?.canUndo;
@@ -171,7 +183,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     commandId: "ext:sync:push",
     when: whenRepoOpen,
     isLoading: () => getRunningSync() === "push",
-    status: pushStatus,
+    status: statusOf("push", pushStatus),
     execute: async () => void (await runSync("push")),
   });
 
@@ -184,7 +196,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     commandId: "ext:sync:pull",
     when: whenRepoOpen,
     isLoading: () => getRunningSync() === "pull",
-    status: pullStatus,
+    status: statusOf("pull", pullStatus),
     execute: async () => void (await runSync("pull")),
   });
 
@@ -197,7 +209,10 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     commandId: "ext:sync:fetch",
     when: whenRepoOpen,
     isLoading: () => getRunningSync() === "fetch",
-    status: () => ({ label: "Fetch", tooltip: "Fetch from the remote" }),
+    status: statusOf("fetch", () => ({
+      label: "Fetch",
+      tooltip: "Fetch from the remote",
+    })),
     execute: async () => void (await runSync("fetch")),
   });
 

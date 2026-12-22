@@ -10,7 +10,7 @@ import {
   ROW_HEIGHT,
   usualLaneCount,
 } from "../lib/columns";
-import { shortDate } from "../lib/commitDate";
+import { fullDate, shortDate } from "../lib/commitDate";
 import { layoutGraph } from "../lib/graphLayout";
 import { describeLabel, labelsByCommit } from "../lib/refLabels";
 
@@ -50,6 +50,12 @@ it("writes recent dates as an age, and the others in full", () => {
   expect(shortDate(now - 6 * 1440 * minute, now)).toBe("6d ago");
   expect(shortDate(now - 8 * 1440 * minute, now)).toContain("2026");
   expect(shortDate(now + 1440 * minute, now)).toContain("2026");
+});
+
+it("survives a date that cannot be written", () => {
+  // Microseconds taken for seconds
+  expect(shortDate(1.7e18)).toBe("Invalid date");
+  expect(fullDate(1.7e18)).toBe("Invalid date");
 });
 
 describe("labelsByCommit", () => {

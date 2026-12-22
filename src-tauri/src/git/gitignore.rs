@@ -322,7 +322,7 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
             });
         }
 
-        // Check for C# projects (*.csproj, *.sln) and Swift projects (*.xcodeproj, Package.swift)
+        // Check for C# projects (*.csproj, *.sln, *.slnx) and Swift projects (*.xcodeproj, Package.swift)
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name();
@@ -330,7 +330,9 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
 
                 let known = |kind: &str| types.iter().any(|t| t.project_type == kind);
 
-                if (name_str.ends_with(".csproj") || name_str.ends_with(".sln"))
+                if [".csproj", ".sln", ".slnx"]
+                    .iter()
+                    .any(|end| name_str.ends_with(end))
                     && !known("C# / .NET")
                 {
                     types.push(DetectedProject {
@@ -480,6 +482,14 @@ mod tests {
         let mut types: Vec<_> = detected.detected_types.into_iter().map(|d| d.project_type).collect();
         types.sort();
         assert_eq!(types, ["C# / .NET", "Python", "Swift / Xcode"]);
+    }
+
+    #[tokio::test]
+    async fn the_new_solution_format_is_dotnet() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("App.slnx"), "").unwrap();
+        let detected = detect_project_type(dir.path().display().to_string()).await.unwrap();
+        assert_eq!(detected.detected_types[0].project_type, "C# / .NET");
     }
 
     #[test]

@@ -101,7 +101,7 @@ export function ToolbarSettings() {
                       type="checkbox"
                       checked={isVisible}
                       onChange={() => toggleAction(action.id)}
-                      className="w-4 h-4 rounded border-ctp-surface1 bg-ctp-surface0 text-ctp-blue focus:ring-ctp-blue/50 focus:ring-offset-0"
+                      className="w-4 h-4 rounded border-ctp-surface1 bg-ctp-surface0 text-ctp-blue focus:ring-ctp-blue focus:ring-offset-0"
                     />
                     <Icon className="w-4 h-4 text-ctp-subtext1 shrink-0" />
                     <span className="text-sm text-ctp-text flex-1">

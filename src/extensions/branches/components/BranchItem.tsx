@@ -33,7 +33,7 @@ function AheadBehindBadge({ branch }: { branch: EnrichedBranch }) {
       {counts.ahead > 0 && (
         <span
           className="text-ctp-green"
-          title={`${counts.ahead} commit(s) ahead of upstream`}
+          title={`${counts.ahead} ${counts.ahead === 1 ? "commit" : "commits"} ahead of upstream`}
         >
           ↑{counts.ahead}
         </span>
@@ -41,7 +41,7 @@ function AheadBehindBadge({ branch }: { branch: EnrichedBranch }) {
       {counts.behind > 0 && (
         <span
           className="text-ctp-blue"
-          title={`${counts.behind} commit(s) behind upstream`}
+          title={`${counts.behind} ${counts.behind === 1 ? "commit" : "commits"} behind upstream`}
         >
           ↓{counts.behind}
         </span>
@@ -161,7 +161,11 @@ export function BranchItem({
         <TypeIcon type={branch.branchType} />
         <BranchName name={branch.name} className="text-sm font-medium" />
         {branch.isHead && (
-          <Check className="w-3.5 h-3.5 shrink-0 text-ctp-green" />
+          <Check
+            role="img"
+            aria-label="Current branch"
+            className="w-3.5 h-3.5 shrink-0 text-ctp-green"
+          />
         )}
         {branch.isMerged && isDisposable && (
           <span

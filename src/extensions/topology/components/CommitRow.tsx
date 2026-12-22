@@ -5,7 +5,7 @@ import { cn } from "@/framework/lib/utils";
 import type { CommitSummary } from "../../../bindings";
 import { GravatarAvatar } from "../../git-insights/components/GravatarAvatar";
 import type { ColumnWidths } from "../lib/columns";
-import { fullDate, shortDate } from "../lib/commitDate";
+import { fullDate } from "../lib/commitDate";
 import type { GraphRow } from "../lib/graphLayout";
 import type { RefLabel } from "../lib/refLabels";
 import { GraphCell } from "./GraphCell";
@@ -17,6 +17,8 @@ const NEUTRAL = "var(--catppuccin-color-overlay1)";
 
 interface CommitRowProps {
   commit: CommitSummary;
+  /** Its date as shown, which changes with time for the latest. */
+  date: string;
   /** Place in the table, the uncommitted changes included. */
   index: number;
   /** Absent while the graph is hidden. */
@@ -44,6 +46,7 @@ export const rowClass = (isSelected: boolean) =>
 
 export const CommitRow = memo(function CommitRow({
   commit,
+  date,
   index,
   graphRow,
   graphColors,
@@ -126,7 +129,7 @@ export const CommitRow = memo(function CommitRow({
           title={fullDate(commit.timestampMs)}
           className="truncate px-2 text-xs tabular-nums text-ctp-subtext0"
         >
-          {shortDate(commit.timestampMs)}
+          {date}
         </div>
       )}
       {widths.hash !== undefined && (

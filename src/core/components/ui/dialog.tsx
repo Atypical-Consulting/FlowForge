@@ -198,11 +198,17 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
       };
     }, [open]);
 
-    // Detect whether a DialogDescription is present for aria-describedby.
+    // The content may be replaced while open (a question, then its outcome):
+    // the description can go, and so can the button that had the focus.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: children is the trigger
     React.useEffect(() => {
       if (!open) return;
       setHasDescription(Boolean(document.getElementById(descriptionId)));
-    }, [open, descriptionId]);
+      const node = contentRef.current;
+      if (isTopMost(node) && document.activeElement === document.body) {
+        getInitialFocusTarget(node as HTMLElement).focus();
+      }
+    }, [open, descriptionId, children]);
 
     // Escape closes (capture phase so global hotkeys such as "pop blade"
     // do not also fire while a modal is open).

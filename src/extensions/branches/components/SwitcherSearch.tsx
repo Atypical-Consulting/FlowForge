@@ -6,6 +6,9 @@ interface SwitcherSearchProps {
   onChange: (value: string) => void;
   placeholder?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
+  /** The list it filters, and the row the arrow keys are on. */
+  listId: string;
+  activeId?: string;
 }
 
 export function SwitcherSearch({
@@ -13,6 +16,8 @@ export function SwitcherSearch({
   onChange,
   placeholder = "Filter branches...",
   inputRef,
+  listId,
+  activeId,
 }: SwitcherSearchProps) {
   return (
     <div className="relative border-b border-ctp-surface1">
@@ -20,6 +25,12 @@ export function SwitcherSearch({
       <input
         ref={inputRef}
         type="text"
+        role="combobox"
+        aria-expanded={true}
+        aria-autocomplete="list"
+        aria-controls={listId}
+        aria-activedescendant={activeId}
+        aria-label={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}

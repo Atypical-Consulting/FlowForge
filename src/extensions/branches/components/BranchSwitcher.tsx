@@ -1,6 +1,13 @@
 import { ChevronDown, Circle, GitBranch } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "@/framework/lib/utils";
 import type { BranchInfo } from "../../../bindings";
 import {
@@ -34,6 +41,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [searchQuery, setSearchQuery] = useState("");
   const [includeRemote, setIncludeRemote] = useState(false);
@@ -227,14 +235,18 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
             animate="show"
             exit="exit"
             className="absolute top-full left-0 z-40 mt-1 w-full min-w-[320px] max-w-100 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-lg"
-            role="listbox"
-            aria-label="Branch list"
             onKeyDown={handleKeyDown}
           >
             <SwitcherSearch
               value={searchQuery}
               onChange={handleSearch}
               inputRef={searchRef}
+              listId={listId}
+              activeId={
+                highlightedIndex >= 0
+                  ? `${listId}-${highlightedIndex}`
+                  : undefined
+              }
             />
 
             {/* Remote toggle */}
@@ -262,7 +274,12 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
               </button>
             </div>
 
-            <div className="max-h-95 overflow-y-auto p-1">
+            <div
+              id={listId}
+              role="listbox"
+              aria-label="Branch list"
+              className="max-h-95 overflow-y-auto p-1"
+            >
               {/* Recent branches section */}
               {recentBranches.length > 0 && (
                 <div>
@@ -272,6 +289,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
                   {recentBranches.map((branch, idx) => (
                     <BranchSwitcherItem
                       key={`recent-${branch.name}`}
+                      id={`${listId}-${idx}`}
                       branch={branch}
                       isCurrent={branch.name === currentBranch}
                       isHighlighted={highlightedIndex === idx}
@@ -289,6 +307,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
               {filteredBranches.map((branch, idx) => (
                 <BranchSwitcherItem
                   key={branch.name}
+                  id={`${listId}-${recentBranches.length + idx}`}
                   branch={branch}
                   isCurrent={branch.name === currentBranch}
                   isHighlighted={

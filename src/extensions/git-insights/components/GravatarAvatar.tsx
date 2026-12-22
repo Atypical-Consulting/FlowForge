@@ -44,7 +44,7 @@ export function GravatarAvatar({
 
   return (
     <span
-      className={`${sizeClass} relative flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full bg-ctp-surface1 font-medium text-ctp-subtext0 ${className}`}
+      className={`${sizeClass} relative flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full bg-ctp-surface1 font-medium text-ctp-text ${className}`}
       title={name}
       role="img"
       aria-label={`Avatar for ${name}`}

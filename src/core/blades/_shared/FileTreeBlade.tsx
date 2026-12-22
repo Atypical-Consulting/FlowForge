@@ -43,19 +43,19 @@ function buildTree(files: FileChanged[]): TreeNode {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const isFile = i === parts.length - 1;
+      // A commit may replace the file `a` by the folder `a`: keep both.
+      const key = isFile ? part : `${part}/`;
 
-      if (!current.children.has(part)) {
-        current.children.set(part, {
+      if (!current.children.has(key)) {
+        current.children.set(key, {
           name: part,
           path: parts.slice(0, i + 1).join("/"),
           children: new Map(),
           file: isFile ? file : undefined,
         });
-      } else if (isFile) {
-        current.children.get(part)!.file = file;
       }
 
-      current = current.children.get(part)!;
+      current = current.children.get(key)!;
     }
   }
 
@@ -93,13 +93,16 @@ function FileRow({
   file,
   onSelect,
   isSelected,
+  showFolder = false,
 }: {
   file: FileChanged;
+  showFolder?: boolean;
   onSelect: () => void;
   isSelected: boolean;
 }) {
   const statusInfo = getStatusInfo(file.status);
   const fileName = file.path.split("/").pop() || file.path;
+  const folder = showFolder && file.path.slice(0, -fileName.length - 1);
 
   return (
     <button
@@ -121,6 +124,9 @@ function FileRow({
       </span>
       <span className="text-ctp-subtext1 truncate flex-1" title={file.path}>
         {fileName}
+        {folder && (
+          <span className="ml-2 text-xs text-ctp-overlay0">{folder}</span>
+        )}
       </span>
       <StatsBar additions={file.additions} deletions={file.deletions} />
     </button>
@@ -233,6 +239,8 @@ export function FileTreeBlade({
         </span>
         <div className="flex items-center bg-ctp-surface0 rounded p-0.5">
           <button
+            type="button"
+            aria-pressed={viewMode === "flat"}
             onClick={() => setViewMode("flat")}
             className={cn(
               "p-1 rounded transition-colors",
@@ -245,6 +253,8 @@ export function FileTreeBlade({
             <List className="w-3.5 h-3.5" />
           </button>
           <button
+            type="button"
+            aria-pressed={viewMode === "tree"}
             onClick={() => setViewMode("tree")}
             className={cn(
               "p-1 rounded transition-colors",
@@ -268,7 +278,7 @@ export function FileTreeBlade({
             placeholder="Filter files..."
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
-            className="w-full pl-7 pr-2 py-1.5 text-xs bg-ctp-surface0/50 border border-ctp-surface1 rounded text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-1 focus:ring-ctp-blue/50"
+            className="w-full pl-7 pr-2 py-1.5 text-xs bg-ctp-surface0/50 border border-ctp-surface1 rounded text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-1 focus:ring-ctp-blue"
           />
         </div>
       </div>
@@ -281,6 +291,7 @@ export function FileTreeBlade({
               <FileRow
                 key={file.path}
                 file={file}
+                showFolder
                 onSelect={() => onSelectFile(file.path)}
                 isSelected={selectedFile === file.path}
               />

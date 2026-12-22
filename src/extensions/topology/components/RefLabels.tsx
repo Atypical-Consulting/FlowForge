@@ -30,7 +30,7 @@ function RefPill({ label, color }: { label: RefLabel; color: string }) {
         borderColor: isCurrent
           ? color
           : `color-mix(in srgb, ${color} 55%, transparent)`,
-        backgroundColor: `color-mix(in srgb, ${color} ${isCurrent ? 32 : 12}%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${color} ${isCurrent ? 18 : 12}%, transparent)`,
       }}
     >
       <Icon

@@ -47,7 +47,7 @@ export function AuthorFilter({
           "h-8.5 w-full min-w-0 px-2 text-sm",
           "bg-ctp-surface0 border border-ctp-surface1 rounded",
           "text-ctp-text",
-          "focus:outline-none focus:border-ctp-blue focus:ring-1 focus:ring-ctp-blue/50",
+          "focus:outline-none focus:border-ctp-blue focus:ring-1 focus:ring-ctp-blue",
           "cursor-pointer",
         )}
       >

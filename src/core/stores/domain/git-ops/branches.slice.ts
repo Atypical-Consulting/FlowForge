@@ -23,6 +23,8 @@ export interface BranchSlice {
   branchSyncs: Partial<Record<string, AheadBehind>>;
   /** The running push, pull or fetch, if any. Set by `runSync` only. */
   syncOperation: SyncOperation | null;
+  /** How far it is, once it takes some time: "Receiving 42%". */
+  syncProgress: string | null;
   /**
    * Last error of any branch operation, shown as the branch panel banner.
    * Reset whenever a list reload starts.
@@ -99,6 +101,7 @@ export const createBranchSlice: StateCreator<
     branchSync: null,
     branchSyncs: {},
     syncOperation: null,
+    syncProgress: null,
     branchError: null,
     branchMutationError: null,
 
