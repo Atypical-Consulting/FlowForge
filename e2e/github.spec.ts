@@ -258,6 +258,8 @@ test("keeps the remaining requests up to date", async ({
   page: ui,
   repo,
 }) => {
+  // Wide enough for the toolbar to show the GitHub button
+  await ui.setViewportSize({ width: 2000, height: 900 });
   await signedIn(app, repo);
   await expect(ui.getByLabel(/4999 requests remaining/)).toBeVisible();
   app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
