@@ -180,6 +180,22 @@ describe("Toolbar state", () => {
     expect(button("Push 3")).toHaveTextContent("Push 3");
   });
 
+  it("moves with the arrows from the button that has the focus", () => {
+    useToolbarRegistry.getState().registerMany(
+      ["One", "Two", "Three"].map((label, i) => ({
+        ...staging,
+        id: label,
+        label,
+        priority: 90 - i,
+      })),
+    );
+    render(<Toolbar />);
+    // As a click does
+    act(() => button("Three")?.focus());
+    fireEvent.keyDown(screen.getByRole("toolbar"), { key: "ArrowLeft" });
+    expect(button("Two")).toHaveFocus();
+  });
+
   it("does not run an action again while it is running", async () => {
     let finish = () => {};
     const execute = vi.fn(

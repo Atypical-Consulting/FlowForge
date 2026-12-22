@@ -21,16 +21,24 @@ export function useRovingTabindex(itemCount: number) {
     (e: React.KeyboardEvent) => {
       if (itemCount === 0) return;
 
+      const items = Array.from(
+        e.currentTarget.querySelectorAll<HTMLElement>("[data-toolbar-item]"),
+      );
+      // A click moves the focus too, and actions come and go before it.
+      const focused = items.findIndex((i) =>
+        i.contains(document.activeElement),
+      );
+      const current = focused >= 0 ? focused : activeIndex;
       let newIndex: number | null = null;
 
       switch (e.key) {
         case "ArrowRight":
           e.preventDefault();
-          newIndex = (activeIndex + 1) % itemCount;
+          newIndex = (current + 1) % itemCount;
           break;
         case "ArrowLeft":
           e.preventDefault();
-          newIndex = (activeIndex - 1 + itemCount) % itemCount;
+          newIndex = (current - 1 + itemCount) % itemCount;
           break;
         case "Home":
           e.preventDefault();
@@ -47,9 +55,6 @@ export function useRovingTabindex(itemCount: number) {
       setLastIndex(newIndex);
 
       // Focus the element at the new index
-      const items = e.currentTarget.querySelectorAll<HTMLElement>(
-        "[data-toolbar-item]",
-      );
       const item = items[newIndex];
       // A custom widget is wrapped: focus the control inside.
       (item?.querySelector<HTMLElement>("button") ?? item)?.focus();
