@@ -373,6 +373,13 @@ export const commands = {
 	 */
 	cloneRepository: (url: string, destination: string, onProgress: Channel<CloneProgress>, options?: InvokeOptions) => typedError<string, GitError>(__TAURI_INVOKE("clone_repository", { url, destination, onProgress }, options)),
 	/**
+	 * Stop the clone in progress; it then fails with "Clone cancelled".
+	 * 
+	 * ponytail: only while objects are received, the bulk of the time. libgit2
+	 * offers no way to interrupt a connection attempt or the final checkout.
+	 */
+	cancelClone: (options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("cancel_clone", undefined, options)),
+	/**
 	 * Initialize a new Git repository at the specified path.
 	 * 
 	 * Validates the path exists and is a directory that is not already a git repository,

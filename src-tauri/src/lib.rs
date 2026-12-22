@@ -18,7 +18,7 @@ use git::{
     },
     browse::{list_repo_files, read_repo_file},
     changelog::generate_changelog_cmd,
-    clone::clone_repository,
+    clone::{cancel_clone, clone_repository},
     commands::{
         close_repository, get_repo_health_quick, get_repository_status, is_git_repository,
         open_in_terminal, open_repository,
@@ -169,6 +169,7 @@ fn command_builder<R: tauri::Runtime>() -> Builder<R> {
         undo_last_operation,
         // Clone commands
         clone_repository,
+        cancel_clone,
         // Init commands
         git_init,
         // Gitignore commands
