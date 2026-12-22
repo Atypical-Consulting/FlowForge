@@ -4,7 +4,7 @@ FlowForge makes it easy to work with branches through a visual interface that su
 
 ## Viewing Branches
 
-The Branches panel lists local and remote branches, grouped by scope. Toggle between **Local**, **Remote**, and **Recent** views using the scope selector. The current branch is highlighted and shown in the header.
+The Branches panel lists local and remote branches, grouped by scope. Toggle between **Local**, **Remote**, and **Recent** views using the scope selector. The current branch is highlighted and shown in the header. The colour of a branch icon tells its Gitflow type (hover it for the name), and **merged** marks a branch the current one already contains; permanent branches such as `main` and `develop` never get it.
 
 ## Creating a Branch
 

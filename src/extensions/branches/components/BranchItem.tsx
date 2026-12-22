@@ -4,9 +4,24 @@ import { useContextMenuRegistry } from "@/framework/extension-system/contextMenu
 import { cn } from "@/framework/lib/utils";
 import type { AheadBehind } from "../../../bindings";
 import { commands } from "../../../bindings";
-import type { EnrichedBranch } from "../../../core/lib/branchClassifier";
+import type {
+  EnrichedBranch,
+  GitflowBranchType,
+} from "../../../core/lib/branchClassifier";
+import {
+  selectCurrentBranchName,
+  useGitOpsStore,
+} from "../../../core/stores/domain/git-ops";
 import { BranchName } from "./BranchName";
-import { BranchTypeBadge } from "./BranchTypeBadge";
+
+const TYPE_ICON_COLORS: Record<GitflowBranchType, string> = {
+  main: "text-ctp-blue",
+  develop: "text-ctp-green",
+  feature: "text-ctp-mauve",
+  release: "text-ctp-peach",
+  hotfix: "text-ctp-red",
+  other: "text-ctp-overlay1",
+};
 
 function AheadBehindBadge({ branch }: { branch: EnrichedBranch }) {
   const [counts, setCounts] = useState<AheadBehind | null>(null);
@@ -50,6 +65,19 @@ function AheadBehindBadge({ branch }: { branch: EnrichedBranch }) {
   );
 }
 
+function TypeIcon({ type }: { type: GitflowBranchType }) {
+  const icon = (
+    <GitBranch className={cn("w-3.5 h-3.5", TYPE_ICON_COLORS[type])} />
+  );
+  if (type === "other") return <span className="shrink-0">{icon}</span>;
+  const label = `${type} branch`;
+  return (
+    <span role="img" aria-label={label} title={label} className="shrink-0">
+      {icon}
+    </span>
+  );
+}
+
 interface BranchItemProps {
   branch: EnrichedBranch;
   onCheckout: () => Promise<unknown> | void;
@@ -71,6 +99,16 @@ export function BranchItem({
     "checkout" | "merge" | "delete" | null
   >(null);
   const isAnyLoading = loadingAction !== null;
+  const currentBranch = useGitOpsStore(selectCurrentBranchName);
+  // "Merged" means "can go": never true of a permanent branch, nor of the
+  // current one or its remote copy.
+  const isDisposable =
+    branch.branchType !== "main" &&
+    branch.branchType !== "develop" &&
+    !branch.isHead &&
+    !(
+      branch.isRemote && branch.name === `${branch.remoteName}/${currentBranch}`
+    );
 
   const handleAction = async (
     action: "checkout" | "merge" | "delete",
@@ -138,12 +176,12 @@ export function BranchItem({
             <Pin className={cn("w-3 h-3", branch.isPinned && "fill-current")} />
           </button>
         )}
-        <GitBranch className="w-3.5 h-3.5 shrink-0 text-ctp-overlay1" />
+        <TypeIcon type={branch.branchType} />
         <BranchName name={branch.name} className="text-sm font-medium" />
         {branch.isHead && (
           <Check className="w-3.5 h-3.5 shrink-0 text-ctp-green" />
         )}
-        {branch.isMerged && !branch.isHead && (
+        {branch.isMerged && isDisposable && (
           <span
             className="@max-[12rem]:hidden shrink-0 text-[10px] leading-none text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded"
             title="Merged into the current branch"
@@ -152,7 +190,6 @@ export function BranchItem({
             merged
           </span>
         )}
-        <BranchTypeBadge branchType={branch.branchType} variant="dot" />
         <AheadBehindBadge branch={branch} />
       </div>
       {/* Hover actions collapse to zero width when idle so they do not steal
