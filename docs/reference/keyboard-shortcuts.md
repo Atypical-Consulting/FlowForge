@@ -11,8 +11,9 @@ FlowForge supports keyboard shortcuts for common operations. On macOS, **Cmd** i
 | `Cmd/Ctrl + Shift + O` | Clone repository |
 | `Cmd/Ctrl + N` | Initialize a new repository |
 | `Cmd/Ctrl + ,` | Open settings |
-| `Escape` | Leave focus mode, or close the current blade |
-| `Backspace` | Navigate back (pop blade) |
+| `Escape` | Restore an expanded blade, or close the current blade |
+| `Backspace` | Close the current blade |
+| `Alt + ←` / `Alt + →` | Move to the previous or next blade |
 
 ## Views
 
@@ -44,7 +45,7 @@ FlowForge supports keyboard shortcuts for common operations. On macOS, **Cmd** i
 | `Enter` | Expand the diff of the selected file |
 | `Alt + ↓` / `Alt + ↑` | Next or previous file in the expanded diff |
 
-## Topology View
+## History View
 
 | Shortcut | Action |
 | --- | --- |

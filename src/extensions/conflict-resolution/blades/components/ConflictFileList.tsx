@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle, GitMerge } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle, GitMerge } from "lucide-react";
 import type { ConflictFile } from "../../types";
 
 interface ConflictFileListProps {
@@ -84,6 +84,8 @@ export function ConflictFileList({
                 <span
                   role="button"
                   tabIndex={0}
+                  aria-label="Mark Resolved"
+                  title="Mark Resolved"
                   onClick={(e) => {
                     e.stopPropagation();
                     onMarkResolved(path);
@@ -94,9 +96,9 @@ export function ConflictFileList({
                       onMarkResolved(path);
                     }
                   }}
-                  className="px-2 py-0.5 text-xs rounded bg-ctp-green text-ctp-base font-medium hover:bg-ctp-green/80 transition-colors"
+                  className="p-1 rounded bg-ctp-green text-ctp-base hover:bg-ctp-green/80 transition-colors"
                 >
-                  Mark Resolved
+                  <Check className="w-3 h-3" />
                 </span>
               )}
             </div>

@@ -15,6 +15,8 @@ export interface LayoutState {
   focusedPanel: string | null;
   /** Expanded (true) / collapsed (false) state of sidebar sections, keyed by section id. */
   sidebarSections: Record<string, boolean>;
+  /** Width in pixels of a blade while it is beside the one it opened, by type. */
+  bladeWidths: Record<string, number>;
 }
 
 const defaultLayoutState: LayoutState = {
@@ -23,6 +25,7 @@ const defaultLayoutState: LayoutState = {
   hiddenPanels: [],
   focusedPanel: null,
   sidebarSections: {},
+  bladeWidths: {},
 };
 
 function mergeLayoutState(saved: Partial<LayoutState>): LayoutState {
@@ -32,6 +35,7 @@ function mergeLayoutState(saved: Partial<LayoutState>): LayoutState {
     // Focus mode is a momentary state, not a layout to restart in.
     focusedPanel: null,
     sidebarSections: { ...(saved.sidebarSections ?? {}) },
+    bladeWidths: { ...(saved.bladeWidths ?? {}) },
   };
 }
 
@@ -48,6 +52,8 @@ export interface LayoutSlice {
   togglePanel: (panelId: string) => Promise<void>;
   /** Remember whether a sidebar section is expanded; applied immediately, persisted in the background. */
   setSidebarSectionOpen: (sectionId: string, open: boolean) => Promise<void>;
+  /** Remember the width of a blade type; null goes back to the automatic one. */
+  setBladeWidth: (bladeType: string, width: number | null) => Promise<void>;
   enterFocusMode: (panelId: string) => void;
   exitFocusMode: () => void;
   resetLayout: () => Promise<void>;
@@ -78,6 +84,7 @@ export const createLayoutSlice: StateCreator<
         hiddenPanels,
         focusedPanel: null,
         sidebarSections: get().layoutState.sidebarSections,
+        bladeWidths: get().layoutState.bladeWidths,
       };
 
       set({ layoutState: newState }, false, "preferences:layout/setPreset");
@@ -144,6 +151,21 @@ export const createLayoutSlice: StateCreator<
       await persistLayoutState(newState);
     } catch (e) {
       console.error("Failed to persist sidebar section state:", e);
+    }
+  },
+
+  setBladeWidth: async (bladeType, width) => {
+    const current = get().layoutState;
+    const { [bladeType]: _, ...others } = current.bladeWidths;
+    const newState: LayoutState = {
+      ...current,
+      bladeWidths: width === null ? others : { ...others, [bladeType]: width },
+    };
+    set({ layoutState: newState }, false, "preferences:layout/setBladeWidth");
+    try {
+      await persistLayoutState(newState);
+    } catch (e) {
+      console.error("Failed to persist blade width:", e);
     }
   },
 

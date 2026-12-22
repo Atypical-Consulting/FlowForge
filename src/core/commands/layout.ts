@@ -1,6 +1,13 @@
-import { Maximize2, PanelLeft, RotateCcw } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Maximize2,
+  PanelLeft,
+  RotateCcw,
+} from "lucide-react";
 import { registerCommand } from "@/framework/command-palette/commandRegistry";
 import { LAYOUT_PRESETS } from "@/framework/layout/layoutPresets";
+import { focusAdjacentBlade } from "@/framework/layout/useBladeFocus";
 import { useGitOpsStore as useRepositoryStore } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
 
@@ -42,11 +49,31 @@ registerCommand({
   },
 });
 
+for (const [id, title, shortcut, icon, direction] of [
+  ["previous", "Previous", "alt+left", ArrowLeft, -1],
+  ["next", "Next", "alt+right", ArrowRight, 1],
+] as const) {
+  registerCommand({
+    id: `focus-${id}-blade`,
+    title: `Go to ${title} Blade`,
+    description: `Move the focus to the ${id} blade or collapsed strip`,
+    category: "Navigation",
+    shortcut,
+    icon,
+    // Once the palette has given the focus back.
+    action: () => {
+      requestAnimationFrame(() => focusAdjacentBlade(direction));
+    },
+    enabled: () => !!useRepositoryStore.getState().repoStatus,
+  });
+}
+
 registerCommand({
   id: "toggle-focus-mode",
-  title: "Toggle Focus Mode",
-  description: "Maximize the blade area or exit focus mode",
+  title: "Expand or Restore Blade",
+  description: "Give the open blade the whole window, or go back",
   category: "Navigation",
+  keywords: ["focus mode", "maximize"],
   icon: Maximize2,
   action: () => {
     const { layoutState, enterFocusMode, exitFocusMode } =

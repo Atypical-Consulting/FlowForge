@@ -4,6 +4,7 @@ export { BladeLoadingFallback } from "./BladeLoadingFallback";
 export { BladePanel } from "./BladePanel";
 export { BladeRenderer } from "./BladeRenderer";
 export { BladeStrip } from "./BladeStrip";
+export { useBlade, useOpenChildProps } from "./bladeContext";
 export { openBlade } from "./bladeOpener";
 export {
   type BladeRegistration,

@@ -89,7 +89,7 @@ export function BranchItem({
       className={cn(
         // The row itself is not clickable (actions are the hover buttons and
         // the context menu), so use the default arrow rather than the I-beam.
-        "group/item flex items-center justify-between px-2 py-1 rounded-md cursor-default",
+        "@container group/item flex items-center justify-between px-2 py-1 rounded-md cursor-default",
         branch.isHead
           ? "bg-ctp-blue/20 border border-ctp-blue/50"
           : "hover:bg-ctp-surface0",
@@ -145,7 +145,7 @@ export function BranchItem({
         )}
         {branch.isMerged && !branch.isHead && (
           <span
-            className="shrink-0 text-[10px] leading-none text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded"
+            className="@max-[12rem]:hidden shrink-0 text-[10px] leading-none text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded"
             title="Merged into the current branch"
             data-testid="branch-merged-badge"
           >

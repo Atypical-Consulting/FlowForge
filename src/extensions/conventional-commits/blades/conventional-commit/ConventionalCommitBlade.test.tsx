@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("../../../../core/hooks/useBladeNavigation", () => ({
   useBladeNavigation: () => ({ goBack: vi.fn() }),
 }));
-vi.mock("./hooks/useBladeFormGuard", () => {
+vi.mock("../../../../core/hooks/useBladeFormGuard", () => {
   const guard = { markDirty: () => {}, markClean: () => {} };
   return { useBladeFormGuard: () => guard };
 });

@@ -24,9 +24,14 @@ export function DiffEditor({ onMount, options, ...props }: DiffEditorProps) {
     () => () => {
       const models = editorRef.current?.getModel();
       editorRef.current?.setModel(null);
-      models?.original.dispose();
-      models?.modified.dispose();
       editorRef.current = null;
+      // Monaco never cancels a diff that is still being computed, and reports
+      // "no diff result available" if its models are gone by then. It gives up
+      // after 5 s (`maxComputationTime`), so the models can go after that.
+      setTimeout(() => {
+        models?.original.dispose();
+        models?.modified.dispose();
+      }, 10_000);
     },
     [],
   );

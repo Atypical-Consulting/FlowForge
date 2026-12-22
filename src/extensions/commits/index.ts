@@ -1,4 +1,4 @@
-import { Copy } from "lucide-react";
+import { Copy, GitCommitHorizontal } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { toast } from "@/framework/stores/toast";
@@ -14,7 +14,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Register blade type with coreOverride to preserve existing blade type name
   api.registerBlade({
     type: "commit-details",
-    title: "Commit",
+    icon: GitCommitHorizontal,
+    title: ({ oid }: { oid: string }) => `Commit ${oid.slice(0, 7)}`,
     component: CommitDetailsBlade,
     lazy: true,
     coreOverride: true,

@@ -11,7 +11,7 @@ test("opens a repository and shows its history", async ({
   repo,
 }) => {
   await app.open(repo);
-  await page.getByText("Topology", { exact: true }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(page.getByText("second commit").first()).toBeVisible();
 });
 

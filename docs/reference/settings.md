@@ -6,7 +6,7 @@ Open Settings with **Cmd/Ctrl + ,** or through the command palette. Settings are
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| Default tab | The tab shown when opening a repository (`changes`, `history`, or `topology`). | `changes` |
+| Default view | The view shown when opening a repository: Changes, History as a list, or History as a graph (`changes`, `history`, or `topology`). | `changes` |
 
 ## Git
 
@@ -51,4 +51,4 @@ Each section supports adding custom items, deleting items, and resetting to defa
 
 ## Toolbar
 
-Choose which actions appear in the toolbar.
+Choose which actions appear in the toolbar. All of them stay in the command palette.
