@@ -34,6 +34,16 @@ let IssueListBlade: React.ComponentType<any> | null = null;
 let IssueDetailBlade: React.ComponentType<any> | null = null;
 let CreatePullRequestBlade: React.ComponentType<any> | null = null;
 
+/** What GitHub has is only asked for, and shown, while signed in. */
+function whileSignedIn(Blade: React.ComponentType<any>) {
+  return function SignedInBlade(props: Record<string, unknown>) {
+    const isAuthenticated = useGitHubStore((s) => s.isAuthenticated);
+    return isAuthenticated
+      ? createElement(Blade, props)
+      : createElement(GitHubAccountBlade!);
+  };
+}
+
 async function ensureComponents(): Promise<void> {
   if (!GitHubAuthBlade) {
     const authMod = await import("./blades/GitHubAuthBlade");
@@ -98,7 +108,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     type: "pull-requests",
     icon: GitPullRequest,
     title: "Pull Requests",
-    component: PullRequestListBlade!,
+    component: whileSignedIn(PullRequestListBlade!),
     singleton: true,
     wrapInPanel: true,
     showBack: true,
@@ -108,7 +118,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     type: "pull-request",
     icon: GitPullRequest,
     title: "Pull Request",
-    component: PullRequestDetailBlade!,
+    component: whileSignedIn(PullRequestDetailBlade!),
     singleton: false,
     wrapInPanel: true,
     showBack: true,
@@ -118,7 +128,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     type: "issues",
     icon: CircleDot,
     title: "Issues",
-    component: IssueListBlade!,
+    component: whileSignedIn(IssueListBlade!),
     singleton: true,
     wrapInPanel: true,
     showBack: true,
@@ -128,7 +138,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     type: "issue",
     icon: CircleDot,
     title: "Issue",
-    component: IssueDetailBlade!,
+    component: whileSignedIn(IssueDetailBlade!),
     singleton: false,
     wrapInPanel: true,
     showBack: true,

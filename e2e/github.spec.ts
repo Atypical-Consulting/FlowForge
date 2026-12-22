@@ -326,3 +326,43 @@ test("says why the pull request form could not be prepared", async ({
   await expect(page.getByRole("alert")).toContainText("object not found");
   await expect(page.getByLabel("Title")).toHaveValue("Add login");
 });
+
+for (const end of ["revokes the token", "signs out"])
+  test(`stops asking GitHub when the user ${end}`, async ({
+    app,
+    page: ui,
+    repo,
+  }) => {
+    await signedIn(app, repo);
+    let isSignedIn = true;
+    app.stubs.set("github_list_pull_requests", () =>
+      isSignedIn ? page([pull(1)]) : { err: { type: "NotAuthenticated" } },
+    );
+    app.stubs.set("github_sign_out", () => ({ ok: null }));
+    await run(app, "View Pull Requests");
+    await expect(ui.getByText("Pull 1")).toBeVisible();
+    isSignedIn = false;
+    if (end === "signs out") await run(app, "Sign out of GitHub");
+    else await ui.getByRole("tab", { name: "Closed" }).click();
+    await expect(ui.getByText("Not signed in")).toBeVisible();
+    const requests = sent(app, "github_list_pull_requests").length;
+    expect(requests).toBeLessThan(5);
+    // The list is back once signed in again
+    isSignedIn = true;
+    app.stubs.set("github_start_device_flow", () => ({
+      ok: {
+        userCode: "WDJB-MJHT",
+        verificationUri: "https://github.com/login/device",
+        deviceCode: "d",
+        expiresIn: 900,
+        interval: 1,
+      },
+    }));
+    app.stubs.set("github_poll_auth", () => ({
+      ok: { username: "octocat", avatarUrl: null, scopes: ["repo"] },
+    }));
+    await ui.getByRole("button", { name: "Sign In", exact: true }).click();
+    await ui.getByRole("button", { name: "Continue" }).click();
+    await ui.getByRole("button", { name: "Done" }).click();
+    await expect(ui.getByText("Pull 1")).toBeVisible();
+  });
