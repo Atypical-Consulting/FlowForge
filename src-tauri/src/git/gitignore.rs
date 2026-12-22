@@ -345,7 +345,27 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
     })
 }
 
+/// Write a generated file without destroying one the project already has: rules
+/// are appended to an existing `.gitignore`, any other file is left as it is.
+fn write_init_file(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+
+    match std::fs::File::create_new(path) {
+        Ok(mut file) => file.write_all(content.as_bytes()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            if path.file_name().is_some_and(|name| name == ".gitignore") {
+                let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
+                write!(file, "\n{content}")?;
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Write initialization files (.gitignore, README.md, etc.) to a directory.
+///
+/// Existing files are never overwritten, see [`write_init_file`].
 #[tauri::command]
 pub async fn write_init_files(path: String, files: Vec<InitFile>) -> Result<(), GitError> {
     let path_clone = path.clone();
@@ -368,8 +388,7 @@ pub async fn write_init_files(path: String, files: Vec<InitFile>) -> Result<(), 
                 )));
             }
 
-            let file_path = dir.join(&file.filename);
-            std::fs::write(&file_path, &file.content).map_err(|e| {
+            write_init_file(&dir.join(&file.filename), &file.content).map_err(|e| {
                 GitError::OperationFailed(format!(
                     "Failed to write {}: {}",
                     file.filename, e
@@ -381,4 +400,33 @@ pub async fn write_init_files(path: String, files: Vec<InitFile>) -> Result<(), 
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn init_files_do_not_overwrite_existing_ones() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        std::fs::write(path("README.md"), "mine").unwrap();
+        std::fs::write(path(".gitignore"), "secret.key").unwrap();
+        let file = |filename: &str| InitFile {
+            filename: filename.to_string(),
+            content: "generated\n".to_string(),
+        };
+
+        write_init_files(
+            dir.path().display().to_string(),
+            vec![file("README.md"), file(".gitignore"), file("NEW.md")],
+        )
+        .await
+        .unwrap();
+
+        let read = |name: &str| std::fs::read_to_string(path(name)).unwrap();
+        assert_eq!(read("README.md"), "mine");
+        assert_eq!(read(".gitignore"), "secret.key\ngenerated\n");
+        assert_eq!(read("NEW.md"), "generated\n");
+    }
 }
