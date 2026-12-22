@@ -58,7 +58,7 @@ export function StashItem({ stash, onApply, onPop, onDrop }: StashItemProps) {
           <p dir="auto" className="truncate text-left text-sm text-ctp-text">
             {parsed.description}
           </p>
-          <span className="text-xs text-ctp-overlay0">
+          <span className="block truncate text-xs text-ctp-overlay0">
             stash@{`{${stash.index}}`}
             {parsed.branch && (
               <span className="text-ctp-overlay1"> on {parsed.branch}</span>

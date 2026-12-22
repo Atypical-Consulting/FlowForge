@@ -94,7 +94,7 @@ export function WorktreeItem({
         />
 
         {/* Action buttons (show on hover) */}
-        <div className="flex items-center gap-1 max-w-0 opacity-0 overflow-hidden group-hover:max-w-none group-hover:opacity-100 group-focus-within:max-w-none group-focus-within:opacity-100 transition-opacity">
+        <div className="flex group-hover:flex-wrap group-focus-within:flex-wrap justify-end items-center gap-1 max-w-0 opacity-0 overflow-hidden group-hover:max-w-none group-hover:opacity-100 group-focus-within:max-w-none group-focus-within:opacity-100 transition-opacity">
           {!worktree.isMain && (
             <button
               type="button"

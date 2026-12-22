@@ -56,7 +56,7 @@ export function TagItem({ tag, onSelect, onDelete }: TagItemProps) {
           )}
         </span>
         {tag.isAnnotated && (
-          <span className="text-xs text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded">
+          <span className="min-w-0 shrink-[99] truncate text-xs text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded">
             annotated
           </span>
         )}
