@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { Channel } from "@tauri-apps/api/core";
+import { homeDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, GitFork, Loader2, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -34,13 +35,15 @@ function isWindows(): boolean {
   return navigator.platform.toLowerCase().includes("win");
 }
 
-/** Get default clone destination path based on platform and repo name */
-function getDefaultDestination(repoName: string): string {
-  if (isWindows()) {
-    return `C:\\repo\\${repoName}`;
-  }
-  // macOS and Linux use ~/repo
-  return `~/repo/${repoName}`;
+/** Folder that new clones go into by default (nothing expands a "~" for us) */
+async function getDefaultParent(): Promise<string> {
+  return isWindows() ? "C:\\repo" : `${await homeDir()}/repo`;
+}
+
+/** Append a folder name to a path, with the separator the path uses */
+function joinPath(parent: string, name: string): string {
+  const separator = parent.includes("\\") ? "\\" : "/";
+  return `${parent.replace(/[/\\]$/, "")}${separator}${name}`;
 }
 
 interface CloneFormProps {
@@ -50,6 +53,7 @@ interface CloneFormProps {
 export function CloneForm({ onCancel }: CloneFormProps) {
   const [url, setUrl] = useState("");
   const [destination, setDestination] = useState("");
+  const [defaultParent, setDefaultParent] = useState("");
   const [userOverrodeDestination, setUserOverrodeDestination] = useState(false);
   const {
     cloneIsCloning: isCloning,
@@ -63,17 +67,21 @@ export function CloneForm({ onCancel }: CloneFormProps) {
   const { openRepository } = useRepositoryStore();
   const { addRecentRepo } = useRecentRepos();
 
+  useEffect(() => {
+    getDefaultParent()
+      .then(setDefaultParent)
+      .catch((e) => console.error("Failed to find the home folder:", e));
+  }, []);
+
   // Auto-set destination based on URL (unless user manually chose a folder)
   useEffect(() => {
     if (userOverrodeDestination) return;
 
     const repoName = extractRepoName(url);
-    if (repoName) {
-      setDestination(getDefaultDestination(repoName));
-    } else {
-      setDestination("");
-    }
-  }, [url, userOverrodeDestination]);
+    setDestination(
+      repoName && defaultParent ? joinPath(defaultParent, repoName) : "",
+    );
+  }, [url, userOverrodeDestination, defaultParent]);
 
   const cloneMutation = useMutation({
     mutationFn: async () => {
