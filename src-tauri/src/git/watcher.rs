@@ -452,8 +452,9 @@ mod tests {
                 let _ = tx.send(batch);
             })
             .expect("watcher should start");
-            // Let the backend settle before producing events
-            thread::sleep(Duration::from_millis(100));
+            // Let the backend settle before producing events. FSEvents also
+            // reports what happened just before the watch started.
+            while rx.recv_timeout(Duration::from_millis(500)).is_ok() {}
             (watcher, rx)
         }
 
