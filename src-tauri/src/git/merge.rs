@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use tauri::State;
 
-use crate::git::branch::{changed_paths, checkout_tree_safe};
+use crate::git::branch::{changed_paths, checkout_tree_safe, ensure_no_operation_in_progress};
 use crate::git::commit::conflicted_paths;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
@@ -150,6 +150,7 @@ pub(crate) fn merge_branch_in_repo(
 ) -> Result<MergeResult, GitError> {
     // Find source branch and get its commit
     let branch = find_source_branch(repo, source_branch)?;
+    ensure_no_operation_in_progress(repo, "merge")?;
     let source_commit = branch.get().peel_to_commit()?;
     let source_ref = branch.get().name()?.to_string();
 
@@ -657,6 +658,22 @@ mod tests {
             assert_eq!(read_file(&repo, file), "mine\n");
             assert_eq!(repo.state(), git2::RepositoryState::Clean);
         }
+    }
+
+    #[test]
+    fn no_merge_starts_during_another_operation() {
+        let (_dir, repo) = init_repo();
+        create_and_checkout(&repo, "topic");
+        let picked = commit_file(&repo, "topic.txt", "topic\n", "topic edit");
+        checkout(&repo, "main");
+        repo.cherrypick(&repo.find_commit(picked).unwrap(), None).unwrap();
+        let before = repo.head().unwrap().target();
+
+        let err = merge_branch_in_repo(&repo, "topic").unwrap_err();
+
+        assert!(err.to_string().contains("a cherry-pick is in progress"), "{err}");
+        assert_eq!(repo.head().unwrap().target(), before);
+        assert_eq!(repo.state(), git2::RepositoryState::CherryPick);
     }
 
     #[test]
