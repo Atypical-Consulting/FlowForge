@@ -50,7 +50,7 @@ pub struct RepoInsights {
     pub active_branches: u32,
     /// Number of unique contributors
     pub contributor_count: u32,
-    /// Timestamp of the earliest commit seen (milliseconds)
+    /// Timestamp of the first commit of the repository (milliseconds)
     #[specta(type = Number)]
     pub first_commit_ms: f64,
     /// Daily commit counts sorted by date ascending
@@ -125,15 +125,13 @@ fn repo_insights(repo: &git2::Repository, days: u32) -> Result<RepoInsights, Git
         let commit = repo.find_commit(oid)?;
         let ts = commit.time().seconds();
 
+        // The age of the repository does not depend on the period.
+        earliest_ts = earliest_ts.min(ts);
         if ts < cutoff_ts {
-            break; // Commits are time-sorted, so we can stop early
+            continue;
         }
 
         total += 1;
-
-        if ts < earliest_ts {
-            earliest_ts = ts;
-        }
 
         // Bucket by date
         *daily.entry(commit_day(commit.time())).or_insert(0) += 1;
@@ -376,5 +374,18 @@ mod tests {
             repo_insights(&repo, 30).unwrap().daily_commits[0].date,
             day.format("%Y-%m-%d").to_string()
         );
+    }
+
+    #[test]
+    fn first_commit_is_the_oldest_one_whatever_the_period() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        commit_at(&repo, git2::Time::new(1_500_000_000, 0));
+        commit_at(&repo, git2::Time::new(Utc::now().timestamp(), 0));
+
+        let insights = repo_insights(&repo, 7).unwrap();
+
+        assert_eq!(insights.first_commit_ms, 1_500_000_000_000.0);
+        assert_eq!((insights.total_commits, insights.contributors[0].commit_count), (1, 1));
     }
 }
