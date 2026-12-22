@@ -3,6 +3,7 @@ use specta::Type;
 use std::path::Path;
 use tauri::State;
 
+use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 use crate::git::staging::index_entry;
@@ -169,13 +170,19 @@ fn take_side(repo: &git2::Repository, path: &str, side: ConflictSide) -> Result<
     }
 }
 
-/// Let git write the resolved file: it handles links, the exec bit and line
-/// endings.
+/// Let git write the resolved file: it handles links, the exec bit, line endings
+/// and filters.
 fn write_resolved(
     repo: &git2::Repository,
     mut index: git2::Index,
     path: &str,
 ) -> Result<(), GitError> {
+    index.write()?;
+    if git_available() {
+        return run_git(repo, &["checkout-index", "--force", "--index", "--", path], &[], &[])
+            .map(drop)
+            .map_err(GitError::OperationFailed);
+    }
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true).path(path);
     repo.checkout_index(Some(&mut index), Some(&mut checkout))?;
@@ -277,7 +284,8 @@ pub async fn resolve_conflict_file(
 mod tests {
     use super::*;
     use crate::gitflow::test_support::{
-        checkout, commit_file, create_and_checkout, init_repo, read_file, write_file,
+        checkout, commit_file, commit_filter, create_and_checkout, git, init_repo, read_file,
+        write_file,
     };
 
     #[test]
@@ -441,5 +449,22 @@ mod tests {
         checkout(&repo, "topic");
         repo.revert(&repo.find_commit(picked).unwrap(), None).unwrap();
         assert_eq!(incoming_label(&repo), format!("parent of {picked:.7}"));
+    }
+
+    #[test]
+    fn a_resolved_file_goes_through_the_filters_of_the_repository() {
+        let (_dir, repo) = init_repo();
+        commit_filter(&repo);
+        commit_file(&repo, "a.up", "base\n", "base");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "a.up", "topic\n", "topic");
+        checkout(&repo, "main");
+        commit_file(&repo, "a.up", "main\n", "main");
+        crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
+
+        take_side(&repo, "a.up", ConflictSide::Theirs).unwrap();
+
+        assert_eq!(read_file(&repo, "a.up"), "TOPIC\n");
+        assert_eq!(git(&repo, &["status", "--short"]), "M  a.up");
     }
 }
