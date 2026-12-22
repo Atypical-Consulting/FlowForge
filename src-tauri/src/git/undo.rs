@@ -26,7 +26,8 @@ enum UndoStep {
     /// HEAD was switched away from this branch (or detached commit).
     Checkout(String),
     /// The checked out branch was moved; `target` is where it was before.
-    Move { target: git2::Oid },
+    /// `files` tells whether the operation also rewrote the working tree.
+    Move { target: git2::Oid, files: bool },
 }
 
 struct LastOperation {
@@ -78,7 +79,7 @@ fn last_operation(repo: &git2::Repository) -> Result<Option<LastOperation>, GitE
                 return Ok(None);
             }
             let before = entry.id_old();
-            let step = UndoStep::Move { target: before };
+            let step = UndoStep::Move { target: before, files: true };
             return Ok(Some(LastOperation { step, message: msg, before }));
         }
         // An aborted one put everything back: look past all of its steps.
@@ -97,7 +98,10 @@ fn last_operation(repo: &git2::Repository) -> Result<Option<LastOperation>, GitE
         if before.is_zero() || Some(entry.id_new()) != head.target() {
             return Ok(None);
         }
-        let step = UndoStep::Move { target: before };
+        let files = ["merge", "pull", "commit (merge)", "reset:"]
+            .iter()
+            .any(|prefix| msg.starts_with(prefix));
+        let step = UndoStep::Move { target: before, files };
         return Ok(Some(LastOperation { step, message: msg, before }));
     }
     Ok(None)
@@ -129,8 +133,17 @@ fn undo_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
             checkout_tree_safe(repo, repo.find_commit(oid)?.as_object())?;
             repo.set_head_detached(oid)?;
         }
-        UndoStep::Move { target } => {
+        UndoStep::Move { target, files } => {
             let commit = repo.find_commit(target)?;
+            // Otherwise everything the merge brought in would be left behind
+            // as uncommitted changes. Local edits are carried over or, when they
+            // overlap, refused; a reset can always fall back to keeping files.
+            if files
+                && let Err(e) = checkout_tree_safe(repo, commit.as_object())
+                && !last.message.starts_with("reset:")
+            {
+                return Err(e);
+            }
             // Mixed: the index follows, working directory changes are kept.
             repo.reset(commit.as_object(), git2::ResetType::Mixed, None)?;
         }
@@ -168,7 +181,7 @@ fn parse_undo_description(msg: &str) -> String {
         "Undo reset".to_string()
     } else if msg.starts_with("checkout:") {
         "Undo checkout".to_string()
-    } else if msg.starts_with("merge") {
+    } else if msg.starts_with("merge") || msg.starts_with("commit (merge)") {
         "Undo merge".to_string()
     } else if msg.starts_with("rebase") {
         "Undo rebase".to_string()
@@ -278,5 +291,30 @@ mod tests {
         undo_in_repo(&repo).unwrap();
         assert_eq!(tip(&repo, "topic"), topic);
         assert_eq!(current_branch(&repo), "topic");
+    }
+
+    #[test]
+    fn undoing_a_merge_also_takes_its_files_away() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "mine.txt", "one\n", "mine");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "topic.txt", "topic\n", "topic");
+        checkout(&repo, "main");
+        for diverged in [false, true] {
+            if diverged {
+                commit_file(&repo, "main.txt", "main\n", "main");
+            }
+            let before = tip(&repo, "main");
+            crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
+            write_file(&repo, "mine.txt", "edited\n");
+
+            undo_in_repo(&repo).unwrap();
+            assert_eq!(tip(&repo, "main"), before);
+            assert!(!dir.path().join("topic.txt").exists());
+            let edited = std::fs::read_to_string(dir.path().join("mine.txt")).unwrap();
+            assert_eq!(edited, "edited\n", "local edits survive");
+            write_file(&repo, "mine.txt", "one\n");
+            assert!(is_clean(&repo));
+        }
     }
 }
