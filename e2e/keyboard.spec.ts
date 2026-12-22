@@ -164,3 +164,21 @@ test("a narrow window tells that a push is running, and can cancel it", async ({
   await expect(page.getByText("Cancelled the push").first()).toBeVisible();
   await expect(more).toHaveCount(0);
 });
+
+test("a dialog opened from the command palette gives the focus back", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await app.open(repo);
+  await page.getByRole("button", { name: "Command Palette" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Search commands")).toBeFocused();
+  await page.keyboard.type("Create Worktree");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Worktree Name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Command Palette" }),
+  ).toBeFocused();
+});
