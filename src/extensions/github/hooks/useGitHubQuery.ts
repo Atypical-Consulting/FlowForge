@@ -87,17 +87,23 @@ export function useIssueList(
   return useInfiniteQuery({
     queryKey: ["ext:github", "issues", owner, repo, state],
     queryFn: async ({ pageParam }) => {
-      const result = await commands.githubListIssues(
-        owner,
-        repo,
-        state,
-        pageParam,
-        PER_PAGE,
-      );
-      if (result.status === "error") {
-        throw toGitHubError(result.error);
+      let page = pageParam;
+      while (true) {
+        const result = await commands.githubListIssues(
+          owner,
+          repo,
+          state,
+          page,
+          PER_PAGE,
+        );
+        if (result.status === "error") {
+          throw toGitHubError(result.error);
+        }
+        // A page of pull requests only is empty but not the end of the list
+        const { items, nextPage } = result.data;
+        if (items.length > 0 || !nextPage) return result.data;
+        page = nextPage;
       }
-      return result.data;
     },
     getNextPageParam: (lastPage) =>
       lastPage.hasNextPage ? lastPage.nextPage : undefined,

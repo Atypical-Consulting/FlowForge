@@ -167,6 +167,20 @@ test("reloads a pull request whose head has moved", async ({
   await expect(ui.getByText("Pull request #1 merged")).toBeVisible();
 });
 
+test("finds issues behind a page of pull requests", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  // The backend drops pull requests, so a page can be empty but not the last.
+  app.stubs.set("github_list_issues", (args) =>
+    args.page === 3 ? page([issue(9)]) : page([], Number(args.page) + 1),
+  );
+  await run(app, "View Issues");
+  await expect(ui.getByText("Issue 9")).toBeVisible();
+});
+
 test("names the remote selector", async ({ app, page: ui, repo }) => {
   repo.git("remote", "add", "fork", "https://github.com/me/r.git");
   await signedIn(app, repo);
