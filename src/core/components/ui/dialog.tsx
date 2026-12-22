@@ -177,6 +177,15 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
     const contentRef = React.useRef<HTMLDivElement | null>(null);
     const [hasDescription, setHasDescription] = React.useState(false);
 
+    // Remember the trigger while rendering: by the time effects run, a child
+    // with autoFocus has already taken the focus.
+    const triggerRef = React.useRef<Element | null>(null);
+    const wasOpenRef = React.useRef(false);
+    if (open && !wasOpenRef.current) {
+      triggerRef.current = document.activeElement;
+    }
+    wasOpenRef.current = open;
+
     // Register in the open-dialog stack so only the top-most dialog reacts.
     React.useEffect(() => {
       if (!open) return;
@@ -270,11 +279,6 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
       const node = contentRef.current;
       if (!node) return;
 
-      const previouslyFocused =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-
       const target = initialFocusRef?.current ?? getInitialFocusTarget(node);
       target.focus();
       if (target instanceof HTMLInputElement && target.type === "text") {
@@ -284,8 +288,9 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
       }
 
       return () => {
-        if (previouslyFocused?.isConnected) {
-          previouslyFocused.focus();
+        const trigger = triggerRef.current;
+        if (trigger instanceof HTMLElement && trigger.isConnected) {
+          trigger.focus();
         }
       };
     }, [open, initialFocusRef]);
