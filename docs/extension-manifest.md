@@ -1,7 +1,7 @@
 # Extension Manifest Schema
 
 ::: warning Not available yet
-FlowForge only runs its built-in extensions for now. An extension found in a repository is listed in the extension manager, but its code is never loaded. This page describes the format that is read today.
+FlowForge only runs its built-in extensions for now. An extension found in a repository is listed in the extension manager, but its code is never loaded, and there is nothing to install from the app. This page describes the format that is read today.
 :::
 
 Extensions ship a `flowforge.extension.json` file in their root directory. The ExtensionHost discovers and parses these manifests during extension discovery.

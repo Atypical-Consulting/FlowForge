@@ -1,7 +1,7 @@
 # Extension Trust Levels
 
 ::: warning Not available yet
-FlowForge only runs its built-in extensions for now. The two other levels are a design: the code of an extension found in a repository is never loaded.
+FlowForge only runs its built-in extensions for now. The two other levels are a design: the code of an extension found in a repository is never loaded, whatever level its manifest asks for. The sandbox described below is a prototype that runs no code yet, so there is nothing to install from the app.
 :::
 
 FlowForge uses a three-tier trust model to control extension API access and execution isolation.
