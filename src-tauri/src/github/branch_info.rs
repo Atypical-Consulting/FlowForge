@@ -103,7 +103,8 @@ fn branch_name_to_title(branch: &str) -> String {
     }
 }
 
-/// Collect commit summaries from HEAD back to the merge-base with origin/{base}.
+/// Collect the summaries of the commits HEAD has and origin/{base} does not
+/// (`git log origin/{base}..HEAD`).
 fn collect_commits_ahead(
     repo: &git2::Repository,
     default_base: &str,
@@ -121,21 +122,20 @@ fn collect_commits_ahead(
         git2::Error::from_str("Base reference is not a direct reference")
     })?;
 
-    let merge_base = match repo.merge_base(head_oid, base_oid) {
-        Ok(mb) => mb,
-        Err(_) => return Ok(vec![]), // No common ancestor
-    };
+    if repo.merge_base(head_oid, base_oid).is_err() {
+        return Ok(vec![]); // No common ancestor
+    }
 
     let mut revwalk = repo.revwalk()?;
     revwalk.push(head_oid)?;
+    // Not "until the merge base": after a merge of the base into the branch,
+    // that commit does not separate the two.
+    revwalk.hide(base_oid)?;
     revwalk.set_sorting(git2::Sort::TOPOLOGICAL)?;
 
     let mut messages = Vec::new();
     for oid_result in revwalk {
         let oid = oid_result?;
-        if oid == merge_base {
-            break;
-        }
         if let Ok(commit) = repo.find_commit(oid)
             && let Ok(Some(summary)) = commit.summary() {
                 messages.push(summary.to_string());
@@ -148,7 +148,10 @@ fn collect_commits_ahead(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitflow::test_support::init_repo;
+    use crate::gitflow::merge::merge_no_ff;
+    use crate::gitflow::test_support::{
+        checkout, commit_file, create_and_checkout, current_branch, init_repo,
+    };
 
     #[test]
     fn default_base_follows_the_remote_head() {
@@ -167,5 +170,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(detect_default_base(&repo), "develop");
+    }
+
+    #[test]
+    fn lists_commits_after_merging_the_base_into_the_branch() {
+        let (_dir, repo) = init_repo();
+        let base = current_branch(&repo);
+        create_and_checkout(&repo, "feature/x");
+        commit_file(&repo, "x1.txt", "1", "feat: x1");
+        checkout(&repo, &base);
+        let tip = commit_file(&repo, "m.txt", "m", "chore: main");
+        repo.reference("refs/remotes/origin/main", tip, true, "").unwrap();
+        merge_no_ff(&repo, &base, "feature/x", "Merge main").unwrap();
+        commit_file(&repo, "x2.txt", "2", "feat: x2");
+
+        assert_eq!(
+            collect_commits_ahead(&repo, "main").unwrap(),
+            ["feat: x2", "Merge main", "feat: x1"]
+        );
     }
 }
