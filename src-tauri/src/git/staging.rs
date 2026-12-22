@@ -8,7 +8,7 @@ use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id, workdir_diff};
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, Untracked, file_statuses, entry_of, fresh_index, patiently, real_paths, write_paths};
+use crate::git::repository::{RepositoryState, Untracked, file_statuses, entry_of, fresh_index, patiently, real_paths, shared_file_statuses, write_paths};
 
 /// Status of a file in the working directory or index.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -350,7 +350,7 @@ fn unstage_hunks_in_repo(
 }
 
 pub(crate) fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, GitError> {
-    let statuses = file_statuses(repo, Untracked::Files)?;
+    let statuses = shared_file_statuses(repo, Untracked::Files)?;
     let announced = intent_to_add_paths(&repo.index()?);
 
     let mut staged = Vec::new();

@@ -7,7 +7,7 @@ use crate::git::branch::{ensure_merged, head_commit};
 use crate::git::cli::{git_available, run_git};
 use crate::git::download::download_files;
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, Untracked, file_statuses, patiently};
+use crate::git::repository::{RepositoryState, Untracked, patiently, shared_file_statuses};
 use crate::git::transport;
 
 /// Status of a worktree's working directory.
@@ -59,7 +59,7 @@ pub struct CreateWorktreeOptions {
 /// Get the status of a repository's working directory.
 fn get_worktree_status(repo: &git2::Repository) -> WorktreeStatus {
     // Submodules count: work in one is lost with the worktree.
-    match file_statuses(repo, Untracked::Folders) {
+    match shared_file_statuses(repo, Untracked::Folders) {
         Ok(statuses) => {
             let has_conflicts = statuses
                 .iter()
