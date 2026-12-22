@@ -21,7 +21,6 @@ export function TagList({
 }: TagListProps) {
   const {
     tagList: tags,
-    tagIsLoading: isLoading,
     tagError: error,
     loadTags,
     deleteTag,
@@ -81,7 +80,6 @@ export function TagList({
                 openBlade("commit-details", { oid: tag.targetOid })
               }
               onDelete={() => handleDelete(tag.name)}
-              disabled={isLoading}
             />
           ))
         )}
