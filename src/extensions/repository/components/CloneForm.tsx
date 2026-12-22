@@ -1,7 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { Channel } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
-import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, GitFork, Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/framework/lib/utils";
@@ -12,6 +11,7 @@ import {
 } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
 import { getErrorMessage } from "../../../core/lib/errors";
+import { pickFolder } from "../../../core/lib/pickFolder";
 import { useGitOpsStore as useCloneStore } from "../../../core/stores/domain/git-ops";
 import { switchRepository } from "../lib/switchRepository";
 import { CloneProgress } from "./CloneProgress";
@@ -121,19 +121,8 @@ export function CloneForm({ onCancel }: CloneFormProps) {
   });
 
   const handleBrowse = async () => {
-    try {
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: "Select Clone Destination",
-      });
-
-      if (selected && typeof selected === "string") {
-        setPickedParent(selected);
-      }
-    } catch (e) {
-      console.error("Failed to open folder picker:", e);
-    }
+    const selected = await pickFolder("Select Clone Destination");
+    if (selected) setPickedParent(selected);
   };
 
   const handleClone = () => {

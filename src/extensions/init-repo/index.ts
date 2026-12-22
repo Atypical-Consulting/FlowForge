@@ -2,6 +2,7 @@ import { FolderGit2 } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { openBlade } from "@/framework/layout/bladeOpener";
+import { pickFolder } from "../../core/lib/pickFolder";
 import { switchRepository } from "../repository/lib/switchRepository";
 import { useInitRepoStore } from "./store";
 
@@ -32,16 +33,11 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: FolderGit2,
     keywords: ["init", "initialize", "new", "repository", "git", "create"],
     action: async () => {
-      const { open } = await import("@tauri-apps/plugin-dialog");
       const { commands } = await import("../../bindings");
 
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: "Select folder to initialize",
-      });
+      const selected = await pickFolder("Select folder to initialize");
 
-      if (selected && typeof selected === "string") {
+      if (selected) {
         const isRepo = await commands.isGitRepository(selected);
         const { toast } = await import("@/framework/stores/toast");
         if (isRepo.status === "error") {

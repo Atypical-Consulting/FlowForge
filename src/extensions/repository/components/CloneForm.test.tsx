@@ -53,6 +53,17 @@ describe("CloneForm", () => {
     expect(await screen.findByDisplayValue("/work/app")).toBeInTheDocument();
   });
 
+  it("says why the folder dialog did not open", async () => {
+    vi.mocked(open).mockRejectedValueOnce(new Error("no portal"));
+    render(<CloneForm />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts[0]?.message).toBe(
+        "Could not choose a folder: no portal",
+      ),
+    );
+  });
+
   it.each([
     [" https://example.test/team/app/ ", "https://example.test/team/app"],
     ["ssh://git@example.test:22/team/app.git", null],
