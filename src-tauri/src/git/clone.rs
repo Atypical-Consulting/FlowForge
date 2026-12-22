@@ -12,7 +12,7 @@ use tauri::ipc::Channel;
 
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
-use crate::git::remote::transport_message;
+use crate::git::remote::{PROGRESS_INTERVAL, at_most_every, transport_message};
 
 /// Progress events for clone operations.
 ///
@@ -195,7 +195,11 @@ fn clone_into(
 
     // Transfer progress callback for receiving/resolving phases
     let progress_transfer = progress_channel.clone();
+    let mut due = at_most_every(PROGRESS_INTERVAL);
     callbacks.transfer_progress(move |stats| {
+        if !due() {
+            return !stop();
+        }
         let received = stats.received_objects() as u32;
         let total = stats.total_objects() as u32;
         let indexed = stats.indexed_deltas() as u32;
@@ -229,7 +233,11 @@ fn clone_into(
     let mut checkout_builder = git2::build::CheckoutBuilder::new();
     let progress_checkout = progress_channel.clone();
 
+    let mut due = at_most_every(PROGRESS_INTERVAL);
     checkout_builder.progress(move |path, current, total| {
+        if !due() {
+            return;
+        }
         let path_str = path
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();

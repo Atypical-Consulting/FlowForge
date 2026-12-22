@@ -12,6 +12,7 @@ use specta::Type;
 use specta_typescript::Number;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -92,6 +93,21 @@ pub struct RemoteInfo {
 /// Receiver for progress events. A Tauri `Channel` in production, a no-op
 /// closure in tests.
 pub type ProgressSink = Arc<dyn Fn(SyncProgress) + Send + Sync>;
+
+/// libgit2 reports every single object: 190,000 events for a 20 MB repository,
+/// each of them a message to the window. True at most once per interval.
+pub(crate) fn at_most_every(interval: Duration) -> impl FnMut() -> bool {
+    let mut last: Option<Instant> = None;
+    move || {
+        let due = last.is_none_or(|last| last.elapsed() >= interval);
+        if due {
+            last = Some(Instant::now());
+        }
+        due
+    }
+}
+
+pub(crate) const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 fn channel_sink(channel: Channel<SyncProgress>) -> ProgressSink {
     Arc::new(move |event| {
@@ -354,15 +370,16 @@ fn push_with_libgit2(
     let mut callbacks = git2::RemoteCallbacks::new();
 
     let progress_pack = progress.clone();
-    callbacks.pack_progress(move |stage, current, total| match stage {
-        git2::PackBuilderStage::AddingObjects => progress_pack(SyncProgress::Counting {
-            current: current as u32,
-            total: total as u32,
-        }),
-        git2::PackBuilderStage::Deltafication => progress_pack(SyncProgress::Compressing {
-            current: current as u32,
-            total: total as u32,
-        }),
+    let mut due = at_most_every(PROGRESS_INTERVAL);
+    callbacks.pack_progress(move |stage, current, total| {
+        if !due() {
+            return;
+        }
+        let (current, total) = (current as u32, total as u32);
+        progress_pack(match stage {
+            git2::PackBuilderStage::AddingObjects => SyncProgress::Counting { current, total },
+            git2::PackBuilderStage::Deltafication => SyncProgress::Compressing { current, total },
+        });
     });
 
     let rejection_sink = rejection.clone();
@@ -418,7 +435,11 @@ pub fn fetch_remote(
     let mut callbacks = git2::RemoteCallbacks::new();
 
     let progress_transfer = progress.clone();
+    let mut due = at_most_every(PROGRESS_INTERVAL);
     callbacks.transfer_progress(move |stats| {
+        if !due() {
+            return true;
+        }
         progress_transfer(SyncProgress::Transferring {
             current: stats.received_objects() as u32,
             total: stats.total_objects() as u32,
@@ -1007,6 +1028,14 @@ mod tests {
         assert!(fx.work.workdir().unwrap().join("hook-ran").exists());
         assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
         assert_eq!(fx.work.refname_to_id("refs/remotes/origin/main").unwrap(), oid);
+    }
+
+    #[test]
+    fn progress_is_not_reported_more_often_than_asked() {
+        let mut due = at_most_every(Duration::from_secs(3600));
+        assert_eq!([due(), due(), due()], [true, false, false]);
+        let mut due = at_most_every(Duration::ZERO);
+        assert_eq!([due(), due()], [true, true]);
     }
 
     #[test]
