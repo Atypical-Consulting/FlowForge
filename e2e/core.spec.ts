@@ -203,3 +203,22 @@ test("opening a folder of a repository lists the repository once", async ({
   }
   expect(recent()).toEqual([repo.path, other.path]);
 });
+
+test("the welcome page can be scrolled in a low window", async ({
+  app,
+  page,
+}) => {
+  await page.setViewportSize({ width: 600, height: 400 });
+  await app.launch();
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Clone Repository" }).click();
+  await page.mouse.move(300, 300);
+  await page.mouse.wheel(0, 1000);
+  await expect(
+    main.getByRole("button", { name: "Clone", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  await page.mouse.wheel(0, -1000);
+  await expect(main.getByRole("img", { name: "FlowForge" })).toBeInViewport({
+    ratio: 1,
+  });
+});
