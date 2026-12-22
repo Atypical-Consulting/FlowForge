@@ -285,7 +285,11 @@ pub fn push_branch(
     };
 
     let (branch_name, local_oid) = current_branch(repo, "push")?;
-    let (target, set_upstream) = push_target(repo, remote_name, &branch_name);
+    let mapped = mapped_push_target(&remote_obj, &branch_name);
+    let (target, set_upstream) = match &mapped {
+        Some(to) => (to.strip_prefix("refs/heads/").unwrap_or(to).to_string(), false),
+        None => push_target(repo, remote_name, &branch_name),
+    };
     let tracking_name = format!("{}/{}", remote_name, target);
 
     let remote_oid = repo
@@ -317,7 +321,8 @@ pub fn push_branch(
         )?,
     };
 
-    let refspec = format!("refs/heads/{branch_name}:refs/heads/{target}");
+    let to = mapped.unwrap_or_else(|| format!("refs/heads/{target}"));
+    let refspec = format!("refs/heads/{branch_name}:{to}");
     // The tracking ref may be stale: a branch deleted on the server (typically
     // after its pull request was merged) has to be pushed again.
     let nothing_to_push = if git_available() {
@@ -359,7 +364,11 @@ pub fn push_branch(
 
     Ok(SyncResult {
         success: true,
-        message: format!("Pushed {} to {}", branch_name, remote_name),
+        message: if to.starts_with("refs/heads/") {
+            format!("Pushed {branch_name} to {remote_name}")
+        } else {
+            format!("Pushed {branch_name} to {to} on {remote_name}")
+        },
         commits_transferred: commits_to_push,
         remote: remote_name.to_string(),
         branch: Some(branch_name),
@@ -367,6 +376,25 @@ pub fn push_branch(
         up_to_date: false,
         upstream_set,
     })
+}
+
+/// Where `remote.<name>.push` sends `branch`, such as `refs/for/main` for a review
+/// in Gerrit. None when it does not say, or says the branch of the same name.
+fn mapped_push_target(remote: &git2::Remote<'_>, branch: &str) -> Option<String> {
+    let refname = format!("refs/heads/{branch}");
+    remote
+        .refspecs()
+        .filter(|spec| spec.direction() == git2::Direction::Push)
+        .find_map(|spec| {
+            let from = ["HEAD", "@", branch, &refname].into_iter().find(|name| spec.src_matches(name))?;
+            let to = spec.transform(from).ok()?.as_str().ok()?.to_string();
+            // A refspec without a target means the same name.
+            if to == from {
+                return None;
+            }
+            let to = if to.starts_with("refs/") { to } else { format!("refs/heads/{to}") };
+            (to != refname).then_some(to)
+        })
 }
 
 /// Branch of `remote_name` to push `branch` to, and whether to track it.
@@ -1285,6 +1313,28 @@ mod tests {
         fx.work.config().unwrap().set_str("push.default", "upstream").unwrap();
         push_branch(&fx.work, "origin", noop_sink()).unwrap();
         assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
+    }
+
+    #[test]
+    fn a_push_goes_where_the_remote_is_set_to_take_it() {
+        for refspec in ["refs/heads/*:refs/for/*", "HEAD:refs/for/main", "HEAD"] {
+            let fx = fixture();
+            let server = git2::Repository::open(&fx.bare).unwrap();
+            let before = server.refname_to_id("refs/heads/main").unwrap();
+            fx.work.config().unwrap().set_str("remote.origin.push", refspec).unwrap();
+            let oid = commit_file(&fx.work, "b.txt", "b");
+
+            let pushed = push_branch(&fx.work, "origin", noop_sink()).unwrap();
+
+            if refspec == "HEAD" {
+                assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
+                continue;
+            }
+            assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), before, "{refspec}");
+            assert_eq!(server.refname_to_id("refs/for/main").unwrap(), oid, "{refspec}");
+            assert_eq!((pushed.commits_transferred, pushed.upstream_set), (1, false));
+            assert_eq!(pushed.message, "Pushed main to refs/for/main on origin");
+        }
     }
 
     #[test]
