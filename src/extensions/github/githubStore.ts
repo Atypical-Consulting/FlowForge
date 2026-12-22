@@ -15,10 +15,6 @@ import { commands, type GitHubError } from "../../bindings";
 import { queryClient } from "../../core/lib/queryClient";
 import type { AuthStep } from "./types";
 
-// Deduplication guard: prevents duplicate "Linked to" toast
-// (React StrictMode double-fires effects, causing two detectRemotes calls)
-let lastLinkedToastRepo: string | null = null;
-
 // Number of the last remote detection: an older one answering late is ignored
 let latestDetection = 0;
 
@@ -422,16 +418,6 @@ export const useGitHubStore = create<GitHubState>()(
             false,
             "github/remotes-detected",
           );
-
-          // Show info toast if remotes found and authenticated (deduplicate)
-          if (result.data.length > 0 && get().isAuthenticated) {
-            const first = result.data[get().selectedRemoteIndex];
-            const key = `${first.owner}/${first.repo}`;
-            if (lastLinkedToastRepo !== key) {
-              lastLinkedToastRepo = key;
-              toast.info(`Linked to github.com/${key}`);
-            }
-          }
         } catch {
           // Silent fail
         }
@@ -439,7 +425,6 @@ export const useGitHubStore = create<GitHubState>()(
 
       resetRemotes: () => {
         latestDetection++;
-        lastLinkedToastRepo = null;
         set(
           { detectedRemotes: [], selectedRemoteIndex: 0 },
           false,

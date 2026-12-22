@@ -1,7 +1,8 @@
 /**
  * GitHub toolbar status button with rate limit badge.
  *
- * Custom toolbar widget rendered via renderCustom.
+ * Custom toolbar widget rendered via renderCustom. Its tooltip names the
+ * account and the GitHub repository the open one is linked to.
  * Shows GitHub icon with colored dot indicating rate limit status:
  * - Green: >50% remaining
  * - Yellow: 10-50% remaining
@@ -23,6 +24,10 @@ export function GitHubStatusButton({ tabIndex }: GitHubStatusButtonProps) {
   const username = useGitHubStore((s) => s.username);
   const rateLimit = useGitHubStore((s) => s.rateLimit);
 
+  const linked = useGitHubStore(
+    (s) => s.detectedRemotes[s.selectedRemoteIndex] ?? null,
+  );
+
   const handleClick = () => {
     if (isAuthenticated) {
       openBlade("ext:github:account", {});
@@ -41,7 +46,7 @@ export function GitHubStatusButton({ tabIndex }: GitHubStatusButtonProps) {
   }
 
   const tooltip = isAuthenticated
-    ? `GitHub: @${username}${rateLimit ? ` (${rateLimit.remaining} requests remaining)` : ""}`
+    ? `GitHub: @${username}${linked ? `, linked to ${linked.owner}/${linked.repo}` : ""}${rateLimit ? ` (${rateLimit.remaining} requests remaining)` : ""}`
     : "Sign in to GitHub";
 
   return (

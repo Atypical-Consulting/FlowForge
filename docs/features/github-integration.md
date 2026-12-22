@@ -30,7 +30,7 @@ Stay on top of issues without context-switching to your browser.
 
 ## Automatic Remote Detection
 
-FlowForge automatically detects GitHub remotes when you open a repository. If a remote matches `github.com`, the GitHub entries appear in the **Repository** menu — no manual configuration needed.
+FlowForge automatically detects GitHub remotes when you open a repository. If a remote matches `github.com`, the GitHub entries appear in the **Repository** menu — no manual configuration needed. Hover the GitHub button of the toolbar to see your account and the linked repository.
 
 ## Learn More
 
