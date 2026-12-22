@@ -135,6 +135,8 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
           setHighlightedIndex((i) => Math.max(i - 1, 0));
           break;
         case "Enter":
+          // A focused button (remote toggle, clear, trigger) handles its own.
+          if ((e.target as HTMLElement).closest("button")) return;
           e.preventDefault();
           if (highlightedIndex >= 0 && allItems[highlightedIndex]) {
             const item = allItems[highlightedIndex];

@@ -126,4 +126,15 @@ describe("BranchSwitcher keyboard use", () => {
 
     expect(onSelect).toHaveBeenCalledWith("beta", false);
   });
+
+  it("leaves Enter to the focused button inside the dropdown", async () => {
+    const onSelect = await open();
+    const filter = screen.getByPlaceholderText("Filter branches...");
+    fireEvent.keyDown(filter, { key: "ArrowDown" });
+
+    // fireEvent returns false when the default action (the click) is prevented
+    const toggle = screen.getByRole("switch");
+    expect(fireEvent.keyDown(toggle, { key: "Enter" })).toBe(true);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
 });
