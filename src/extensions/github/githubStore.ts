@@ -105,6 +105,7 @@ export const useGitHubStore = create<GitHubState>()(
       // -------------------------------------------------------------------
 
       startDeviceFlow: async (selectedScopes: string[]) => {
+        if (get().isAuthenticating) return;
         set(
           { isAuthenticating: true, authError: null },
           false,

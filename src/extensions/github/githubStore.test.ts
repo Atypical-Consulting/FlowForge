@@ -102,4 +102,13 @@ describe("GitHub sign-in", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(commands.githubPollAuth.mock.calls).toEqual([["device-2", 5]]);
   });
+
+  it("starts a single flow however often Continue is pressed", async () => {
+    commands.githubPollAuth.mockResolvedValue(err("AuthorizationPending"));
+    await Promise.all([
+      store().startDeviceFlow(["repo"]),
+      store().startDeviceFlow(["repo"]),
+    ]);
+    expect(commands.githubStartDeviceFlow).toHaveBeenCalledOnce();
+  });
 });
