@@ -7,7 +7,7 @@ use tauri::State;
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, file_statuses};
 
 /// Status of a file in the working directory or index.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -353,23 +353,19 @@ pub(crate) fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, G
         .recurse_untracked_dirs(true)
         .include_ignored(false);
 
-    let statuses = repo.statuses(Some(&mut opts))?;
+    let statuses = file_statuses(repo, &mut opts)?;
     let announced = intent_to_add_paths(&repo.index()?);
 
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
     let mut untracked = Vec::new();
 
-    for entry in statuses.iter() {
-        let status = entry.status();
-        let file_path = entry.path().unwrap_or("").to_string();
-
+    for (file_path, status) in statuses {
         // Check for staged changes (INDEX_*)
         if status.intersects(
             git2::Status::INDEX_NEW
                 | git2::Status::INDEX_MODIFIED
                 | git2::Status::INDEX_DELETED
-                | git2::Status::INDEX_RENAMED
                 | git2::Status::INDEX_TYPECHANGE,
         ) && !announced.iter().any(|p| p == Path::new(&file_path))
         {
@@ -377,12 +373,6 @@ pub(crate) fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, G
                 FileStatus::Added
             } else if status.contains(git2::Status::INDEX_DELETED) {
                 FileStatus::Deleted
-            } else if status.contains(git2::Status::INDEX_RENAMED) {
-                let old_path = entry
-                    .head_to_index()
-                    .and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().to_string()))
-                    .unwrap_or_default();
-                FileStatus::Renamed { old_path }
             } else {
                 FileStatus::Modified
             };
@@ -399,17 +389,10 @@ pub(crate) fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, G
         if status.intersects(
             git2::Status::WT_MODIFIED
                 | git2::Status::WT_DELETED
-                | git2::Status::WT_TYPECHANGE
-                | git2::Status::WT_RENAMED,
+                | git2::Status::WT_TYPECHANGE,
         ) {
             let file_status = if status.contains(git2::Status::WT_DELETED) {
                 FileStatus::Deleted
-            } else if status.contains(git2::Status::WT_RENAMED) {
-                let old_path = entry
-                    .index_to_workdir()
-                    .and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().to_string()))
-                    .unwrap_or_default();
-                FileStatus::Renamed { old_path }
             } else {
                 FileStatus::Modified
             };
@@ -522,10 +505,11 @@ fn stage_path(
     Ok(())
 }
 
-/// Whether git runs an external program (Git LFS, git-crypt...) on `path`.
-/// libgit2 ignores those filters and would store the raw file.
-fn has_external_filter(repo: &git2::Repository, path: &Path) -> bool {
-    let filter = repo.get_attr(path, "filter", git2::AttrCheckFlags::FILE_THEN_INDEX);
+/// Whether git converts `path` in a way libgit2 ignores, which would store the
+/// raw file: an external program (Git LFS, git-crypt...) or another encoding.
+pub(crate) fn has_external_filter(repo: &git2::Repository, path: &Path) -> bool {
+    let attribute = |name| repo.get_attr(path, name, git2::AttrCheckFlags::FILE_THEN_INDEX);
+    let filter = attribute("filter");
     let (Ok(Some(name)), Ok(config)) = (filter, repo.config().and_then(|mut c| c.snapshot()))
     else {
         return false;
@@ -650,15 +634,8 @@ fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
     opts.show(git2::StatusShow::Workdir)
         .include_untracked(true)
         .recurse_untracked_dirs(true);
-    let statuses = repo.statuses(Some(&mut opts))?;
-    let mut paths = Vec::new();
-    for entry in statuses.iter() {
-        if let Some(delta) = entry.index_to_workdir()
-            && let Some(path) = delta.new_file().path().or(delta.old_file().path())
-        {
-            paths.push(path.to_path_buf());
-        }
-    }
+    let paths: Vec<String> =
+        file_statuses(repo, &mut opts)?.into_iter().map(|(path, _)| path).collect();
     stage_paths(repo, &paths)
 }
 
@@ -1617,5 +1594,38 @@ mod tests {
                 git_with_input(&repo, &["update-index", "--index-info"], &before).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn files_a_sparse_checkout_leaves_out_are_not_deleted() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo};
+        let (dir, repo) = init_repo();
+        for folder in ["in", "out"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+            commit_file(&repo, &format!("{folder}/a"), "one\n", folder);
+        }
+        git(&repo, &["sparse-checkout", "set", "in"]);
+
+        assert!(staging_status(&repo).unwrap().unstaged.is_empty());
+        stage_all_in_repo(&repo).unwrap();
+
+        assert!(!dir.path().join("out").exists());
+        assert_eq!(git(&repo, &["status", "--short"]), "");
+    }
+
+    #[test]
+    fn a_filtered_file_is_only_modified_when_its_content_is() {
+        use crate::gitflow::test_support::{commit_file, commit_filter, git, init_repo, write_file};
+        let (_dir, repo) = init_repo();
+        commit_filter(&repo);
+        commit_file(&repo, "a.up", "one\n", "add a");
+        fs::remove_file(repo.workdir().unwrap().join("a.up")).unwrap();
+        git(&repo, &["checkout", "a.up"]);
+
+        // Same content, saved later.
+        write_file(&repo, "a.up", "ONE\n");
+        assert!(staging_status(&repo).unwrap().unstaged.is_empty());
+        write_file(&repo, "a.up", "TWO\n");
+        assert_eq!(staging_status(&repo).unwrap().unstaged.len(), 1);
     }
 }

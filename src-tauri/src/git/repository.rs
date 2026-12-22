@@ -1,9 +1,12 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::git::cli::run_git;
 use crate::git::error::GitError;
+use crate::git::staging::has_external_filter;
 
 /// Repository status information sent to frontend.
 ///
@@ -107,10 +110,74 @@ pub(crate) fn merge_message(repo: &git2::Repository) -> Option<String> {
 
 /// Taken by whatever rewrites the index or moves HEAD, see
 /// [`RepositoryState::with_index`]. Not reentrant.
+static INDEX_LOCK: Mutex<()> = Mutex::new(());
+
 pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
-    static INDEX_LOCK: Mutex<()> = Mutex::new(());
     // A panic in another command leaves nothing to repair here.
     INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Path and status of the files that `opts` asks for, as git sees them.
+///
+/// libgit2 takes the files a sparse checkout leaves out for deleted ones, and
+/// those that go through an external filter for edited ones once touched.
+pub(crate) fn file_statuses(
+    repo: &git2::Repository,
+    opts: &mut git2::StatusOptions,
+) -> Result<Vec<(String, git2::Status)>, GitError> {
+    use git2::Status;
+    const SKIP_WORKTREE: u16 = 1 << 14;
+
+    let index = repo.index()?;
+    let mut files: Vec<(String, Status)> = repo
+        .statuses(Some(opts))?
+        .iter()
+        .map(|entry| (entry.path().unwrap_or("").to_string(), entry.status()))
+        .collect();
+
+    let mut filtered = HashSet::new();
+    let mut conflicted = HashSet::new();
+    for (path, status) in &mut files {
+        if status.contains(Status::WT_DELETED)
+            && index
+                .get_path(Path::new(path), 0)
+                .is_some_and(|entry| entry.flags_extended & SKIP_WORKTREE != 0)
+        {
+            status.remove(Status::WT_DELETED);
+        }
+        if status.contains(Status::WT_MODIFIED) && has_external_filter(repo, Path::new(path)) {
+            filtered.insert(path.clone());
+        }
+        if status.contains(Status::CONFLICTED) {
+            conflicted.insert(path.clone());
+        }
+    }
+    if !filtered.is_empty() {
+        // Git remembers the answer in the index, unless a command here uses it.
+        let lock = INDEX_LOCK.try_lock();
+        let locks = if lock.is_ok() { "1" } else { "0" };
+        let args = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"];
+        if let Ok(output) = run_git(repo, &args, &[("GIT_OPTIONAL_LOCKS", locks.to_string())], &[]) {
+            for line in String::from_utf8_lossy(&output).split('\0') {
+                if let Some((state, path)) = line.split_at_checked(3)
+                    && state.as_bytes()[1] != b' '
+                {
+                    filtered.remove(path);
+                }
+            }
+            for (path, status) in &mut files {
+                if filtered.contains(path) {
+                    status.remove(Status::WT_MODIFIED);
+                }
+            }
+        }
+    }
+    files.retain(|(path, status)| {
+        // The folder of a submodule in conflict is no untracked repository.
+        let folder = path.strip_suffix('/');
+        !status.is_empty() && !folder.is_some_and(|folder| conflicted.contains(folder))
+    });
+    Ok(files)
 }
 
 /// Keep edits made in the same second as the last index write visible to git.
@@ -260,8 +327,7 @@ impl RepositoryState {
             opts.include_untracked(true)
                 .recurse_untracked_dirs(false);
 
-            let statuses = repo.statuses(Some(&mut opts))?;
-            let is_dirty = !statuses.is_empty();
+            let is_dirty = !file_statuses(&repo, &mut opts)?.is_empty();
 
             // Extract repo name from path
             let repo_name = path

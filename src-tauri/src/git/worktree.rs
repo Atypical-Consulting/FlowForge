@@ -6,7 +6,7 @@ use tauri::State;
 use crate::git::branch::{ensure_merged, head_commit};
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, file_statuses};
 
 /// Status of a worktree's working directory.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -60,11 +60,11 @@ fn get_worktree_status(repo: &git2::Repository) -> WorktreeStatus {
     // Submodules count: work in one is lost with the worktree.
     opts.include_untracked(true).recurse_untracked_dirs(false);
 
-    match repo.statuses(Some(&mut opts)) {
+    match file_statuses(repo, &mut opts) {
         Ok(statuses) => {
             let has_conflicts = statuses
                 .iter()
-                .any(|entry| entry.status().contains(git2::Status::CONFLICTED));
+                .any(|(_, status)| status.contains(git2::Status::CONFLICTED));
 
             if has_conflicts {
                 WorktreeStatus::Conflicts
