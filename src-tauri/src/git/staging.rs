@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use tauri::State;
 
-use crate::git::diff::extract_hunks_from_diff;
+use crate::git::diff::{apply_changes, file_patch};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -117,6 +117,170 @@ impl SelectedLines {
     fn selects_deletion(&self, old_lineno: u32) -> bool {
         self.deletions.contains(&old_lineno)
     }
+
+    fn selects(&self, line: &git2::DiffLine) -> bool {
+        match line.origin() {
+            '+' => line.new_lineno().is_some_and(|n| self.selects_addition(n)),
+            '-' => line.old_lineno().is_some_and(|n| self.selects_deletion(n)),
+            _ => false,
+        }
+    }
+}
+
+/// Tree of HEAD, or `None` on an unborn branch.
+fn head_tree(repo: &git2::Repository) -> Result<Option<git2::Tree<'_>>, GitError> {
+    match repo.head() {
+        Ok(head) => Ok(Some(head.peel_to_tree()?)),
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Text patch of `path` in `diff`, checked to contain every hunk of `hunks`.
+fn text_patch<'d>(
+    diff: &'d git2::Diff<'_>,
+    path: &str,
+    hunks: &[u32],
+) -> Result<git2::Patch<'d>, GitError> {
+    let patch = file_patch(diff, path)?;
+    let total = match &patch {
+        Some(patch) if patch.delta().flags().is_binary() => {
+            return Err(GitError::BinaryPartialStaging);
+        }
+        Some(patch) => patch.num_hunks() as u32,
+        None => 0,
+    };
+    if let Some(&idx) = hunks.iter().find(|&&idx| idx >= total) {
+        return Err(GitError::HunkIndexOutOfRange(idx));
+    }
+    patch.ok_or(GitError::HunkIndexOutOfRange(0))
+}
+
+/// Replace the staged content of `path`.
+fn write_staged_content(
+    repo: &git2::Repository,
+    path: &str,
+    content: &[u8],
+) -> Result<(), GitError> {
+    let mut index = repo.index()?;
+    let entry = index
+        .get_path(Path::new(path), 0)
+        .unwrap_or_else(|| git2::IndexEntry {
+            ctime: git2::IndexTime::new(0, 0),
+            mtime: git2::IndexTime::new(0, 0),
+            dev: 0,
+            ino: 0,
+            mode: 0o100644,
+            uid: 0,
+            gid: 0,
+            file_size: 0,
+            id: git2::Oid::ZERO_SHA1,
+            flags: 0,
+            flags_extended: 0,
+            path: path.as_bytes().to_vec(),
+        });
+    index.add_frombuffer(&entry, content)?;
+    index.write()?;
+    Ok(())
+}
+
+fn stage_hunks_in_repo(
+    repo: &git2::Repository,
+    path: &str,
+    hunk_indices: &[u32],
+) -> Result<(), GitError> {
+    let mut diff_opts = git2::DiffOptions::new();
+    diff_opts.pathspec(path);
+    let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
+    text_patch(&diff, path, hunk_indices)?;
+
+    let mut current = 0;
+    let mut apply_opts = git2::ApplyOptions::new();
+    apply_opts.hunk_callback(|_| {
+        current += 1;
+        hunk_indices.contains(&(current - 1))
+    });
+    repo.apply(&diff, git2::ApplyLocation::Index, Some(&mut apply_opts))?;
+    Ok(())
+}
+
+fn stage_lines_in_repo(
+    repo: &git2::Repository,
+    path: &str,
+    hunk_index: u32,
+    line_ranges: &[LineRange],
+) -> Result<(), GitError> {
+    let mut diff_opts = git2::DiffOptions::new();
+    diff_opts.pathspec(path);
+    let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
+    let patch = text_patch(&diff, path, &[hunk_index])?;
+
+    let base = match repo.index()?.get_path(Path::new(path), 0) {
+        Some(entry) => repo.find_blob(entry.id)?.content().to_vec(),
+        None => Vec::new(),
+    };
+    let selection = SelectedLines::from_ranges(line_ranges);
+    let content = apply_changes(&base, &patch, |hunk, line| {
+        hunk == hunk_index && selection.selects(line)
+    })?;
+    write_staged_content(repo, path, &content)
+}
+
+/// Rebuild the staged content of `path` from HEAD, keeping only the staged
+/// changes for which `keep(hunk, line)` holds.
+fn keep_staged_changes(
+    repo: &git2::Repository,
+    path: &str,
+    hunks: &[u32],
+    keep: impl Fn(u32, &git2::DiffLine) -> bool,
+) -> Result<(), GitError> {
+    let head_tree = head_tree(repo)?;
+    let mut diff_opts = git2::DiffOptions::new();
+    diff_opts.pathspec(path);
+    let diff = repo.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut diff_opts))?;
+    let patch = text_patch(&diff, path, hunks)?;
+
+    let head_entry = head_tree
+        .as_ref()
+        .and_then(|tree| tree.get_path(Path::new(path)).ok());
+    let base = match &head_entry {
+        Some(entry) => repo.find_blob(entry.id())?.content().to_vec(),
+        None => Vec::new(),
+    };
+    let content = apply_changes(&base, &patch, keep)?;
+    write_staged_content(repo, path, &content)
+}
+
+fn unstage_lines_in_repo(
+    repo: &git2::Repository,
+    path: &str,
+    hunk_index: u32,
+    line_ranges: &[LineRange],
+) -> Result<(), GitError> {
+    let selection = SelectedLines::from_ranges(line_ranges);
+    keep_staged_changes(repo, path, &[hunk_index], |hunk, line| {
+        hunk != hunk_index || !selection.selects(line)
+    })
+}
+
+fn unstage_hunks_in_repo(
+    repo: &git2::Repository,
+    path: &str,
+    hunk_indices: &[u32],
+) -> Result<(), GitError> {
+    let head_tree = head_tree(repo)?;
+    let mut diff_opts = git2::DiffOptions::new();
+    diff_opts.pathspec(path);
+    let diff = repo.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut diff_opts))?;
+    let total = text_patch(&diff, path, hunk_indices)?.num_hunks() as u32;
+
+    // Every hunk: put the whole file back, mode included.
+    if (0..total).all(|hunk| hunk_indices.contains(&hunk)) {
+        return unstage_file_in_repo(repo, path);
+    }
+    keep_staged_changes(repo, path, hunk_indices, |hunk, _| {
+        !hunk_indices.contains(&hunk)
+    })
 }
 
 /// Get the current staging status of the repository.
@@ -282,6 +446,24 @@ pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Resu
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Put the index entry of `path` back to its HEAD state.
+fn unstage_file_in_repo(repo: &git2::Repository, path: &str) -> Result<(), GitError> {
+    match repo.head() {
+        Ok(head_ref) => {
+            let head_commit = head_ref.peel_to_commit()?;
+            repo.reset_default(Some(&head_commit.into_object()), [Path::new(path)])?;
+        }
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
+            // Fresh repo with no commits - just remove from index
+            let mut index = repo.index()?;
+            index.remove_path(Path::new(path))?;
+            index.write()?;
+        }
+        Err(e) => return Err(GitError::from(e)),
+    }
+    Ok(())
+}
+
 /// Unstage a single file (remove from index, keep workdir changes).
 ///
 /// The path must be relative to the repository root.
@@ -295,22 +477,7 @@ pub async fn unstage_file(path: String, state: State<'_, RepositoryState>) -> Re
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        // Try to get HEAD commit
-        match repo.head() {
-            Ok(head_ref) => {
-                let head_commit = head_ref.peel_to_commit()?;
-                repo.reset_default(Some(&head_commit.into_object()), [Path::new(&path)])?;
-            }
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
-                // Fresh repo with no commits - just remove from index
-                let mut index = repo.index()?;
-                index.remove_path(Path::new(&path))?;
-                index.write()?;
-            }
-            Err(e) => return Err(GitError::from(e)),
-        }
-
-        Ok(())
+        unstage_file_in_repo(&repo, &path)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -473,39 +640,7 @@ pub async fn stage_hunks(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        // Generate diff: index -> workdir for this file
-        let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec(&path);
-        let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
-
-        // Check binary
-        let (_hunks, _detailed, is_binary) = extract_hunks_from_diff(&diff, false)?;
-        if is_binary {
-            return Err(GitError::BinaryPartialStaging);
-        }
-
-        // Count total hunks to validate indices
-        let total_hunks = _hunks.len() as u32;
-        for &idx in &hunk_indices {
-            if idx >= total_hunks {
-                return Err(GitError::HunkIndexOutOfRange(idx));
-            }
-        }
-
-        let hunk_set: HashSet<u32> = hunk_indices.into_iter().collect();
-        let hunk_counter = std::cell::Cell::new(0u32);
-
-        let mut apply_opts = git2::ApplyOptions::new();
-        apply_opts.hunk_callback(|_hunk| {
-            let current = hunk_counter.get();
-            hunk_counter.set(current + 1);
-            hunk_set.contains(&current)
-        });
-
-        // Apply filtered diff to index
-        repo.apply(&diff, git2::ApplyLocation::Index, Some(&mut apply_opts))?;
-
-        Ok(())
+        stage_hunks_in_repo(&repo, &path, &hunk_indices)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -533,152 +668,7 @@ pub async fn unstage_hunks(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        // Get HEAD tree (handle unborn branch)
-        let head_tree = match repo.head() {
-            Ok(head_ref) => Some(head_ref.peel_to_tree()?),
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
-            Err(e) => return Err(GitError::from(e)),
-        };
-
-        // Generate diff: HEAD -> index for this file
-        let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec(&path);
-        let diff = repo.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut diff_opts))?;
-
-        let (_hunks, detailed_hunks, is_binary) = extract_hunks_from_diff(&diff, true)?;
-        if is_binary {
-            return Err(GitError::BinaryPartialStaging);
-        }
-
-        let total_hunks = detailed_hunks.len() as u32;
-        for &idx in &hunk_indices {
-            if idx >= total_hunks {
-                return Err(GitError::HunkIndexOutOfRange(idx));
-            }
-        }
-
-        let hunk_set: HashSet<u32> = hunk_indices.into_iter().collect();
-
-        // If all hunks are being unstaged, use the simple approach
-        if hunk_set.len() as u32 == total_hunks {
-            // Check if file is new (not in HEAD)
-            let file_in_head = head_tree
-                .as_ref()
-                .and_then(|t| t.get_path(Path::new(&path)).ok())
-                .is_some();
-
-            if file_in_head {
-                let head_obj = repo.head()?.peel_to_commit()?.into_object();
-                repo.reset_default(Some(&head_obj), [Path::new(&path)])?;
-            } else {
-                // File is new (not in HEAD) — remove from index entirely
-                let mut index = repo.index()?;
-                index.remove_path(Path::new(&path))?;
-                index.write()?;
-            }
-            return Ok(());
-        }
-
-        // Partial unstage: rebuild index content keeping only non-selected hunks
-        // Get HEAD content for the file
-        let head_content = if let Some(ref tree) = head_tree {
-            match tree.get_path(Path::new(&path)) {
-                Ok(entry) => {
-                    let blob = repo.find_blob(entry.id())?;
-                    String::from_utf8_lossy(blob.content()).to_string()
-                }
-                Err(_) => String::new(),
-            }
-        } else {
-            String::new()
-        };
-
-        let head_lines: Vec<&str> = head_content.lines().collect();
-
-        // Build result by starting with HEAD content and applying only hunks NOT in hunk_set
-        let mut result_lines: Vec<String> = Vec::new();
-        let mut old_line_idx: usize = 0; // 0-based position in head_lines
-
-        for hunk in &detailed_hunks {
-            let hunk_old_start = if hunk.old_start == 0 {
-                0
-            } else {
-                (hunk.old_start - 1) as usize
-            };
-
-            // Copy lines from HEAD before this hunk
-            while old_line_idx < hunk_old_start && old_line_idx < head_lines.len() {
-                result_lines.push(head_lines[old_line_idx].to_string());
-                old_line_idx += 1;
-            }
-
-            if hunk_set.contains(&hunk.index) {
-                // This hunk is being UNSTAGED: use HEAD content (skip the hunk's changes)
-                for _ in 0..hunk.old_lines {
-                    if old_line_idx < head_lines.len() {
-                        result_lines.push(head_lines[old_line_idx].to_string());
-                        old_line_idx += 1;
-                    }
-                }
-            } else {
-                // This hunk should REMAIN staged: apply the hunk's changes
-                for line in &hunk.lines {
-                    match line.origin {
-                        crate::git::diff::DiffLineOrigin::Context => {
-                            result_lines.push(line.content.trim_end_matches('\n').to_string());
-                            old_line_idx += 1;
-                        }
-                        crate::git::diff::DiffLineOrigin::Addition => {
-                            result_lines.push(line.content.trim_end_matches('\n').to_string());
-                        }
-                        crate::git::diff::DiffLineOrigin::Deletion => {
-                            old_line_idx += 1;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Copy remaining lines from HEAD after last hunk
-        while old_line_idx < head_lines.len() {
-            result_lines.push(head_lines[old_line_idx].to_string());
-            old_line_idx += 1;
-        }
-
-        // Build result content with proper line endings
-        let mut result_content = result_lines.join("\n");
-        // Preserve trailing newline only if the source (HEAD) content actually had one.
-        // Using `!is_empty()` here would force a trailing newline onto files that lack
-        // one, corrupting the staged blob with a phantom "no newline at end of file".
-        if head_content.ends_with('\n') {
-            result_content.push('\n');
-        }
-
-        // Write result to index
-        let mut index = repo.index()?;
-        if let Some(existing_entry) = index.get_path(Path::new(&path), 0) {
-            index.add_frombuffer(&existing_entry, result_content.as_bytes())?;
-        } else {
-            // Create a new index entry
-            let entry = git2::IndexEntry {
-                ctime: git2::IndexTime::new(0, 0),
-                mtime: git2::IndexTime::new(0, 0),
-                dev: 0,
-                ino: 0,
-                mode: 0o100644,
-                uid: 0,
-                gid: 0,
-                file_size: 0,
-                id: git2::Oid::ZERO_SHA1,
-                flags: 0,
-                flags_extended: 0,
-                path: path.as_bytes().to_vec(),
-            };
-            index.add_frombuffer(&entry, result_content.as_bytes())?;
-        }
-        index.write()?;
-
-        Ok(())
+        unstage_hunks_in_repo(&repo, &path, &hunk_indices)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -717,140 +707,7 @@ pub async fn stage_lines(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        // Generate diff: index -> workdir
-        let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec(&path);
-        let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
-
-        let (_hunks, detailed_hunks, is_binary) = extract_hunks_from_diff(&diff, true)?;
-        if is_binary {
-            return Err(GitError::BinaryPartialStaging);
-        }
-
-        if hunk_index >= detailed_hunks.len() as u32 {
-            return Err(GitError::HunkIndexOutOfRange(hunk_index));
-        }
-
-        // Read current index content (base)
-        let index = repo.index()?;
-        let base_content = if let Some(entry) = index.get_path(Path::new(&path), 0) {
-            let blob = repo.find_blob(entry.id)?;
-            String::from_utf8_lossy(blob.content()).to_string()
-        } else {
-            String::new()
-        };
-
-        let base_lines: Vec<&str> = base_content.lines().collect();
-
-        // Build selected line numbers, tagged by coordinate space: additions are keyed
-        // by new_lineno and deletions by old_lineno. These spaces differ, so a single
-        // untagged set would let an addition at new-line N coincidentally stage an
-        // unrelated deletion at old-line N (and vice versa).
-        let selected = SelectedLines::from_ranges(&line_ranges);
-
-        // Build new content by applying selected lines from the target hunk
-        let mut result_lines: Vec<String> = Vec::new();
-        let mut base_idx: usize = 0; // 0-based position in base_lines
-
-        for hunk in &detailed_hunks {
-            let hunk_old_start = if hunk.old_start == 0 {
-                0
-            } else {
-                (hunk.old_start - 1) as usize
-            };
-
-            // Copy base lines before this hunk
-            while base_idx < hunk_old_start && base_idx < base_lines.len() {
-                result_lines.push(base_lines[base_idx].to_string());
-                base_idx += 1;
-            }
-
-            if hunk.index == hunk_index {
-                // This is the target hunk: selectively apply lines
-                for line in &hunk.lines {
-                    match line.origin {
-                        crate::git::diff::DiffLineOrigin::Context => {
-                            result_lines
-                                .push(line.content.trim_end_matches('\n').to_string());
-                            base_idx += 1;
-                        }
-                        crate::git::diff::DiffLineOrigin::Addition => {
-                            // Include addition only if its new_lineno is selected
-                            if let Some(new_no) = line.new_lineno
-                                && selected.selects_addition(new_no) {
-                                    result_lines.push(
-                                        line.content.trim_end_matches('\n').to_string(),
-                                    );
-                                }
-                        }
-                        crate::git::diff::DiffLineOrigin::Deletion => {
-                            // Remove from output (stage deletion) only if old_lineno is selected
-                            if let Some(old_no) = line.old_lineno {
-                                if selected.selects_deletion(old_no) {
-                                    // Stage the deletion: skip this line
-                                    base_idx += 1;
-                                } else {
-                                    // Don't stage: keep the original line
-                                    if base_idx < base_lines.len() {
-                                        result_lines.push(base_lines[base_idx].to_string());
-                                    }
-                                    base_idx += 1;
-                                }
-                            } else {
-                                base_idx += 1;
-                            }
-                        }
-                    }
-                }
-            } else {
-                // Not the target hunk: keep base content (no changes from this hunk)
-                for _ in 0..hunk.old_lines {
-                    if base_idx < base_lines.len() {
-                        result_lines.push(base_lines[base_idx].to_string());
-                        base_idx += 1;
-                    }
-                }
-            }
-        }
-
-        // Copy remaining base lines
-        while base_idx < base_lines.len() {
-            result_lines.push(base_lines[base_idx].to_string());
-            base_idx += 1;
-        }
-
-        // Build result with proper endings.
-        // Preserve trailing newline only if the source (index) content actually had one;
-        // forcing it on a file that lacks one corrupts the staged blob.
-        let mut result_content = result_lines.join("\n");
-        if base_content.ends_with('\n') {
-            result_content.push('\n');
-        }
-
-        // Write to index
-        let mut index = repo.index()?;
-        if let Some(existing_entry) = index.get_path(Path::new(&path), 0) {
-            index.add_frombuffer(&existing_entry, result_content.as_bytes())?;
-        } else {
-            let entry = git2::IndexEntry {
-                ctime: git2::IndexTime::new(0, 0),
-                mtime: git2::IndexTime::new(0, 0),
-                dev: 0,
-                ino: 0,
-                mode: 0o100644,
-                uid: 0,
-                gid: 0,
-                file_size: 0,
-                id: git2::Oid::ZERO_SHA1,
-                flags: 0,
-                flags_extended: 0,
-                path: path.as_bytes().to_vec(),
-            };
-            index.add_frombuffer(&entry, result_content.as_bytes())?;
-        }
-        index.write()?;
-
-        Ok(())
+        stage_lines_in_repo(&repo, &path, hunk_index, &line_ranges)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -889,158 +746,7 @@ pub async fn unstage_lines(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        // Get HEAD tree
-        let head_tree = match repo.head() {
-            Ok(head_ref) => Some(head_ref.peel_to_tree()?),
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
-            Err(e) => return Err(GitError::from(e)),
-        };
-
-        // Generate diff: HEAD -> index
-        let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec(&path);
-        let diff = repo.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut diff_opts))?;
-
-        let (_hunks, detailed_hunks, is_binary) = extract_hunks_from_diff(&diff, true)?;
-        if is_binary {
-            return Err(GitError::BinaryPartialStaging);
-        }
-
-        if hunk_index >= detailed_hunks.len() as u32 {
-            return Err(GitError::HunkIndexOutOfRange(hunk_index));
-        }
-
-        // Get HEAD content as base
-        let head_content = if let Some(ref tree) = head_tree {
-            match tree.get_path(Path::new(&path)) {
-                Ok(entry) => {
-                    let blob = repo.find_blob(entry.id())?;
-                    String::from_utf8_lossy(blob.content()).to_string()
-                }
-                Err(_) => String::new(),
-            }
-        } else {
-            String::new()
-        };
-
-        let head_lines: Vec<&str> = head_content.lines().collect();
-
-        // Build selected line numbers, tagged by coordinate space: additions are keyed
-        // by new_lineno and deletions by old_lineno. Keeping them separate prevents an
-        // addition at new-line N from coincidentally reverting an unrelated deletion at
-        // old-line N (and vice versa).
-        let selected = SelectedLines::from_ranges(&line_ranges);
-
-        // Build result: start with HEAD, apply all hunks except selectively revert target hunk lines
-        let mut result_lines: Vec<String> = Vec::new();
-        let mut old_line_idx: usize = 0; // position in head_lines
-
-        for hunk in &detailed_hunks {
-            let hunk_old_start = if hunk.old_start == 0 {
-                0
-            } else {
-                (hunk.old_start - 1) as usize
-            };
-
-            // Copy HEAD lines before this hunk
-            while old_line_idx < hunk_old_start && old_line_idx < head_lines.len() {
-                result_lines.push(head_lines[old_line_idx].to_string());
-                old_line_idx += 1;
-            }
-
-            if hunk.index == hunk_index {
-                // Target hunk: selectively revert the selected lines
-                for line in &hunk.lines {
-                    match line.origin {
-                        crate::git::diff::DiffLineOrigin::Context => {
-                            result_lines
-                                .push(line.content.trim_end_matches('\n').to_string());
-                            old_line_idx += 1;
-                        }
-                        crate::git::diff::DiffLineOrigin::Addition => {
-                            // If new_lineno is selected, REVERT (don't include)
-                            // Otherwise keep it staged
-                            if let Some(new_no) = line.new_lineno
-                                && !selected.selects_addition(new_no) {
-                                    result_lines.push(
-                                        line.content.trim_end_matches('\n').to_string(),
-                                    );
-                                }
-                        }
-                        crate::git::diff::DiffLineOrigin::Deletion => {
-                            // If old_lineno is selected, REVERT (put line back)
-                            // Otherwise keep it deleted (staged)
-                            if let Some(old_no) = line.old_lineno
-                                && selected.selects_deletion(old_no) {
-                                    // Revert the deletion: restore original line
-                                    if old_line_idx < head_lines.len() {
-                                        result_lines
-                                            .push(head_lines[old_line_idx].to_string());
-                                    }
-                                }
-                            old_line_idx += 1;
-                        }
-                    }
-                }
-            } else {
-                // Non-target hunk: apply all changes (keep them staged)
-                for line in &hunk.lines {
-                    match line.origin {
-                        crate::git::diff::DiffLineOrigin::Context => {
-                            result_lines
-                                .push(line.content.trim_end_matches('\n').to_string());
-                            old_line_idx += 1;
-                        }
-                        crate::git::diff::DiffLineOrigin::Addition => {
-                            result_lines
-                                .push(line.content.trim_end_matches('\n').to_string());
-                        }
-                        crate::git::diff::DiffLineOrigin::Deletion => {
-                            old_line_idx += 1;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Copy remaining HEAD lines
-        while old_line_idx < head_lines.len() {
-            result_lines.push(head_lines[old_line_idx].to_string());
-            old_line_idx += 1;
-        }
-
-        // Build result with proper endings.
-        // Preserve trailing newline only if the source (HEAD) content actually had one;
-        // forcing it on a file that lacks one corrupts the staged blob.
-        let mut result_content = result_lines.join("\n");
-        if head_content.ends_with('\n') {
-            result_content.push('\n');
-        }
-
-        // Write to index
-        let mut index = repo.index()?;
-        if let Some(existing_entry) = index.get_path(Path::new(&path), 0) {
-            index.add_frombuffer(&existing_entry, result_content.as_bytes())?;
-        } else {
-            let entry = git2::IndexEntry {
-                ctime: git2::IndexTime::new(0, 0),
-                mtime: git2::IndexTime::new(0, 0),
-                dev: 0,
-                ino: 0,
-                mode: 0o100644,
-                uid: 0,
-                gid: 0,
-                file_size: 0,
-                id: git2::Oid::ZERO_SHA1,
-                flags: 0,
-                flags_extended: 0,
-                path: path.as_bytes().to_vec(),
-            };
-            index.add_frombuffer(&entry, result_content.as_bytes())?;
-        }
-        index.write()?;
-
-        Ok(())
+        unstage_lines_in_repo(&repo, &path, hunk_index, &line_ranges)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -1049,6 +755,7 @@ pub async fn unstage_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::diff::extract_hunks_from_diff;
     use std::fs;
 
     fn setup_repo() -> (tempfile::TempDir, git2::Repository) {
@@ -1384,5 +1091,222 @@ mod tests {
         let r: LineRange =
             serde_json::from_str(r#"{"start":1,"end":3,"kind":"addition"}"#).unwrap();
         assert_eq!(r.kind, Some(LineRangeKind::Addition));
+    }
+
+    /// Run the real git binary in the repository, isolated from user config.
+    fn git(repo: &git2::Repository, args: &[&str]) -> Vec<u8> {
+        git_with_input(repo, args, b"").expect("git failed")
+    }
+
+    fn git_with_input(
+        repo: &git2::Repository,
+        args: &[&str],
+        input: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        use std::io::Write;
+        let mut child = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo.workdir().unwrap())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        if out.status.success() {
+            Ok(out.stdout)
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).to_string())
+        }
+    }
+
+    fn staged(repo: &git2::Repository, path: &str) -> Vec<u8> {
+        git(repo, &["show", &format!(":{path}")])
+    }
+
+    /// Repository whose HEAD holds `file` = `content`, untouched by autocrlf.
+    fn repo_with(file: &str, content: &[u8]) -> (tempfile::TempDir, git2::Repository) {
+        let (dir, repo) = setup_repo();
+        repo.config().unwrap().set_str("core.autocrlf", "false").unwrap();
+        fs::write(dir.path().join(file), content).unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "base"]);
+        (dir, repo)
+    }
+
+    fn additions(start: u32, end: u32) -> Vec<LineRange> {
+        vec![range(start, end, Some(LineRangeKind::Addition))]
+    }
+
+    #[test]
+    fn partial_staging_keeps_crlf_line_endings() {
+        let (dir, repo) = repo_with("f", b"a\r\nb\r\nc\r\n");
+        fs::write(dir.path().join("f"), b"a\r\nb\r\nc\r\nd\r\ne\r\n").unwrap();
+
+        stage_lines_in_repo(&repo, "f", 0, &additions(4, 4)).unwrap();
+        assert_eq!(staged(&repo, "f"), b"a\r\nb\r\nc\r\nd\r\n");
+
+        git(&repo, &["add", "f"]);
+        unstage_lines_in_repo(&repo, "f", 0, &additions(4, 4)).unwrap();
+        assert_eq!(staged(&repo, "f"), b"a\r\nb\r\nc\r\ne\r\n");
+    }
+
+    #[test]
+    fn partial_staging_handles_a_missing_final_newline() {
+        let (dir, repo) = repo_with("f", b"a\nb");
+        fs::write(dir.path().join("f"), b"new\na\nb\nc").unwrap();
+
+        stage_lines_in_repo(&repo, "f", 0, &additions(1, 1)).unwrap();
+        assert_eq!(staged(&repo, "f"), b"new\na\nb");
+        // Appending after an unterminated line must not glue the two together.
+        stage_lines_in_repo(&repo, "f", 0, &additions(4, 4)).unwrap();
+        assert_eq!(staged(&repo, "f"), b"new\na\nb\nc");
+    }
+
+    #[test]
+    fn partial_staging_keeps_non_utf8_bytes() {
+        let (dir, repo) = repo_with("f", b"caf\xe9\n");
+        fs::write(dir.path().join("f"), b"caf\xe9\nth\xe9\nx\n").unwrap();
+        stage_lines_in_repo(&repo, "f", 0, &additions(2, 2)).unwrap();
+        assert_eq!(staged(&repo, "f"), b"caf\xe9\nth\xe9\n");
+    }
+
+    /// Split `git diff` output into its file header and its hunks.
+    fn split_hunks(diff: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+        let mut parts: Vec<Vec<u8>> = vec![Vec::new()];
+        for line in diff.split_inclusive(|b| *b == b'\n') {
+            if line.starts_with(b"@@ ") {
+                parts.push(Vec::new());
+            }
+            parts.last_mut().unwrap().extend_from_slice(line);
+        }
+        let header = parts.remove(0);
+        (header, parts)
+    }
+
+    /// Random edits, then random hunks or lines are staged and unstaged; the
+    /// index must end up exactly as `git apply --cached` leaves it.
+    #[test]
+    fn partial_staging_matches_git_apply() {
+        // xorshift: deterministic, and no dependency for it.
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut rand = move |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        const DIFF: [&str; 3] = ["diff", "--no-indent-heuristic", "--no-ext-diff"];
+
+        for case in 0..20 {
+            let eol: &[u8] = [&b"\n"[..], b"\r\n"][rand(2)];
+            let word = |r: usize| [&b"a"[..], b"b", b"caf\xe9", b"", b"dd"][r].to_vec();
+            let old: Vec<Vec<u8>> = (0..rand(40) + 1).map(|_| word(rand(5))).collect();
+            let mut new = old.clone();
+            for _ in 0..rand(6) + 1 {
+                let at = rand(new.len() + 1);
+                match rand(3) {
+                    0 => new.insert(at, format!("new{}", rand(9)).into_bytes()),
+                    1 if at < new.len() => drop(new.remove(at)),
+                    _ if at < new.len() => new[at] = format!("mod{}", rand(9)).into_bytes(),
+                    _ => {}
+                }
+            }
+            let (old_end, new_end) = (rand(3) > 0, rand(3) > 0);
+            let join = |lines: &[Vec<u8>], end: bool| {
+                let mut out = lines.join(eol);
+                if end {
+                    out.extend_from_slice(eol);
+                }
+                out
+            };
+            let (dir, repo) = repo_with("f", &join(&old, old_end));
+            fs::write(dir.path().join("f"), join(&new, new_end)).unwrap();
+
+            for unstage in [false, true] {
+                let mut args = DIFF.to_vec();
+                if unstage {
+                    git(&repo, &["add", "f"]);
+                    args.push("--cached");
+                }
+                let (header, hunks) = split_hunks(&git(&repo, &args));
+                if hunks.is_empty() {
+                    continue;
+                }
+                let before = git(&repo, &["ls-files", "-s"]);
+                let apply = |patch: &[u8]| {
+                    let mut args = vec!["apply", "--cached", "--recount"];
+                    if unstage {
+                        args.push("-R");
+                    }
+                    args.push("-");
+                    let result = git_with_input(&repo, &args, patch);
+                    let content = staged(&repo, "f");
+                    git_with_input(&repo, &["update-index", "--index-info"], &before).unwrap();
+                    result.map(|_| content)
+                };
+
+                // Whole hunks.
+                let pick = rand(hunks.len());
+                let expected = apply(&[&header[..], &hunks[pick]].concat()).unwrap();
+                if unstage {
+                    unstage_hunks_in_repo(&repo, "f", &[pick as u32]).unwrap();
+                } else {
+                    stage_hunks_in_repo(&repo, "f", &[pick as u32]).unwrap();
+                }
+                assert_eq!(staged(&repo, "f"), expected, "case {case} hunk, unstage={unstage}");
+                git_with_input(&repo, &["update-index", "--index-info"], &before).unwrap();
+
+                // Single lines: neutralise the others in the patch, the way
+                // `git add -e` documents it.
+                let text: Vec<&[u8]> = hunks[pick].split_inclusive(|b| *b == b'\n').collect();
+                if text.iter().any(|l| l.starts_with(b"\\")) {
+                    // git glues lines around a missing newline; covered above.
+                    continue;
+                }
+                let head = String::from_utf8_lossy(text[0]).to_string();
+                let start = |sign: char| -> u32 {
+                    let at = head.find(sign).unwrap() + 1;
+                    head[at..].split([',', ' ']).next().unwrap().parse().unwrap()
+                };
+                let (mut old_no, mut new_no) = (start('-'), start('+'));
+                let (dropped, kept) = if unstage { (b'-', b'+') } else { (b'+', b'-') };
+                let mut patch = [&header[..], text[0]].concat();
+                let mut ranges = Vec::new();
+                for line in &text[1..] {
+                    let (number, kind) = match line[0] {
+                        b'+' => (new_no, LineRangeKind::Addition),
+                        _ => (old_no, LineRangeKind::Deletion),
+                    };
+                    old_no += u32::from(line[0] != b'+');
+                    new_no += u32::from(line[0] != b'-');
+                    if line[0] == b' ' {
+                        patch.extend_from_slice(line);
+                    } else if rand(2) == 0 {
+                        ranges.push(range(number, number, Some(kind)));
+                        patch.extend_from_slice(line);
+                    } else if line[0] == kept {
+                        patch.push(b' ');
+                        patch.extend_from_slice(&line[1..]);
+                    } else {
+                        assert_eq!(line[0], dropped);
+                    }
+                }
+                if ranges.is_empty() {
+                    continue;
+                }
+                let expected = apply(&patch).unwrap();
+                if unstage {
+                    unstage_lines_in_repo(&repo, "f", pick as u32, &ranges).unwrap();
+                } else {
+                    stage_lines_in_repo(&repo, "f", pick as u32, &ranges).unwrap();
+                }
+                assert_eq!(staged(&repo, "f"), expected, "case {case} lines, unstage={unstage}");
+                git_with_input(&repo, &["update-index", "--index-info"], &before).unwrap();
+            }
+        }
     }
 }

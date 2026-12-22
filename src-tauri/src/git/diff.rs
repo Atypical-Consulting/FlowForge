@@ -153,6 +153,78 @@ pub fn extract_hunks_from_diff(
     ))
 }
 
+/// Patch of `path` in `diff`, if the file is part of it.
+pub(crate) fn file_patch<'d>(
+    diff: &'d git2::Diff<'_>,
+    path: &str,
+) -> Result<Option<git2::Patch<'d>>, git2::Error> {
+    let position = diff.deltas().position(|delta| {
+        [delta.new_file().path(), delta.old_file().path()].contains(&Some(Path::new(path)))
+    });
+    match position {
+        Some(i) => git2::Patch::from_diff(diff, i),
+        None => Ok(None),
+    }
+}
+
+/// Apply to `base` only the changes of `patch` for which `selected(hunk, line)`
+/// holds. Works on raw bytes, so line endings, encoding and a missing final
+/// newline survive exactly as they are in the blobs.
+pub(crate) fn apply_changes(
+    base: &[u8],
+    patch: &git2::Patch,
+    selected: impl Fn(u32, &git2::DiffLine) -> bool,
+) -> Result<Vec<u8>, GitError> {
+    let base_lines: Vec<&[u8]> = base.split_inclusive(|b| *b == b'\n').collect();
+    let eol: &[u8] = if base_lines.first().is_some_and(|l| l.ends_with(b"\r\n")) {
+        b"\r\n"
+    } else {
+        b"\n"
+    };
+    let mut out = Vec::with_capacity(base.len());
+    let push = |out: &mut Vec<u8>, line: &[u8]| {
+        // A line that used to be the unterminated last one now has a successor.
+        if !out.is_empty() && !out.ends_with(b"\n") {
+            out.extend_from_slice(eol);
+        }
+        out.extend_from_slice(line);
+    };
+
+    let mut next = 0; // first base line not yet handled
+    for hunk in 0..patch.num_hunks() {
+        let (header, line_count) = patch.hunk(hunk)?;
+        // For a pure insertion git reports the line *before* the hunk.
+        let start = header.old_start() as usize - usize::from(header.old_lines() > 0);
+        for line in &base_lines[next..start] {
+            push(&mut out, line);
+        }
+        next = start;
+
+        for i in 0..line_count {
+            let line = patch.line_in_hunk(hunk, i)?;
+            match line.origin() {
+                '+' => {
+                    if selected(hunk as u32, &line) {
+                        push(&mut out, line.content());
+                    }
+                }
+                '-' | ' ' => {
+                    if line.origin() == ' ' || !selected(hunk as u32, &line) {
+                        push(&mut out, base_lines[next]);
+                    }
+                    next += 1;
+                }
+                // "\\ No newline at end of file" markers are not content.
+                _ => {}
+            }
+        }
+    }
+    for line in &base_lines[next..] {
+        push(&mut out, line);
+    }
+    Ok(out)
+}
+
 /// Detect Monaco language ID from file extension.
 fn detect_language(path: &str) -> String {
     let ext = Path::new(path)
