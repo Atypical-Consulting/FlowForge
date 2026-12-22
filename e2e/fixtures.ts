@@ -294,29 +294,74 @@ export const test = base.extend<Fixtures>({
     await page.addInitScript(() => {
       const w = window as unknown as Record<string, unknown>;
 
-      // Controls that a screen reader cannot reach or name, on any screen the
-      // test goes through.
+      // What a screen reader cannot reach, name or follow, on any screen the
+      // test goes through. Monaco has its own rules.
       const unreachable = new Set<string>();
       const control = "button, a[href], input, select, textarea, [role=button]";
+      // Roles whose content is read as text, controls included
+      const flat =
+        "button, [role=button], [role=option], [role=menuitem], [role=tab], [role=switch], [role=radio], [role=checkbox]";
+      const nameOf = (el: Element) =>
+        el.textContent?.trim() ||
+        el.getAttribute("aria-label") ||
+        el.getAttribute("aria-labelledby") ||
+        el.getAttribute("title") ||
+        el.getAttribute("placeholder") ||
+        (el as HTMLInputElement).labels?.length ||
+        el.querySelector("img[alt], [aria-label], title");
       const look = () => {
-        const tag = (el: Element) =>
-          (el.cloneNode() as Element).outerHTML.slice(0, 300);
-        for (const button of document.querySelectorAll(
-          "button, [role=button]",
-        )) {
-          if (button.closest(".monaco-editor")) continue;
-          const inner = button.querySelector(control);
-          if (inner) unreachable.add(`inside a button: ${tag(inner)}`);
-          if (
-            !button.textContent?.trim() &&
-            !button.getAttribute("aria-label") &&
-            !button.getAttribute("aria-labelledby") &&
-            !button.getAttribute("title") &&
-            !(button as HTMLButtonElement).labels?.length &&
-            !button.querySelector("img[alt], [aria-label], title")
-          )
-            unreachable.add(`without a name: ${tag(button)}`);
+        const all = (selector: string) =>
+          [...document.querySelectorAll(selector)].filter(
+            (el) => !el.closest(".monaco-editor, .monaco-diff-editor"),
+          );
+        const report = (problem: string, el: Element) =>
+          unreachable.add(
+            `${problem}: ${(el.cloneNode() as Element).outerHTML.slice(0, 300)}`,
+          );
+        for (const el of all(flat)) {
+          const inner = el.querySelector(control);
+          if (inner) report("inside a control", inner);
+          if (!nameOf(el)) report("without a name", el);
         }
+        for (const el of all("select, textarea, input:not([type=hidden])")) {
+          // The text of a list is its options, not its name
+          if (
+            !nameOf(
+              el.tagName === "SELECT" ? (el.cloneNode() as Element) : el,
+            ) &&
+            !(el as HTMLInputElement).labels?.length
+          )
+            report("without a label", el);
+        }
+        for (const el of all(
+          "[role=dialog], [role=listbox], [role=grid], [role=menu], [role=separator][tabindex]",
+        ))
+          if (
+            !el.getAttribute("aria-label") &&
+            !el.getAttribute("aria-labelledby")
+          )
+            report("without a name", el);
+        for (const el of all(
+          "img:not([alt]), svg[role=img]:not([aria-label]):not([aria-labelledby])",
+        ))
+          if (!el.querySelector("title")) report("picture without a text", el);
+        const ids = new Set<string>();
+        for (const el of all("[id]")) {
+          if (ids.has(el.id)) report("same id twice", el);
+          ids.add(el.id);
+        }
+        for (const name of [
+          "aria-labelledby",
+          "aria-describedby",
+          "aria-controls",
+          "aria-owns",
+          "aria-activedescendant",
+          "for",
+        ])
+          for (const el of all(`[${name}]`))
+            for (const id of el.getAttribute(name)?.split(/\s+/) ?? [])
+              if (id && !document.getElementById(id))
+                report(`${name} of nothing`, el);
       };
       w.__unreachable = () => {
         look();
