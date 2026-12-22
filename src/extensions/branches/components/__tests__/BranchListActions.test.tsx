@@ -1,4 +1,5 @@
 import { ConfirmDialogHost } from "../../../../core/components/ui/ConfirmDialogHost";
+import { bulkDeleteBranches } from "../../../../core/lib/bulkBranchOps";
 import { useGitOpsStore } from "../../../../core/stores/domain/git-ops";
 import { usePreferencesStore } from "../../../../core/stores/domain/preferences";
 import {
@@ -121,6 +122,16 @@ describe("BranchList actions", () => {
 
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(mockCommands.deleteBranch).toHaveBeenCalledWith("topic", false);
+  });
+
+  it("says in words why a clean-up failed", async () => {
+    mockCommands.batchDeleteBranches.mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "disk gone" },
+    });
+    await expect(
+      bulkDeleteBranches({ branchNames: ["topic"], force: false }),
+    ).rejects.toThrow(/^disk gone$/);
   });
 
   it("offers no delete for remote branches, alone or in clean-up mode", async () => {
