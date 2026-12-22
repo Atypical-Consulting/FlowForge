@@ -91,28 +91,31 @@ pub async fn stash_save(
         .await
 }
 
-/// libgit2 answers "not found" both for an index past the end and for a
-/// repository without any stash.
-fn stash_error(e: git2::Error, index: u32) -> GitError {
-    if e.code() == git2::ErrorCode::NotFound {
-        GitError::StashNotFound(index)
-    } else {
-        GitError::from(e)
-    }
+/// Position of the stash `oid`. The UI names stashes by oid because positions
+/// shift whenever another one is saved or dropped, here or in a terminal.
+fn stash_index(repo: &mut git2::Repository, oid: &str) -> Result<usize, GitError> {
+    let mut found = None;
+    repo.stash_foreach(|index, _, id| {
+        if id.to_string() == oid {
+            found = Some(index);
+        }
+        found.is_none()
+    })?;
+    found.ok_or_else(|| GitError::NotFound("This stash no longer exists".to_string()))
 }
 
-/// Apply the stash at `index` and, for a pop, drop it afterwards.
+/// Apply the stash `oid` and, for a pop, drop it afterwards.
 ///
 /// When applying leaves conflicts the stash is always kept: it is the only
 /// clean copy of the work until the user has resolved them. libgit2's own
 /// `stash_pop` drops it regardless, unlike `git stash pop`.
 fn restore_stash(
     repo: &mut git2::Repository,
-    index: u32,
+    oid: &str,
     drop_after: bool,
 ) -> Result<(), GitError> {
-    repo.stash_apply(index as usize, None)
-        .map_err(|e| stash_error(e, index))?;
+    let index = stash_index(repo, oid)?;
+    repo.stash_apply(index, None)?;
 
     let conflicts = crate::git::commit::conflicted_paths(&repo.index()?)?;
     if !conflicts.is_empty() {
@@ -122,38 +125,38 @@ fn restore_stash(
         )));
     }
     if drop_after {
-        repo.stash_drop(index as usize)?;
+        repo.stash_drop(index)?;
     }
     Ok(())
 }
 
-/// Apply a stash by index without removing it.
+/// Apply a stash without removing it.
 #[tauri::command]
-pub async fn stash_apply(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
+pub async fn stash_apply(oid: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     state
         .with_index(move |repo| {
-            restore_stash(repo, index, false)
+            restore_stash(repo, &oid, false)
         })
         .await
 }
 
-/// Apply a stash by index and remove it from the stash list.
+/// Apply a stash and remove it from the stash list.
 #[tauri::command]
-pub async fn stash_pop(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
+pub async fn stash_pop(oid: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     state
         .with_index(move |repo| {
-            restore_stash(repo, index, true)
+            restore_stash(repo, &oid, true)
         })
         .await
 }
 
-/// Drop a stash by index without applying it.
+/// Drop a stash without applying it.
 #[tauri::command]
-pub async fn stash_drop(index: u32, state: State<'_, RepositoryState>) -> Result<(), GitError> {
+pub async fn stash_drop(oid: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     state
         .with_index(move |repo| {
-            repo.stash_drop(index as usize).map_err(|e| stash_error(e, index))?;
-
+            let index = stash_index(repo, &oid)?;
+            repo.stash_drop(index)?;
             Ok(())
         })
         .await
@@ -170,10 +173,10 @@ mod tests {
         commit_file(&repo, "a.txt", "base\n", "base");
         write_file(&repo, "a.txt", "stashed\n");
         let sig = repo.signature().unwrap();
-        repo.stash_save(&sig, "wip", None).unwrap();
+        let stash = repo.stash_save(&sig, "wip", None).unwrap().to_string();
         commit_file(&repo, "a.txt", "other\n", "other");
 
-        let err = restore_stash(&mut repo, 0, true).unwrap_err();
+        let err = restore_stash(&mut repo, &stash, true).unwrap_err();
 
         assert!(err.to_string().contains("a.txt"), "got: {err}");
         assert!(read_file(&repo, "a.txt").contains("<<<<<<<"));
@@ -186,9 +189,9 @@ mod tests {
         commit_file(&repo, "a.txt", "base\n", "base");
         write_file(&repo, "a.txt", "stashed\n");
         let sig = repo.signature().unwrap();
-        repo.stash_save(&sig, "wip", None).unwrap();
+        let stash = repo.stash_save(&sig, "wip", None).unwrap().to_string();
 
-        restore_stash(&mut repo, 0, true).unwrap();
+        restore_stash(&mut repo, &stash, true).unwrap();
 
         assert_eq!(read_file(&repo, "a.txt"), "stashed\n");
         assert!(repo.find_reference("refs/stash").is_err());
@@ -202,8 +205,29 @@ mod tests {
             Err(GitError::NothingToStash)
         ));
         assert!(matches!(
-            restore_stash(&mut repo, 3, true),
-            Err(GitError::StashNotFound(3))
+            restore_stash(&mut repo, "0123456789012345678901234567890123456789", true),
+            Err(GitError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn a_stash_is_found_after_its_position_changed() {
+        let (_dir, mut repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        write_file(&repo, "a.txt", "first\n");
+        let first = save_stash(&mut repo, Some("first"), false).unwrap();
+        write_file(&repo, "a.txt", "second\n");
+        save_stash(&mut repo, Some("second"), false).unwrap();
+
+        restore_stash(&mut repo, &first, true).unwrap();
+
+        assert_eq!(read_file(&repo, "a.txt"), "first\n");
+        let mut left = Vec::new();
+        repo.stash_foreach(|_, message, _| {
+            left.push(message.to_string());
+            true
+        })
+        .unwrap();
+        assert_eq!(left, ["On main: second"]);
     }
 }

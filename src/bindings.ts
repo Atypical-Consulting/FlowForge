@@ -245,12 +245,12 @@ export const commands = {
 	listStashes: (options?: InvokeOptions) => typedError<StashEntry[], GitError>(__TAURI_INVOKE("list_stashes", undefined, options)),
 	/** Save current changes to stash. */
 	stashSave: (message: string | null, includeUntracked: boolean, options?: InvokeOptions) => typedError<string, GitError>(__TAURI_INVOKE("stash_save", { message, includeUntracked }, options)),
-	/** Apply a stash by index without removing it. */
-	stashApply: (index: number, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_apply", { index }, options)),
-	/** Apply a stash by index and remove it from the stash list. */
-	stashPop: (index: number, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_pop", { index }, options)),
-	/** Drop a stash by index without applying it. */
-	stashDrop: (index: number, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_drop", { index }, options)),
+	/** Apply a stash without removing it. */
+	stashApply: (oid: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_apply", { oid }, options)),
+	/** Apply a stash and remove it from the stash list. */
+	stashPop: (oid: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_pop", { oid }, options)),
+	/** Drop a stash without applying it. */
+	stashDrop: (oid: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_drop", { oid }, options)),
 	/** List all tags in the repository. */
 	listTags: (options?: InvokeOptions) => typedError<TagInfo[], GitError>(__TAURI_INVOKE("list_tags", undefined, options)),
 	/** Create a new tag. */

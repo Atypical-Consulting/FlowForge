@@ -30,20 +30,15 @@ export const createStashSlice: StateCreator<
   [],
   StashSlice
 > = (set, get) => {
-  /** Run an index-based stash command on the stash's current position. */
+  /** Run a stash command; one that no longer exists leaves the list. */
   const onStash = async (
     oid: string,
-    run: (index: number) => ReturnType<typeof commands.stashDrop>,
+    run: typeof commands.stashDrop,
   ): ReturnType<typeof commands.stashDrop> => {
-    const list = await commands.listStashes();
-    if (list.status === "error") return list;
-    const entry = list.data.find((s) => s.oid === oid);
-    if (entry) return run(entry.index);
-    set({ stashList: list.data });
-    return {
-      status: "error",
-      error: { type: "NotFound", message: "This stash no longer exists" },
-    };
+    const result = await run(oid);
+    if (result.status === "error" && result.error.type === "NotFound")
+      await get().loadStashes();
+    return result;
   };
 
   return {
