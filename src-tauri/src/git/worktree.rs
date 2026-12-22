@@ -78,17 +78,20 @@ fn get_worktree_status(repo: &git2::Repository) -> WorktreeStatus {
     }
 }
 
+/// Branch HEAD points at, with or without commits; `None` when detached.
+fn checked_out_branch(repo: &git2::Repository) -> Option<String> {
+    let head = repo.find_reference("HEAD").ok()?;
+    let target = head.symbolic_target().ok().flatten()?;
+    Some(target.strip_prefix("refs/heads/")?.to_string())
+}
+
 /// Get information about the main worktree (the repository itself).
 fn get_main_worktree_info(repo: &git2::Repository) -> Result<WorktreeInfo, GitError> {
     let workdir = repo
         .workdir()
         .ok_or_else(|| GitError::OperationFailed("Repository is bare".to_string()))?;
 
-    let branch = match repo.head() {
-        Ok(head) => head.shorthand().ok().map(String::from),
-        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Some("main".to_string()),
-        Err(_) => None,
-    };
+    let branch = checked_out_branch(repo);
 
     let status = get_worktree_status(repo);
 
@@ -134,11 +137,7 @@ fn get_worktree_info(
     // Open the worktree as a repository to get branch and status
     let wt_repo = git2::Repository::open(worktree.path())?;
 
-    let branch = match wt_repo.head() {
-        Ok(head) => head.shorthand().ok().map(String::from),
-        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Some("main".to_string()),
-        Err(_) => None,
-    };
+    let branch = checked_out_branch(&wt_repo);
 
     let status = get_worktree_status(&wt_repo);
 
@@ -326,4 +325,34 @@ pub async fn delete_worktree(
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gitflow::test_support::{commit_file, create_and_checkout, init_repo, write_file};
+
+    fn options(path: &Path, branch: Option<&str>, create_branch: bool) -> CreateWorktreeOptions {
+        CreateWorktreeOptions {
+            name: "wt".to_string(),
+            path: path.display().to_string(),
+            branch: branch.map(str::to_string),
+            create_branch,
+        }
+    }
+
+    #[test]
+    fn detached_worktree_has_no_branch() {
+        let (dir, repo) = init_repo();
+        let tip = repo.head().unwrap().target().unwrap();
+        repo.set_head_detached(tip).unwrap();
+
+        assert_eq!(list_worktrees_internal(dir.path()).unwrap()[0].branch, None);
+
+        repo.set_head("refs/heads/trunk").unwrap();
+        assert_eq!(
+            list_worktrees_internal(dir.path()).unwrap()[0].branch.as_deref(),
+            Some("trunk")
+        );
+    }
 }
