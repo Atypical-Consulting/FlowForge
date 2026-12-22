@@ -3,6 +3,7 @@ use specta::Type;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
@@ -115,6 +116,35 @@ static INDEX_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
     // A panic in another command leaves nothing to repair here.
     INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How long to wait for another git, such as the one in the prompt of a shell, to
+/// let go of a file of `.git`. Most hold it for some milliseconds.
+const LOCK_PATIENCE: Duration = Duration::from_secs(3);
+
+/// Do what takes a lock in `.git`, again while something else has it. libgit2
+/// gives up at once.
+pub(crate) fn patiently<T>(
+    mut attempt: impl FnMut() -> Result<T, git2::Error>,
+) -> Result<T, git2::Error> {
+    let start = Instant::now();
+    loop {
+        match attempt() {
+            Err(e) if e.code() == git2::ErrorCode::Locked && start.elapsed() < LOCK_PATIENCE => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Wait until no other git is changing the index, for the commands that give up
+/// at once. A lock that stays is theirs to report.
+fn wait_for_index(repo: &git2::Repository) {
+    let _ = patiently(|| match repo.path().join("index.lock").exists() {
+        true => Err(git2::Error::new(git2::ErrorCode::Locked, git2::ErrorClass::Index, "locked")),
+        false => Ok(()),
+    });
 }
 
 /// Which untracked files [`file_statuses`] lists.
@@ -359,7 +389,7 @@ pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Err
         entry.file_size = 0;
         index.add(&entry)?;
     }
-    index.write()
+    patiently(|| index.write())
 }
 
 /// Root of the repository `path` belongs to: itself, or a parent that tracks
@@ -552,6 +582,7 @@ impl RepositoryState {
         tokio::task::spawn_blocking(move || {
             let _guard = lock_index();
             let mut repo = git2::Repository::open(&path).map_err(GitError::from)?;
+            wait_for_index(&repo);
             // Failing here must not prevent the operation itself.
             let _ = unhide_racy_edits(&repo);
             f(&mut repo)
@@ -684,6 +715,28 @@ mod index_lock_tests {
 
         let size = |name| repo.index().unwrap().get_path(Path::new(name), 0).unwrap().file_size;
         assert_eq!((size("edited.txt"), size("clean.txt")), (0, 4));
+    }
+
+    /// The prompt of a shell runs `git status`, which locks the index.
+    #[test]
+    fn a_lock_that_another_git_holds_for_a_moment_is_waited_for() {
+        let (dir, repo) = init_repo();
+        std::fs::write(dir.path().join("a"), "a\n").unwrap();
+        let while_locked = |file: &str, action: &dyn Fn()| {
+            let lock = repo.path().join(file);
+            std::fs::write(&lock, "").unwrap();
+            let release = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                std::fs::remove_file(lock).unwrap();
+            });
+            action();
+            release.join().unwrap();
+        };
+        while_locked("index.lock", &|| crate::git::staging::stage_paths(&repo, &["a"]).unwrap());
+        while_locked("refs/heads/main.lock", &|| {
+            crate::git::commit::create_commit_in_repo(&repo, "a", false).unwrap();
+        });
+        assert!(file_statuses(&repo, Untracked::Files).unwrap().is_empty());
     }
 
     /// Only macOS finds the file under both names.

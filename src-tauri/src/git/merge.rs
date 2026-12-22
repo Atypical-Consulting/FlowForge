@@ -9,7 +9,7 @@ use crate::git::branch::{changed_paths, checkout_tree_safe, ensure_no_operation_
 use crate::git::cli::{git_available, run_git, run_hook};
 use crate::git::commit::conflicted_paths;
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 
 /// Result of merge analysis.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -271,12 +271,8 @@ pub(crate) fn merge_branch_in_repo(
         checkout_tree_safe(repo, source_commit.as_object())?;
 
         // Update reference to point to source commit
-        repo.reference(
-            refname,
-            source_commit.id(),
-            true,
-            &format!("merge {}: fast-forward", source_branch),
-        )?;
+        let log = format!("merge {source_branch}: fast-forward");
+        patiently(|| repo.reference(refname, source_commit.id(), true, &log))?;
         run_hook(repo, "post-merge", &["0"]);
 
         return Ok(MergeResult {
@@ -429,7 +425,7 @@ pub(crate) fn abort_merge_in_repo(repo: &git2::Repository) -> Result<(), GitErro
         repo.checkout_tree(head_tree.as_object(), Some(&mut checkout))?;
     }
     index.read_tree(&head_tree)?;
-    index.write()?;
+    patiently(|| index.write())?;
 
     // Clean up merge state (MERGE_HEAD, MERGE_MSG, etc.)
     repo.cleanup_state()?;

@@ -6,7 +6,7 @@ use tauri::State;
 use crate::git::branch::changed_paths;
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 
 /// A stash entry representing saved work.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -214,7 +214,7 @@ pub(crate) fn restore_stash(
         )));
     }
     if drop_after {
-        repo.stash_drop(index)?;
+        patiently(|| repo.stash_drop(index))?;
     }
     Ok(())
 }
@@ -245,7 +245,7 @@ pub async fn stash_drop(oid: String, state: State<'_, RepositoryState>) -> Resul
     state
         .with_index(move |repo| {
             let index = stash_index(repo, &oid)?;
-            repo.stash_drop(index)?;
+            patiently(|| repo.stash_drop(index))?;
             Ok(())
         })
         .await

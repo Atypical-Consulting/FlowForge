@@ -21,7 +21,7 @@ use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
 use crate::git::cli::{git_available, run_hook};
 use crate::git::error::GitError;
-use crate::git::repository::{lock_index, unhide_racy_edits};
+use crate::git::repository::{lock_index, patiently, unhide_racy_edits};
 use crate::git::RepositoryState;
 use crate::git::transport::{self, Progress, UNKNOWN_HOST_KEY};
 
@@ -327,7 +327,7 @@ pub fn push_branch(
     }
 
     let mut branch = repo.find_branch(&branch_name, git2::BranchType::Local)?;
-    let upstream_set = set_upstream && branch.set_upstream(Some(&tracking_name)).is_ok();
+    let upstream_set = set_upstream && patiently(|| branch.set_upstream(Some(&tracking_name))).is_ok();
 
     Ok(SyncResult {
         success: true,
@@ -727,8 +727,7 @@ pub fn pull_branch(
         let target = repo.find_object(fetch_commit.id(), None)?;
         crate::git::branch::checkout_tree_safe(repo, &target)?;
         let mut reference = repo.find_reference(&refname)?;
-        reference.set_target(fetch_commit.id(), "pull: fast-forward")?;
-        repo.set_head(&refname)?;
+        patiently(|| reference.set_target(fetch_commit.id(), "pull: fast-forward"))?;
         run_hook(repo, "post-merge", &["0"]);
 
         return Ok(base(

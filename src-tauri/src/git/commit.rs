@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::git::cli::{commit_needs_git, commit_with_git};
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 
 /// Information about a created commit.
 ///
@@ -354,7 +354,7 @@ pub(crate) fn create_commit_in_repo(
     } else if amend {
         // Like git, amending changes the committer but keeps the author.
         let head = repo.head()?.peel_to_commit()?;
-        head.amend(Some("HEAD"), None, Some(&sig), None, Some(message), Some(&tree))?
+        patiently(|| head.amend(Some("HEAD"), None, Some(&sig), None, Some(message), Some(&tree)))?
     } else {
         // Normal commit: HEAD is the first parent (if it exists), followed by
         // every MERGE_HEAD when completing a merge.
@@ -368,11 +368,11 @@ pub(crate) fn create_commit_in_repo(
                 }
                 let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
                 let author = picked_author.as_ref().unwrap_or(&sig);
-                repo.commit(Some("HEAD"), author, &sig, message, &tree, &parent_refs)?
+                patiently(|| repo.commit(Some("HEAD"), author, &sig, message, &tree, &parent_refs))?
             }
             Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
                 // First commit - no parent
-                repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[])?
+                patiently(|| repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[]))?
             }
             Err(e) => return Err(e.into()),
         }

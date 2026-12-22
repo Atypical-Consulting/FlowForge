@@ -5,7 +5,7 @@ use tauri::State;
 
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 use crate::git::staging::index_entry;
 
 /// Content from all three sides of a merge conflict.
@@ -182,7 +182,7 @@ fn write_resolved(
     mut index: git2::Index,
     path: &str,
 ) -> Result<(), GitError> {
-    index.write()?;
+    patiently(|| index.write())?;
     if git_available() {
         return run_git(repo, &["checkout-index", "--force", "--index", "--", path], &[], &[])
             .map(drop)
@@ -191,7 +191,7 @@ fn write_resolved(
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true).path(path)?;
     repo.checkout_index(Some(&mut index), Some(&mut checkout))?;
-    index.write()?;
+    patiently(|| index.write())?;
     Ok(())
 }
 
@@ -212,7 +212,7 @@ fn delete_conflicted(
         _ => {}
     }
     index.remove_path(Path::new(path))?;
-    index.write()?;
+    patiently(|| index.write())?;
     Ok(())
 }
 

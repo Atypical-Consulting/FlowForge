@@ -6,7 +6,7 @@ use tauri::State;
 use crate::git::cli::run_git;
 use crate::git::error::GitError;
 use crate::git::history::decode;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 
 /// Information about a git tag.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -134,7 +134,7 @@ pub(crate) fn create_annotated_tag(
         .iter()
         .any(|key| config.get_bool(key).unwrap_or(false));
     if !signs {
-        return Ok(repo.tag(name, target, tagger, message, false)?);
+        return Ok(patiently(|| repo.tag(name, target, tagger, message, false))?);
     }
     let target = target.id().to_string();
     run_git(repo, &["tag", "--sign", "--cleanup=verbatim", "--file=-", name, &target], &[], message.as_bytes())
@@ -202,7 +202,7 @@ pub async fn create_tag(
             })
         } else {
             // Lightweight tag
-            repo.tag_lightweight(&name, target_obj, false)?;
+            patiently(|| repo.tag_lightweight(&name, target_obj, false))?;
             Ok(TagInfo {
                 name: name.clone(),
                 oid: target_commit.id().to_string(),
@@ -234,7 +234,7 @@ pub async fn delete_tag(name: String, state: State<'_, RepositoryState>) -> Resu
             .find_reference(&ref_name)
             .map_err(|_| GitError::TagNotFound(name.clone()))?;
 
-        reference.delete()?;
+        patiently(|| reference.delete())?;
 
         Ok(())
     })

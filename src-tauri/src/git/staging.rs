@@ -8,7 +8,7 @@ use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, Untracked, file_statuses, real_paths};
+use crate::git::repository::{RepositoryState, Untracked, file_statuses, patiently, real_paths};
 
 /// Status of a file in the working directory or index.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -193,7 +193,7 @@ fn write_staged_content(
         None => head_mode.unwrap_or(0o100644) as u32,
     };
     index.add_frombuffer(&index_entry(path, git2::Oid::ZERO_SHA1, mode), content)?;
-    index.write()?;
+    patiently(|| index.write())?;
     Ok(())
 }
 
@@ -202,7 +202,7 @@ fn write_staged_content(
 fn remove_staged(repo: &git2::Repository, path: &str) -> Result<(), GitError> {
     let mut index = repo.index()?;
     index.remove_path(Path::new(path))?;
-    index.write()?;
+    patiently(|| index.write())?;
     Ok(())
 }
 
@@ -256,7 +256,8 @@ fn stage_hunks_in_repo(
         current += 1;
         hunk_indices.contains(&(current - 1))
     });
-    repo.apply(&diff, git2::ApplyLocation::Index, Some(&mut apply_opts))?;
+    // The lock comes first: `current` only counts once it is there.
+    patiently(|| repo.apply(&diff, git2::ApplyLocation::Index, Some(&mut apply_opts)))?;
     Ok(())
 }
 
@@ -554,7 +555,7 @@ pub(crate) fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) 
             stage_path(repo, &mut index, path)?;
         }
     }
-    index.write()?;
+    patiently(|| index.write())?;
     if !filtered.is_empty() {
         git_add(repo, &filtered)?;
     }
@@ -594,7 +595,7 @@ pub(crate) fn unstage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]
             index.add(&entry)?;
         }
     }
-    index.write()?;
+    patiently(|| index.write())?;
     Ok(())
 }
 
@@ -685,7 +686,7 @@ pub(crate) fn unstage_all_in_repo(repo: &git2::Repository) -> Result<(), GitErro
         Some(tree) => index.read_tree(&tree)?,
         None => index.clear()?,
     }
-    index.write()?;
+    patiently(|| index.write())?;
     Ok(())
 }
 
