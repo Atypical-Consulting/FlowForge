@@ -1,10 +1,13 @@
-import { ArrowLeft } from "lucide-react";
+import { type LucideIcon, Maximize2, Minimize2, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { cn } from "../lib/utils";
+
+const BUTTON =
+  "p-1.5 rounded text-ctp-subtext0 hover:bg-ctp-surface0 hover:text-ctp-text transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ctp-blue";
 
 interface BladePanelProps {
   children: ReactNode;
   title: string;
+  icon?: LucideIcon;
   /** Optional ReactNode rendered as the title instead of the plain string. */
   titleContent?: ReactNode;
   /** Optional trailing element rendered at the end of the title bar. */
@@ -13,13 +16,15 @@ interface BladePanelProps {
   showBack?: boolean;
   /** Whether focus mode is currently active. */
   isFocusMode?: boolean;
-  /** Callback to toggle focus mode on double-click. */
+  /** Expand the blade to the full width or restore it (also a double-click). */
   onToggleFocusMode?: () => void;
 }
 
+/** The header every blade has: what it shows, then expand and close. */
 export function BladePanel({
   children,
   title,
+  icon: Icon,
   titleContent,
   trailing,
   onBack,
@@ -27,45 +32,52 @@ export function BladePanel({
   isFocusMode = false,
   onToggleFocusMode,
 }: BladePanelProps) {
+  const ExpandIcon = isFocusMode ? Minimize2 : Maximize2;
+  const expandLabel = isFocusMode ? "Restore blade" : "Expand blade";
   return (
     <div className="flex flex-col h-full">
       <div
-        className={cn(
-          "h-10 px-3 flex items-center gap-2 border-b border-ctp-surface0 shrink-0",
-          isFocusMode ? "bg-ctp-blue/10" : "bg-ctp-crust",
-        )}
+        className="h-10 pl-3 pr-1.5 flex items-center gap-2 border-b border-ctp-surface0 bg-ctp-crust shrink-0"
         onDoubleClick={(e) => {
           // Two quick clicks on a control of the bar are just that
           if ((e.target as Element).closest("button, a, input, select")) return;
           onToggleFocusMode?.();
         }}
-        title="Double-click to toggle focus mode"
       >
-        {showBack && (
-          <button
-            onClick={onBack}
-            className="p-1 rounded hover:bg-ctp-surface0 transition-colors"
-            aria-label="Go back"
-          >
-            <ArrowLeft className="w-4 h-4 text-ctp-subtext1" />
-          </button>
-        )}
+        {Icon && <Icon className="w-4 h-4 shrink-0 text-ctp-subtext0" />}
         {titleContent ?? (
-          <span className="text-sm font-medium text-ctp-subtext1 truncate">
-            {title}
-          </span>
-        )}
-        {trailing && <div className="ml-auto shrink-0">{trailing}</div>}
-        {isFocusMode && (
-          <span
-            className={cn(
-              "text-[10px] text-ctp-subtext0 shrink-0",
-              !trailing && "ml-auto",
-            )}
+          <h2
+            className="text-sm font-medium text-ctp-text truncate"
+            title={title}
           >
-            Esc to exit focus
-          </span>
+            {title}
+          </h2>
         )}
+        <div className="ml-auto flex items-center shrink-0">
+          {trailing}
+          {onToggleFocusMode && (
+            <button
+              type="button"
+              onClick={onToggleFocusMode}
+              className={BUTTON}
+              aria-label={expandLabel}
+              title={isFocusMode ? "Restore blade (Esc)" : expandLabel}
+            >
+              <ExpandIcon className="w-4 h-4" />
+            </button>
+          )}
+          {showBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className={BUTTON}
+              aria-label="Close blade"
+              title={`Close ${title}`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
       <div className="flex-1 min-h-0 overflow-hidden">{children}</div>
     </div>

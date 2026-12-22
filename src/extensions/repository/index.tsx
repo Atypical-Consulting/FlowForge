@@ -26,6 +26,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   // ── Blade registration ──────────────────────────────────────────────
   api.registerBlade({
     type: "repo-browser",
+    icon: FolderTree,
     title: (props: { path?: string }) => {
       if (!props.path) return "Repository Browser";
       return props.path.split("/").pop() || "Repository Browser";

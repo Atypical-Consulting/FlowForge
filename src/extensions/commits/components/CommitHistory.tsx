@@ -176,6 +176,7 @@ export function CommitHistory({
               <button
                 type="button"
                 key={commit.oid}
+                aria-current={selectedOid === commit.oid || undefined}
                 onClick={() => {
                   if (onCommitSelect) {
                     onCommitSelect(commit.oid);

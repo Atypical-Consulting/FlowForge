@@ -92,6 +92,7 @@ export function BladeRenderer({
     content = (
       <BladePanel
         title={title}
+        icon={reg.icon}
         titleContent={reg.renderTitleContent?.(blade.props as any)}
         trailing={reg.renderTrailing?.(blade.props as any, { goBack })}
         showBack={reg.showBack !== false}

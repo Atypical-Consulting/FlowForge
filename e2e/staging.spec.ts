@@ -113,7 +113,7 @@ test("says so when staging fails", async ({ app, page, repo }) => {
   repo.write(lock, "");
   await page.getByText("Stage Hunk").click();
   await expect(page.getByText(/Could not stage/)).toHaveCount(1);
-  await page.getByRole("button", { name: "Go back" }).click();
+  await page.getByRole("button", { name: "Close blade" }).click();
   await page.getByText("README.md").first().hover();
   await page.getByTitle("Stage", { exact: true }).click();
   await expect(page.getByText(/Could not stage/)).toHaveCount(2);
@@ -165,5 +165,5 @@ test("stages files with the keyboard", async ({ app, page, repo }) => {
   await page.keyboard.press("Space");
   await expect.poll(staged).toBe("a.txt\nb.txt");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Go back" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close blade" })).toBeVisible();
 });

@@ -19,6 +19,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Register blade type with coreOverride to preserve existing blade type name
   api.registerBlade({
     type: "gitflow-cheatsheet",
+    icon: GitMerge,
     title: "Gitflow Guide",
     component: GitflowCheatsheetBlade,
     lazy: true,

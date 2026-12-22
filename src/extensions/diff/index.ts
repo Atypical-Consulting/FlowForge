@@ -1,3 +1,4 @@
+import { FileDiff } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { renderPathBreadcrumb } from "../../core/lib/bladeUtils";
@@ -12,6 +13,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "diff",
+    icon: FileDiff,
     title: "Diff",
     component: DiffBlade,
     lazy: true,

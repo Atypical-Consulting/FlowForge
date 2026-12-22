@@ -15,6 +15,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "topology-graph",
+    icon: History,
     title: "Topology",
     component: TopologyRootBlade,
     singleton: true,

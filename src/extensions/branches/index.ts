@@ -28,6 +28,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Register blade type with coreOverride to preserve existing blade type name
   api.registerBlade({
     type: "branch-manager",
+    icon: GitBranch,
     title: "Branch Manager",
     component: BranchManagerBlade,
     lazy: true,

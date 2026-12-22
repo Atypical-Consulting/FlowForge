@@ -105,6 +105,7 @@ export function RepositoryView() {
   // Layout store subscriptions
   const layoutState = usePreferencesStore((s) => s.layoutState);
   const setPanelSizes = usePreferencesStore((s) => s.setPanelSizes);
+  const setBladeWidth = usePreferencesStore((s) => s.setBladeWidth);
 
   // The store decides the layout: apply it whenever it changes.
   const { panelSizes, focusedPanel } = layoutState;
@@ -223,6 +224,8 @@ export function RepositoryView() {
       <ResizablePanel id="blades" defaultSize={80}>
         <BladeContainer
           isFocusMode={layoutState.focusedPanel !== null}
+          bladeWidths={layoutState.bladeWidths}
+          onBladeResize={setBladeWidth}
           onToggleFocusMode={() => {
             const {
               layoutState: ls,

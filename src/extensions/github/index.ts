@@ -76,6 +76,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Register blades
   api.registerBlade({
     type: "sign-in",
+    icon: GithubIcon,
     title: "GitHub Sign In",
     component: GitHubAuthBlade!,
     singleton: true,
@@ -85,6 +86,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "account",
+    icon: GithubIcon,
     title: "GitHub Account",
     component: GitHubAccountBlade!,
     singleton: true,
@@ -94,6 +96,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "pull-requests",
+    icon: GitPullRequest,
     title: "Pull Requests",
     component: PullRequestListBlade!,
     singleton: true,
@@ -103,6 +106,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "pull-request",
+    icon: GitPullRequest,
     title: "Pull Request",
     component: PullRequestDetailBlade!,
     singleton: false,
@@ -112,6 +116,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "issues",
+    icon: CircleDot,
     title: "Issues",
     component: IssueListBlade!,
     singleton: true,
@@ -121,6 +126,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "issue",
+    icon: CircleDot,
     title: "Issue",
     component: IssueDetailBlade!,
     singleton: false,
@@ -130,6 +136,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "create-pr",
+    icon: GitPullRequestCreate,
     title: "Create Pull Request",
     component: CreatePullRequestBlade!,
     singleton: true,

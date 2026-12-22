@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
+import { useBlade } from "@/framework/layout/bladeContext";
 import { getBladeRegistration } from "@/framework/layout/bladeRegistry";
 import type { RepoFileEntry } from "../../../bindings";
 import { commands } from "../../../bindings";
@@ -19,6 +20,9 @@ interface RepoBrowserBladeProps {
 export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
   const { pushBlade, replaceBlade } = useBladeNavigation();
   const repoPath = useGitOpsStore((s) => s.repoStatus?.repoPath);
+  const openPath = useBlade()?.child?.props as
+    | { filePath?: string }
+    | undefined;
   const [focusedIndex, setFocusedIndex] = useState(0);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -152,6 +156,7 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
               key={entry.path}
               entry={entry}
               isFocused={index === focusedIndex}
+              isOpen={entry.path === openPath?.filePath}
               onClick={() => openFile(entry)}
               onFocus={() => setFocusedIndex(index)}
               ref={(el) => {
@@ -170,12 +175,13 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
 interface FileRowProps {
   entry: RepoFileEntry;
   isFocused: boolean;
+  isOpen: boolean;
   onClick: () => void;
   onFocus: () => void;
 }
 
 const FileRow = forwardRef<HTMLButtonElement, FileRowProps>(function FileRow(
-  { entry, isFocused, onClick, onFocus },
+  { entry, isFocused, isOpen, onClick, onFocus },
   ref,
 ) {
   return (
@@ -183,7 +189,7 @@ const FileRow = forwardRef<HTMLButtonElement, FileRowProps>(function FileRow(
       ref={ref}
       type="button"
       role="option"
-      aria-selected={false}
+      aria-selected={isOpen}
       onClick={onClick}
       onFocus={onFocus}
       tabIndex={isFocused ? 0 : -1}
@@ -191,7 +197,7 @@ const FileRow = forwardRef<HTMLButtonElement, FileRowProps>(function FileRow(
           w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-sm
           hover:bg-ctp-surface0/50 transition-colors
           focus:bg-ctp-surface0/50 focus:outline-none focus:ring-1 focus:ring-ctp-blue/50 focus:ring-inset
-          ${isFocused ? "bg-ctp-surface0/30" : ""}
+          ${isOpen ? "bg-ctp-blue/20" : isFocused ? "bg-ctp-surface0/30" : ""}
         `}
     >
       <FileTypeIcon path={entry.name} isDirectory={entry.isDir} />

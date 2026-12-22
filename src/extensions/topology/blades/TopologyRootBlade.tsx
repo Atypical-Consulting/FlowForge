@@ -1,4 +1,5 @@
 import { History, Network } from "lucide-react";
+import { useOpenChildProps } from "@/framework/layout/bladeContext";
 import { cn } from "@/framework/lib/utils";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useUIStore as useTopologyViewStore } from "../../../core/stores/domain/ui-state";
@@ -13,6 +14,10 @@ export function TopologyRootBlade() {
   const { openBlade } = useBladeNavigation();
   const openCommitDetails = (oid: string) =>
     openBlade("commit-details", { oid });
+
+  const openOid = useOpenChildProps("commit-details")?.oid as
+    | string
+    | undefined;
 
   return (
     <div className="flex flex-col h-full">
@@ -53,7 +58,10 @@ export function TopologyRootBlade() {
         {view === "graph" ? (
           <TopologyPanel onCommitSelect={openCommitDetails} />
         ) : (
-          <CommitHistory onCommitSelect={openCommitDetails} />
+          <CommitHistory
+            onCommitSelect={openCommitDetails}
+            selectedOid={openOid}
+          />
         )}
       </div>
     </div>

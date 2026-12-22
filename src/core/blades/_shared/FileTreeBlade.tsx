@@ -103,10 +103,12 @@ function FileRow({
 
   return (
     <button
+      type="button"
+      aria-current={isSelected || undefined}
       onClick={onSelect}
       className={cn(
         "w-full flex items-center gap-2 text-sm py-1.5 px-3 hover:bg-ctp-surface0/50 cursor-pointer rounded-sm text-left",
-        isSelected && "bg-ctp-surface0 ring-1 ring-ctp-blue/30",
+        isSelected && "bg-ctp-blue/20",
       )}
     >
       <span

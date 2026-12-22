@@ -8,13 +8,14 @@
 
 import { ExternalLink, LogOut, UserCircle } from "lucide-react";
 import { useEffect } from "react";
-import { openBlade } from "@/framework/layout/bladeOpener";
 import { GithubIcon } from "../../../core/components/icons/GithubIcon";
 import { Button } from "../../../core/components/ui/button";
+import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { RateLimitBar } from "../components/RateLimitBar";
 import { useGitHubStore } from "../githubStore";
 
 export function GitHubAccountBlade() {
+  const { openBlade } = useBladeNavigation();
   const isAuthenticated = useGitHubStore((s) => s.isAuthenticated);
   const username = useGitHubStore((s) => s.username);
   const avatarUrl = useGitHubStore((s) => s.avatarUrl);

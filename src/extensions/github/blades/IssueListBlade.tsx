@@ -10,6 +10,7 @@
 import { CircleDot } from "lucide-react";
 import { useState } from "react";
 import { Virtuoso } from "react-virtuoso";
+import { useOpenChildProps } from "@/framework/layout/bladeContext";
 import { BladeContentEmpty } from "../../../core/blades/_shared/BladeContentEmpty";
 import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
 import { BladeContentLoading } from "../../../core/blades/_shared/BladeContentLoading";
@@ -118,6 +119,7 @@ interface IssueListInnerProps {
 }
 
 function IssueList({ owner, repo, state, onSelect }: IssueListInnerProps) {
+  const openNumber = useOpenChildProps("ext:github:issue")?.number;
   const query = useIssueList(owner, repo, state);
   const issues = query.data?.pages.flatMap((p) => p.items) ?? [];
 
@@ -159,8 +161,9 @@ function IssueList({ owner, repo, state, onSelect }: IssueListInnerProps) {
       itemContent={(_index, issue) => (
         <button
           type="button"
+          aria-current={openNumber === issue.number || undefined}
           onClick={() => onSelect(issue)}
-          className="w-full text-left px-3 py-2.5 border-b border-ctp-surface0 hover:bg-ctp-surface0/50 transition-colors"
+          className="w-full text-left px-3 py-2.5 border-b border-ctp-surface0 hover:bg-ctp-surface0/50 aria-[current]:bg-ctp-blue/20 transition-colors"
         >
           <div className="flex items-start gap-2">
             <div className="pt-0.5 shrink-0">

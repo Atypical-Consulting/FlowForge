@@ -19,6 +19,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "insights-dashboard",
+    icon: BarChart3,
     title: "Insights",
     component: InsightsDashboardBlade,
     singleton: true,

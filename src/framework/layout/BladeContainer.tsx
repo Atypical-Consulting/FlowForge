@@ -1,11 +1,11 @@
 import { useSelector } from "@xstate/react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import {
-  bladeTransitionConfig,
-  bladeTransitionVariants,
-} from "../theme/animations";
+import { motion } from "motion/react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { BladeRenderer } from "./BladeRenderer";
+import { BladeResizer } from "./BladeResizer";
 import { BladeStrip } from "./BladeStrip";
+import { BladeContext } from "./bladeContext";
+import { useBladeRegistry } from "./bladeRegistry";
 import { NavigationGuardDialog } from "./NavigationGuardDialog";
 import { useNavigationActorRef } from "./navigation/context";
 import {
@@ -13,27 +13,74 @@ import {
   selectDirtyBladeIds,
   selectLastAction,
 } from "./navigation/selectors";
+import { useBladeFocus } from "./useBladeFocus";
+
+const STRIP_WIDTH = 40;
+/** Below these, the parent of the open blade collapses to a strip too. */
+const MIN_PARENT_WIDTH = 280;
+const MIN_ACTIVE_WIDTH = 460;
+const MAX_AUTO_PARENT_WIDTH = 460;
 
 interface BladeContainerProps {
-  /** Whether focus mode is currently active (passed through to BladePanel). */
+  /** Whether the open blade is expanded to the full width. */
   isFocusMode?: boolean;
-  /** Callback to toggle focus mode (passed through to BladePanel). */
   onToggleFocusMode?: () => void;
+  /** Width of a blade while it is beside the one it opened, by blade type. */
+  bladeWidths?: Record<string, number>;
+  onBladeResize?: (bladeType: string, width: number | null) => void;
 }
 
+/**
+ * The blade stack, from left to right: collapsed blades as strips, the parent
+ * of the open blade when there is room for it, then the open blade.
+ */
 export function BladeContainer({
   isFocusMode,
   onToggleFocusMode,
+  bladeWidths = {},
+  onBladeResize,
 }: BladeContainerProps = {}) {
   const actorRef = useNavigationActorRef();
   const bladeStack = useSelector(actorRef, selectBladeStack);
   const lastAction = useSelector(actorRef, selectLastAction);
   const dirtyBladeIds = useSelector(actorRef, selectDirtyBladeIds);
-  const shouldReduceMotion = useReducedMotion();
-  const activeBlade = bladeStack[bladeStack.length - 1];
+  const registrations = useBladeRegistry((s) => s.items);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [previewWidth, setPreviewWidth] = useState<number | null>(null);
+  useBladeFocus(containerRef, bladeStack, lastAction);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    setWidth(container.clientWidth);
+    const observer = new ResizeObserver(() => setWidth(container.clientWidth));
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  const last = bladeStack.length - 1;
+  const activeBlade = bladeStack[last];
+  const parent = bladeStack[last - 1];
+  // Room for the parent and the open blade once the others are strips.
+  const room = width - Math.max(0, last - 1) * STRIP_WIDTH;
+  const isParentVisible =
+    !!parent && !isFocusMode && room >= MIN_PARENT_WIDTH + MIN_ACTIVE_WIDTH;
+  const maxParentWidth = room - MIN_ACTIVE_WIDTH;
+  const parentWidth = Math.max(
+    MIN_PARENT_WIDTH,
+    Math.min(
+      previewWidth ??
+        bladeWidths[parent?.type] ??
+        Math.min(room * 0.36, MAX_AUTO_PARENT_WIDTH),
+      maxParentWidth,
+    ),
+  );
+  const stripCount = isParentVisible ? last - 1 : last;
+  const firstPane = Math.max(0, last - 1);
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div ref={containerRef} className="flex h-full overflow-hidden">
       {/* Screen reader announcement for blade transitions */}
       <div aria-live="polite" className="sr-only">
         {lastAction === "push" && `Opened ${activeBlade.title}`}
@@ -42,37 +89,80 @@ export function BladeContainer({
         {lastAction === "reset" && `Navigated to ${activeBlade.title}`}
       </div>
 
-      {bladeStack.slice(0, -1).map((blade, index) => (
-        <BladeStrip
-          key={blade.id}
-          title={blade.title}
-          isDirty={!!dirtyBladeIds[blade.id]}
-          onExpand={() => actorRef.send({ type: "POP_TO_INDEX", index })}
-        />
-      ))}
-      <AnimatePresence mode="popLayout" custom={lastAction}>
-        <motion.div
-          key={activeBlade.id}
-          custom={lastAction}
-          variants={bladeTransitionVariants}
-          initial="initial"
-          animate="animate"
-          exit="exit"
-          transition={
-            shouldReduceMotion
-              ? { duration: 0 }
-              : bladeTransitionConfig[lastAction] || bladeTransitionConfig.push
-          }
-          className="flex-1 min-w-0"
-        >
-          <BladeRenderer
-            blade={activeBlade}
-            goBack={() => actorRef.send({ type: "POP_BLADE" })}
-            isFocusMode={isFocusMode}
-            onToggleFocusMode={onToggleFocusMode}
-          />
-        </motion.div>
-      </AnimatePresence>
+      {stripCount > 0 && (
+        <nav aria-label="Open blades" className="flex shrink-0">
+          {bladeStack.slice(0, stripCount).map((blade, index) => (
+            <BladeStrip
+              key={blade.id}
+              title={blade.title}
+              icon={registrations.get(blade.type)?.icon}
+              isDirty={!!dirtyBladeIds[blade.id]}
+              onExpand={() => {
+                if (isFocusMode) onToggleFocusMode?.();
+                actorRef.send({ type: "POP_TO_INDEX", index });
+              }}
+            />
+          ))}
+        </nav>
+      )}
+
+      {/* One flat keyed list: a blade keeps its state (scroll, search, focus)
+          when another opens beside it. Without room, the parent only hides. */}
+      {bladeStack.slice(firstPane).flatMap((blade, i) => {
+        const index = firstPane + i;
+        const isParent = index < last;
+        const key = `${blade.id}:${blade.type}`;
+        const pane = (
+          <motion.section
+            key={key}
+            data-blade={blade.id}
+            tabIndex={-1}
+            aria-label={blade.title}
+            hidden={isParent && !isParentVisible}
+            initial={
+              lastAction === "push"
+                ? { opacity: 0, x: 24 }
+                : lastAction === "reset"
+                  ? { opacity: 0 }
+                  : false
+            }
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.15, ease: "easeOut" }}
+            className={`h-full min-w-0 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ctp-blue ${isParent ? "shrink-0" : "flex-1"}`}
+            style={isParent ? { width: parentWidth } : undefined}
+          >
+            <BladeContext.Provider
+              value={{ blade, index, child: bladeStack[index + 1] }}
+            >
+              <BladeRenderer
+                blade={blade}
+                goBack={() =>
+                  actorRef.send(
+                    isParent
+                      ? { type: "POP_TO_INDEX", index: index - 1 }
+                      : { type: "POP_BLADE" },
+                  )
+                }
+                isFocusMode={isFocusMode}
+                onToggleFocusMode={isParent ? undefined : onToggleFocusMode}
+              />
+            </BladeContext.Provider>
+          </motion.section>
+        );
+        if (!isParent || !isParentVisible) return [pane];
+        return [
+          pane,
+          <BladeResizer
+            key="resizer"
+            title={blade.title}
+            width={parentWidth}
+            min={MIN_PARENT_WIDTH}
+            max={maxParentWidth}
+            onPreview={setPreviewWidth}
+            onResize={(value) => onBladeResize?.(blade.type, value)}
+          />,
+        ];
+      })}
       <NavigationGuardDialog />
     </div>
   );
