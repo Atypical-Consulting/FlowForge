@@ -42,19 +42,22 @@ export function ContextMenuPortal() {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         hideMenu();
       }
     };
     const handleScroll = () => hideMenu();
     const handleResize = () => hideMenu();
 
-    document.addEventListener("keydown", handleKeyDown);
+    // Capture phase, so that global hotkeys ("go back") do not fire as well
+    document.addEventListener("keydown", handleKeyDown, true);
     // Capture phase: scroll events do not bubble, so this is the only way to
     // observe scrolling inside any nested panel.
     document.addEventListener("scroll", handleScroll, true);
     window.addEventListener("resize", handleResize);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
       document.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleResize);
     };

@@ -50,6 +50,18 @@ describe("ContextMenuPortal", () => {
     expect(useContextMenuRegistry.getState().activeMenu).toBeNull();
   });
 
+  it("keeps Escape from also reaching the global shortcuts", () => {
+    const goBack = vi.fn();
+    document.addEventListener("keydown", goBack);
+    render(<ContextMenuPortal />);
+    openMenu();
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "First" }), {
+      key: "Escape",
+    });
+    document.removeEventListener("keydown", goBack);
+    expect(goBack).not.toHaveBeenCalled();
+  });
+
   it("closes on click outside (backdrop)", () => {
     render(<ContextMenuPortal />);
     openMenu();
