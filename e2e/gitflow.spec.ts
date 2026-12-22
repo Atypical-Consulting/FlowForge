@@ -132,4 +132,22 @@ test.describe("gitflow commands", () => {
     expect(state(repo)).toBe(before);
     expect(branch(repo)).toBe("release/1.0.0");
   });
+
+  test("stay on the flow branch when a finish conflicts", async ({
+    app,
+    repo,
+  }) => {
+    await openAndInit(app, repo);
+    await call(app, "start_feature", { name: "x" });
+    repo.commit("feat: x", { "README.md": "feature\n" });
+    repo.git("checkout", "-q", "develop");
+    repo.commit("feat: other", { "README.md": "develop\n" });
+    repo.git("checkout", "-q", "feature/x");
+    const before = state(repo);
+    const reply = await call(app, "finish_feature");
+    expect(JSON.stringify(reply.err)).toContain("MergeConflict");
+    expect(state(repo)).toBe(before);
+    expect(branch(repo)).toBe("feature/x");
+    expect(repo.git("status", "--porcelain")).toBe("");
+  });
 });

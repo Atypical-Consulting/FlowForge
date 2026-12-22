@@ -66,36 +66,73 @@ fn ensure_tag_is_free(repo: &git2::Repository, tag_name: &str) -> Result<(), Git
     }
 }
 
-/// Best-effort rollback of a finish flow that already advanced `main` and created
-/// `tag_name` but then failed merging into develop. Resets the main branch ref
-/// back to `pre_merge` and deletes the freshly-created tag so the repository is
-/// not left in a half-finished state. Errors are ignored: a failed rollback is no
-/// worse than the partial state it is trying to undo.
-fn rollback_main_and_tag(
+/// Run the merging part of a finish, putting the repository back exactly as it
+/// was if any step fails: every local branch in `touched` on its old tip and
+/// the flow `branch` checked out, so the user can fix the cause and retry.
+///
+/// Relies on the callers having verified that the working tree is clean.
+fn restore_on_error<T>(
     repo: &git2::Repository,
-    main_branch: &str,
-    pre_merge: git2::Oid,
-    tag_name: &str,
-) {
-    if let Ok(commit) = repo.find_commit(pre_merge) {
-        let refname = format!("refs/heads/{}", main_branch);
-        let _ = repo.reference(
-            &refname,
-            pre_merge,
-            true,
-            "gitflow finish rollback: undo main merge",
-        );
-        // Ensure the working tree/HEAD reflect the rewound main branch.
-        if repo
-            .head()
-            .ok()
-            .and_then(|h| h.shorthand().ok().map(|s| s == main_branch))
-            .unwrap_or(false)
-        {
-            let _ = repo.reset(commit.as_object(), git2::ResetType::Hard, None);
-        }
+    branch: &str,
+    touched: &[&str],
+    steps: impl FnOnce() -> Result<T, GitflowError>,
+) -> Result<T, GitflowError> {
+    let mut tips = Vec::new();
+    for name in touched {
+        let reference = repo
+            .find_branch(name, BranchType::Local)
+            .map_err(|_| GitflowError::BranchNotFound(name.to_string()))?
+            .into_reference();
+        tips.push((name, reference.peel_to_commit()?.id()));
     }
-    let _ = repo.tag_delete(tag_name);
+
+    steps().inspect_err(|_| {
+        // Leave a branch before rewinding it, or its files would look modified.
+        if checkout_branch_safe(repo, branch).is_err() {
+            return;
+        }
+        for (name, tip) in tips {
+            let _ = repo.reference(
+                &format!("refs/heads/{name}"),
+                tip,
+                true,
+                "gitflow finish: undo after failure",
+            );
+        }
+    })
+}
+
+/// Shared end of release and hotfix: merge `branch` into main, tag it, merge
+/// into develop and delete the branch. All or nothing.
+fn finish_into_main_and_develop(
+    repo: &git2::Repository,
+    branch: &str,
+    config: &GitflowConfig,
+    tag_name: &str,
+    tag_message: &str,
+) -> Result<(), GitflowError> {
+    let (main, develop) = (&config.main_branch, &config.develop_branch);
+    ensure_tag_is_free(repo, tag_name)?;
+    restore_on_error(repo, branch, &[main, develop], || {
+        // Find a doomed merge before moving anything.
+        if merge_would_conflict(repo, branch, develop)? {
+            return Err(GitflowError::MergeConflict);
+        }
+        let message = |target: &str| format!("Merge branch '{branch}' into {target}");
+        merge_no_ff(repo, branch, main, &message(main))?;
+
+        let released = repo.head()?.peel_to_commit()?;
+        let sig = repo.signature()?;
+        repo.tag(tag_name, released.as_object(), &sig, tag_message, false)?;
+
+        merge_no_ff(repo, branch, develop, &message(develop)).inspect_err(|_| {
+            let _ = repo.tag_delete(tag_name);
+        })?;
+        Ok(())
+    })?;
+
+    repo.find_branch(branch, BranchType::Local)?.delete()?;
+    Ok(())
 }
 
 // ============================================================================
@@ -195,7 +232,9 @@ fn finish_feature_in_repo(repo: &git2::Repository) -> Result<(), GitflowError> {
     // Merge to develop with --no-ff
     let develop_branch = config.develop_branch;
     let message = format!("Merge branch '{}' into {}", current, develop_branch);
-    merge_no_ff(repo, &current, &develop_branch, &message)?;
+    restore_on_error(repo, &current, &[&develop_branch], || {
+        merge_no_ff(repo, &current, &develop_branch, &message)
+    })?;
 
     // Delete feature branch (we're now on develop after merge)
     let mut branch = repo.find_branch(&current, BranchType::Local)?;
@@ -288,51 +327,9 @@ pub async fn finish_release(
         let GitflowState::Release { version } = reconstruct_state(&current, &config) else {
             return Err(GitflowError::NotOnReleaseBranch);
         };
-        let GitflowConfig {
-            main_branch,
-            develop_branch,
-            ..
-        } = config;
-
         let tag_name = format!("{}{}", version_tag_prefix(&repo), version);
-        ensure_tag_is_free(&repo, &tag_name)?;
-
-        // 0. Pre-flight: detect a doomed develop merge BEFORE making any
-        // irreversible mutation to main or creating the tag. Without this, a
-        // conflicting develop merge would leave main advanced and tagged but
-        // develop un-merged and the release branch undeleted, with no way to
-        // retry through the UI.
-        if merge_would_conflict(&repo, &current, &develop_branch)? {
-            return Err(GitflowError::MergeConflict);
-        }
-
-        // 1. Merge to main with --no-ff
-        let main_msg = format!("Merge branch '{}' into {}", current, main_branch);
-        let main_pre_merge = repo
-            .find_branch(&main_branch, BranchType::Local)?
-            .get()
-            .peel_to_commit()?
-            .id();
-        merge_no_ff(&repo, &current, &main_branch, &main_msg)?;
-
-        // 2. Create tag on main (we're now on main after merge)
-        let msg = tag_message.unwrap_or_else(|| format!("Release {}", version));
-        let head_commit = repo.head()?.peel_to_commit()?;
-        let sig = repo.signature()?;
-        repo.tag(&tag_name, head_commit.as_object(), &sig, &msg, false)?;
-
-        // 3. Merge to develop with --no-ff. The pre-flight check above makes a
-        // conflict here unlikely, but if anything still fails we roll back the
-        // main merge and tag so the repo is never left half-finished.
-        let develop_msg = format!("Merge branch '{}' into {}", current, develop_branch);
-        if let Err(e) = merge_no_ff(&repo, &current, &develop_branch, &develop_msg) {
-            rollback_main_and_tag(&repo, &main_branch, main_pre_merge, &tag_name);
-            return Err(e);
-        }
-
-        // 4. Delete release branch (we're on develop now)
-        let mut branch = repo.find_branch(&current, BranchType::Local)?;
-        branch.delete()?;
+        let message = tag_message.unwrap_or_else(|| format!("Release {}", version));
+        finish_into_main_and_develop(&repo, &current, &config, &tag_name, &message)?;
 
         Ok(tag_name)
     })
@@ -420,51 +417,13 @@ pub async fn finish_hotfix(
         else {
             return Err(GitflowError::NotOnHotfixBranch);
         };
-        let GitflowConfig {
-            main_branch,
-            develop_branch,
-            ..
-        } = config;
-
         let tag_name = if is_valid_version(&hotfix_name) {
             format!("{}{}", version_tag_prefix(&repo), hotfix_name)
         } else {
             format!("hotfix-{}", hotfix_name)
         };
-        ensure_tag_is_free(&repo, &tag_name)?;
-
-        // 0. Pre-flight: detect a doomed develop merge BEFORE making any
-        // irreversible mutation to main or creating the tag.
-        if merge_would_conflict(&repo, &current, &develop_branch)? {
-            return Err(GitflowError::MergeConflict);
-        }
-
-        // 1. Merge to main
-        let main_msg = format!("Merge branch '{}' into {}", current, main_branch);
-        let main_pre_merge = repo
-            .find_branch(&main_branch, BranchType::Local)?
-            .get()
-            .peel_to_commit()?
-            .id();
-        merge_no_ff(&repo, &current, &main_branch, &main_msg)?;
-
-        // 2. Create tag on main
-        let msg = tag_message.unwrap_or_else(|| format!("Hotfix {}", hotfix_name));
-        let head_commit = repo.head()?.peel_to_commit()?;
-        let sig = repo.signature()?;
-        repo.tag(&tag_name, head_commit.as_object(), &sig, &msg, false)?;
-
-        // 3. Merge to develop. Roll back the main merge and tag if this fails so
-        // the repo is never left half-finished.
-        let develop_msg = format!("Merge branch '{}' into {}", current, develop_branch);
-        if let Err(e) = merge_no_ff(&repo, &current, &develop_branch, &develop_msg) {
-            rollback_main_and_tag(&repo, &main_branch, main_pre_merge, &tag_name);
-            return Err(e);
-        }
-
-        // 4. Delete hotfix branch
-        let mut branch = repo.find_branch(&current, BranchType::Local)?;
-        branch.delete()?;
+        let message = tag_message.unwrap_or_else(|| format!("Hotfix {}", hotfix_name));
+        finish_into_main_and_develop(&repo, &current, &config, &tag_name, &message)?;
 
         Ok(tag_name)
     })
