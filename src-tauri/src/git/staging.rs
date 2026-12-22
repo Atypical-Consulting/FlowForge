@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use tauri::State;
 
+use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
 use crate::git::error::GitError;
@@ -538,7 +539,7 @@ fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
         .collect::<Vec<_>>()
         .join("\0");
     let args = ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"];
-    crate::git::cli::run_git(repo, &args, &[], list.as_bytes()).map(drop).map_err(|e| {
+    run_git(repo, &args, &[], list.as_bytes()).map(drop).map_err(|e| {
         GitError::OperationFailed(format!(
             "Staging files that use a Git filter (such as Git LFS) failed: {e}"
         ))
@@ -663,8 +664,18 @@ pub async fn stage_all(state: State<'_, RepositoryState>) -> Result<(), GitError
 /// Reset the index to HEAD and touch nothing else. `Repository::reset` would
 /// also drop MERGE_HEAD, turning the merge in progress into an ordinary commit.
 fn unstage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+    let head_tree = head_tree(repo)?;
+    if let Some(tree) = &head_tree
+        && git_available()
+    {
+        // Unlike libgit2, git remembers what a sparse checkout leaves out.
+        let tree = tree.id().to_string();
+        return run_git(repo, &["read-tree", "--reset", &tree], &[], &[])
+            .map(drop)
+            .map_err(GitError::OperationFailed);
+    }
     let mut index = repo.index()?;
-    match head_tree(repo)? {
+    match head_tree {
         Some(tree) => index.read_tree(&tree)?,
         None => index.clear()?,
     }
@@ -1619,6 +1630,8 @@ mod tests {
         stage_all_in_repo(&repo).unwrap();
 
         assert!(!dir.path().join("out").exists());
+        assert_eq!(git(&repo, &["status", "--short"]), "");
+        unstage_all_in_repo(&repo).unwrap();
         assert_eq!(git(&repo, &["status", "--short"]), "");
     }
 
