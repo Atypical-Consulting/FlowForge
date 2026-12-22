@@ -68,7 +68,13 @@ export function BladeRenderer({
   }
 
   content = (
-    <BladeErrorBoundary bladeTitle={title} onBack={goBack}>
+    <BladeErrorBoundary
+      // Every root blade has the same id: without the type, the error of one
+      // workflow would stay on screen in the next.
+      key={`${blade.id}:${blade.type}`}
+      bladeTitle={title}
+      onBack={goBack}
+    >
       {content}
     </BladeErrorBoundary>
   );
