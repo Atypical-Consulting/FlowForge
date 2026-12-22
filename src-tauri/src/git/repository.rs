@@ -193,8 +193,7 @@ impl RepositoryState {
             // Use fast options - don't recurse into untracked directories deeply
             let mut opts = git2::StatusOptions::new();
             opts.include_untracked(true)
-                .recurse_untracked_dirs(false)
-                .exclude_submodules(true);
+                .recurse_untracked_dirs(false);
 
             let statuses = repo.statuses(Some(&mut opts))?;
             let is_dirty = !statuses.is_empty();

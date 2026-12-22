@@ -405,6 +405,9 @@ fn get_staged_diff(
     // Get new content from index
     let index = repo.index()?;
     let new_content = if let Some(entry) = index.get_path(Path::new(file_path), 0) {
+        if entry.mode == 0o160000 {
+            return Ok((old_content, submodule_text(entry.id), hunks, false));
+        }
         let blob = repo.find_blob(entry.id)?;
         if blob.is_binary() {
             return Ok((String::new(), String::new(), hunks, true));
@@ -438,7 +441,11 @@ fn get_unstaged_diff(
 
     // Get old content from index
     let index = repo.index()?;
-    let old_content = if let Some(entry) = index.get_path(Path::new(file_path), 0) {
+    let old_content = if let Some(entry) = index.get_path(Path::new(file_path), 0)
+        && entry.mode == 0o160000
+    {
+        submodule_text(entry.id).into_bytes()
+    } else if let Some(entry) = index.get_path(Path::new(file_path), 0) {
         let blob = repo.find_blob(entry.id)?;
         if blob.is_binary() {
             return Ok((String::new(), String::new(), hunks, true));

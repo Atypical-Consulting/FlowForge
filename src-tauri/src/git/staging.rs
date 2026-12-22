@@ -306,6 +306,107 @@ fn unstage_hunks_in_repo(
     })
 }
 
+fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, GitError> {
+    let mut opts = git2::StatusOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(false);
+
+    let statuses = repo.statuses(Some(&mut opts))?;
+
+    let mut staged = Vec::new();
+    let mut unstaged = Vec::new();
+    let mut untracked = Vec::new();
+
+    for entry in statuses.iter() {
+        let status = entry.status();
+        let file_path = entry.path().unwrap_or("").to_string();
+
+        // Check for staged changes (INDEX_*)
+        if status.intersects(
+            git2::Status::INDEX_NEW
+                | git2::Status::INDEX_MODIFIED
+                | git2::Status::INDEX_DELETED
+                | git2::Status::INDEX_RENAMED
+                | git2::Status::INDEX_TYPECHANGE,
+        ) {
+            let file_status = if status.contains(git2::Status::INDEX_NEW) {
+                FileStatus::Added
+            } else if status.contains(git2::Status::INDEX_DELETED) {
+                FileStatus::Deleted
+            } else if status.contains(git2::Status::INDEX_RENAMED) {
+                let old_path = entry
+                    .head_to_index()
+                    .and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().to_string()))
+                    .unwrap_or_default();
+                FileStatus::Renamed { old_path }
+            } else {
+                FileStatus::Modified
+            };
+
+            staged.push(FileChange {
+                path: file_path.clone(),
+                status: file_status,
+                additions: None,
+                deletions: None,
+            });
+        }
+
+        // Check for unstaged changes (WT_*)
+        if status.intersects(
+            git2::Status::WT_MODIFIED
+                | git2::Status::WT_DELETED
+                | git2::Status::WT_TYPECHANGE
+                | git2::Status::WT_RENAMED,
+        ) {
+            let file_status = if status.contains(git2::Status::WT_DELETED) {
+                FileStatus::Deleted
+            } else if status.contains(git2::Status::WT_RENAMED) {
+                let old_path = entry
+                    .index_to_workdir()
+                    .and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().to_string()))
+                    .unwrap_or_default();
+                FileStatus::Renamed { old_path }
+            } else {
+                FileStatus::Modified
+            };
+
+            unstaged.push(FileChange {
+                path: file_path.clone(),
+                status: file_status,
+                additions: None,
+                deletions: None,
+            });
+        }
+
+        // Check for untracked files (WT_NEW)
+        if status.contains(git2::Status::WT_NEW) {
+            untracked.push(FileChange {
+                path: file_path.clone(),
+                status: FileStatus::Untracked,
+                additions: None,
+                deletions: None,
+            });
+        }
+
+        // Check for conflicted files
+        if status.contains(git2::Status::CONFLICTED) {
+            unstaged.push(FileChange {
+                path: file_path,
+                status: FileStatus::Conflicted,
+                additions: None,
+                deletions: None,
+            });
+        }
+    }
+
+    Ok(StagingStatus {
+        staged,
+        unstaged,
+        untracked,
+    })
+}
+
 /// Get the current staging status of the repository.
 ///
 /// Returns files grouped by staged (in index), unstaged (modified in workdir),
@@ -322,105 +423,7 @@ pub async fn get_staging_status(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&path)?;
 
-        let mut opts = git2::StatusOptions::new();
-        opts.include_untracked(true)
-            .recurse_untracked_dirs(true)
-            .exclude_submodules(true)
-            .include_ignored(false);
-
-        let statuses = repo.statuses(Some(&mut opts))?;
-
-        let mut staged = Vec::new();
-        let mut unstaged = Vec::new();
-        let mut untracked = Vec::new();
-
-        for entry in statuses.iter() {
-            let status = entry.status();
-            let file_path = entry.path().unwrap_or("").to_string();
-
-            // Check for staged changes (INDEX_*)
-            if status.intersects(
-                git2::Status::INDEX_NEW
-                    | git2::Status::INDEX_MODIFIED
-                    | git2::Status::INDEX_DELETED
-                    | git2::Status::INDEX_RENAMED
-                    | git2::Status::INDEX_TYPECHANGE,
-            ) {
-                let file_status = if status.contains(git2::Status::INDEX_NEW) {
-                    FileStatus::Added
-                } else if status.contains(git2::Status::INDEX_DELETED) {
-                    FileStatus::Deleted
-                } else if status.contains(git2::Status::INDEX_RENAMED) {
-                    let old_path = entry
-                        .head_to_index()
-                        .and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().to_string()))
-                        .unwrap_or_default();
-                    FileStatus::Renamed { old_path }
-                } else {
-                    FileStatus::Modified
-                };
-
-                staged.push(FileChange {
-                    path: file_path.clone(),
-                    status: file_status,
-                    additions: None,
-                    deletions: None,
-                });
-            }
-
-            // Check for unstaged changes (WT_*)
-            if status.intersects(
-                git2::Status::WT_MODIFIED
-                    | git2::Status::WT_DELETED
-                    | git2::Status::WT_TYPECHANGE
-                    | git2::Status::WT_RENAMED,
-            ) {
-                let file_status = if status.contains(git2::Status::WT_DELETED) {
-                    FileStatus::Deleted
-                } else if status.contains(git2::Status::WT_RENAMED) {
-                    let old_path = entry
-                        .index_to_workdir()
-                        .and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().to_string()))
-                        .unwrap_or_default();
-                    FileStatus::Renamed { old_path }
-                } else {
-                    FileStatus::Modified
-                };
-
-                unstaged.push(FileChange {
-                    path: file_path.clone(),
-                    status: file_status,
-                    additions: None,
-                    deletions: None,
-                });
-            }
-
-            // Check for untracked files (WT_NEW)
-            if status.contains(git2::Status::WT_NEW) {
-                untracked.push(FileChange {
-                    path: file_path.clone(),
-                    status: FileStatus::Untracked,
-                    additions: None,
-                    deletions: None,
-                });
-            }
-
-            // Check for conflicted files
-            if status.contains(git2::Status::CONFLICTED) {
-                unstaged.push(FileChange {
-                    path: file_path,
-                    status: FileStatus::Conflicted,
-                    additions: None,
-                    deletions: None,
-                });
-            }
-        }
-
-        Ok(StagingStatus {
-            staged,
-            unstaged,
-            untracked,
-        })
+        staging_status(&repo)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -1310,6 +1313,32 @@ mod tests {
         git(&repo, &["reset", "-q"]);
         git(&repo, &["add", "-A"]);
         assert_eq!(ours, git(&repo, &["ls-files", "-s"]));
+    }
+
+    #[test]
+    fn a_moved_submodule_is_listed_and_staged() {
+        let (_source, source) = repo_with("f", b"one\n");
+        let (dir, repo) = repo_with("a", b"one\n");
+        let url = source.workdir().unwrap().to_str().unwrap().to_string();
+        let allow = "protocol.file.allow=always";
+        git(&repo, &["-c", allow, "submodule", "add", "-q", &url, "sub"]);
+        git(&repo, &["commit", "-qm", "sub"]);
+        let sub = git2::Repository::open(dir.path().join("sub")).unwrap();
+        sub.config().unwrap().set_str("user.name", "T").unwrap();
+        sub.config().unwrap().set_str("user.email", "t@t.t").unwrap();
+        git(&sub, &["commit", "-q", "--allow-empty", "-m", "moved"]);
+
+        let paths = |files: Vec<FileChange>| -> Vec<String> {
+            files.into_iter().map(|f| f.path).collect()
+        };
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        assert_eq!(paths(staging_status(&repo).unwrap().unstaged), ["sub"]);
+        stage(&repo, "sub");
+        let status = staging_status(&repo).unwrap();
+        assert_eq!(paths(status.staged), ["sub"]);
+        assert!(status.unstaged.is_empty());
+        unstage_paths(&repo, &["sub"]).unwrap();
+        assert_eq!(git(&repo, &["status", "--porcelain"]), b" M sub\n");
     }
 
     /// Split `git diff` output into its file header and its hunks.
