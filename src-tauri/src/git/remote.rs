@@ -420,23 +420,6 @@ pub fn pull_branch(
     let incoming = incoming as u32;
 
     if analysis.is_fast_forward() {
-        // Refuse to fast-forward if the working tree has local modifications
-        // that a forced checkout would silently overwrite (matches
-        // `git pull --ff-only` semantics). Ignored and untracked files are
-        // not affected by the checkout, so exclude them from the check.
-        let mut status_opts = git2::StatusOptions::new();
-        status_opts
-            .include_ignored(false)
-            .include_untracked(false)
-            .exclude_submodules(true);
-        let statuses = repo.statuses(Some(&mut status_opts))?;
-        if !statuses.is_empty() {
-            return Err(GitError::OperationFailed(
-                "Local changes would be overwritten by pull. Commit or stash them first."
-                    .to_string(),
-            ));
-        }
-
         // Fast-forward: update the working tree and index to the fetched
         // commit FIRST, with a safe checkout (not force) so git2 refuses to
         // clobber any file it cannot reconcile rather than discarding local
@@ -874,5 +857,33 @@ mod tests {
 
         assert!(err.to_string().contains("merge is in progress"), "{err}");
         assert_eq!(fx.work.state(), git2::RepositoryState::Merge);
+    }
+
+    #[test]
+    fn fast_forward_pull_carries_over_unrelated_local_changes() {
+        let fx = fixture();
+        commit_file(&fx.work, "b.txt", "b");
+        push_branch(&fx.work, "origin", noop_sink()).unwrap();
+        let other = other_clone(&fx);
+        commit_file(&other, "a.txt", "remote");
+        push_branch(&other, "origin", noop_sink()).unwrap();
+        fs::write(fx.work.workdir().unwrap().join("b.txt"), "edited").unwrap();
+
+        assert!(pull_branch(&fx.work, "origin", noop_sink()).unwrap().success);
+        assert_eq!(work_file(&fx, "a.txt"), "remote");
+        assert_eq!(work_file(&fx, "b.txt"), "edited");
+    }
+
+    #[test]
+    fn fast_forward_pull_refuses_to_overwrite_a_local_change() {
+        let fx = fixture_with_remote_commit();
+        let tip = fx.work.head().unwrap().target();
+        fs::write(fx.work.workdir().unwrap().join("a.txt"), "edited").unwrap();
+
+        let err = pull_branch(&fx.work, "origin", noop_sink()).unwrap_err();
+
+        assert!(matches!(err, GitError::CheckoutWouldOverwrite(p) if p == "a.txt"));
+        assert_eq!(work_file(&fx, "a.txt"), "edited");
+        assert_eq!(fx.work.head().unwrap().target(), tip);
     }
 }
