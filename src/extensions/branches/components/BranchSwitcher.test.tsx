@@ -137,4 +137,10 @@ describe("BranchSwitcher keyboard use", () => {
     expect(fireEvent.keyDown(toggle, { key: "Enter" })).toBe(true);
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  it("does not blame an empty filter when the repository has no branches", async () => {
+    await open([]);
+    expect(screen.queryByText(/No branches match/)).not.toBeInTheDocument();
+    expect(screen.getByText("No branches yet")).toBeInTheDocument();
+  });
 });

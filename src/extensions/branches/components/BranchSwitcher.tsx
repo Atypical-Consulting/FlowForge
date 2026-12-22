@@ -293,7 +293,9 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
               {/* No results */}
               {filteredBranches.length === 0 && (
                 <div className="px-3 py-4 text-center text-sm text-ctp-overlay0">
-                  No branches match &ldquo;{searchQuery}&rdquo;
+                  {searchQuery
+                    ? `No branches match “${searchQuery}”`
+                    : "No branches yet"}
                 </div>
               )}
             </div>
