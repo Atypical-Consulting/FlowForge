@@ -30,6 +30,14 @@ const application = resolve(process.argv[2]);
 const shots = resolve(process.argv[3]);
 mkdirSync(shots, { recursive: true });
 
+// The terminal of the system, which notes where it was opened.
+const terminal = mkdtempSync(join(tmpdir(), "terminal-"));
+if (!windows) {
+  const script = `#!/bin/sh\npwd > "${terminal}/opened"\n`;
+  writeFileSync(join(terminal, "x-terminal-emulator"), script, { mode: 0o755 });
+  process.env.PATH = `${terminal}:${process.env.PATH}`;
+}
+
 // WebView2 ignores what tauri-driver asks of it: there the app opens a port,
 // see ci.yml, and the driver joins it.
 const driver = windows
@@ -175,6 +183,17 @@ try {
   app = await App.start();
   await app.sees("Recent Repositories");
   await app.shot("1-start");
+
+  if (!windows) {
+    // Only shown under the pointer.
+    await app.sees("mon dépôt");
+    await app.run(
+      `document.querySelector('[aria-label="Open in terminal"]').click()`,
+    );
+    await until("a terminal", () =>
+      readFileSync(join(terminal, "opened"), "utf8").includes("mon dépôt"),
+    );
+  }
 
   await app.click("mon dépôt");
   await app.sees("All clear!");
