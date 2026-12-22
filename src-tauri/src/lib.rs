@@ -66,7 +66,6 @@ use gitflow::{
     start_feature, start_hotfix, start_release,
 };
 use specta_typescript::Typescript;
-use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 use window::{get_default_window_decorations, set_window_decorations};
@@ -259,10 +258,9 @@ pub fn run() {
             git::download::ask_in(app.handle().clone());
 
             // Show window after setup to prevent flash
-            if let Some(window) = app.get_webview_window("main") {
-                window::apply_startup_decorations(&window);
-                window.show().ok();
-            }
+            let window = window::open_main(app)?;
+            window::apply_startup_decorations(&window);
+            window.show().ok();
 
             Ok(())
         })
