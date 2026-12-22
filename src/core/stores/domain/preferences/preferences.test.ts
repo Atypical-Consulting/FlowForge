@@ -147,6 +147,24 @@ describe("Preferences store", () => {
       ).toBe("upstream");
     });
 
+    it("updateSetting shows the value at once and loses no concurrent change", async () => {
+      const { updateSetting } = usePreferencesStore.getState();
+      const saves = [
+        updateSetting("git", "defaultRemote", "u"),
+        updateSetting("git", "defaultRemote", "up"),
+        updateSetting("integrations", "editor", "code"),
+      ];
+      const { settingsData } = usePreferencesStore.getState();
+      expect(settingsData.git.defaultRemote).toBe("up");
+      expect(settingsData.integrations.editor).toBe("code");
+
+      await Promise.all(saves);
+      expect(mockStoreData.get("settings")).toMatchObject({
+        git: { defaultRemote: "up" },
+        integrations: { editor: "code" },
+      });
+    });
+
     it("updateSetting preserves previously-saved settings when init has not hydrated state", async () => {
       // Simulate a persisted blob from a prior session that has NOT yet been
       // loaded into in-memory settingsData (initSettings has not resolved).

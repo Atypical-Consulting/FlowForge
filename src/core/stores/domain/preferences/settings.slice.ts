@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import { getStore } from "@/framework/stores/persistence/tauri";
+import { toast } from "@/framework/stores/toast";
 import {
   applyWindowDecorations,
   type WindowDecorationsMode,
@@ -80,6 +81,14 @@ function mergeSettings(saved: Partial<Settings>): Settings {
   };
 }
 
+/** Writes read the saved blob before changing it: run them one after another. */
+let settingsQueue: Promise<unknown> = Promise.resolve();
+function enqueue<T>(task: () => Promise<T>): Promise<T> {
+  const run = settingsQueue.then(task);
+  settingsQueue = run.catch(() => {});
+  return run;
+}
+
 export interface SettingsSlice {
   settingsActiveCategory: SettingsCategory;
   settingsData: Settings;
@@ -111,32 +120,36 @@ export const createSettingsSlice: StateCreator<
     ),
 
   updateSetting: async (category, key, value) => {
-    try {
-      const store = await getStore();
-
-      // Merge against the currently persisted value rather than in-memory
-      // state. If init has not yet hydrated settingsData (it still equals
-      // defaultSettings), merging against in-memory state would clobber any
-      // previously-saved settings that have not been loaded yet. Reading the
-      // persisted blob here makes the write safe-by-construction.
-      const saved = mergeSettings(
-        (await store.get<Partial<Settings>>("settings")) ?? {},
-      );
-
-      const newSettings: Settings = {
-        ...saved,
-        [category]: {
-          ...saved[category],
-          [key]: value,
+    // Show the change at once: text fields are bound to this state, and lose
+    // characters if it lags behind the typing.
+    set(
+      ({ settingsData }) => ({
+        settingsData: {
+          ...settingsData,
+          [category]: { ...settingsData[category], [key]: value },
         },
-      };
-
-      await store.set("settings", newSettings);
-      await store.save();
-
-      set({ settingsData: newSettings }, false, "preferences:settings/update");
+      }),
+      false,
+      "preferences:settings/update",
+    );
+    try {
+      await enqueue(async () => {
+        const store = await getStore();
+        // Merge against the persisted value rather than in-memory state: if
+        // init has not hydrated settingsData yet, writing the latter would
+        // clobber the settings that have not been loaded.
+        const saved = mergeSettings(
+          (await store.get<Partial<Settings>>("settings")) ?? {},
+        );
+        await store.set("settings", {
+          ...saved,
+          [category]: { ...saved[category], [key]: value },
+        });
+        await store.save();
+      });
     } catch (e) {
       console.error("Failed to update setting:", e);
+      toast.error("This setting could not be saved");
     }
   },
 
@@ -151,8 +164,9 @@ export const createSettingsSlice: StateCreator<
 
   initSettings: async () => {
     try {
-      const store = await getStore();
-      const saved = await store.get<Partial<Settings>>("settings");
+      const saved = await enqueue(async () =>
+        (await getStore()).get<Partial<Settings>>("settings"),
+      );
 
       if (saved) {
         set(
