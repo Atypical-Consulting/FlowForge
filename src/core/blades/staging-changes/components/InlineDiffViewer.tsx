@@ -1,9 +1,10 @@
-import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
+import type { DiffOnMount } from "@monaco-editor/react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import type { editor } from "monaco-editor";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commands } from "../../../../bindings";
+import { DiffEditor } from "../../../components/diff/DiffEditor";
 import { WholeFileDiffEditor } from "../../../components/diff/WholeFileDiffEditor";
 import { useMonacoTheme } from "../../../hooks/useMonacoTheme";
 import { prepareDiffContent } from "../../../lib/diffContent";

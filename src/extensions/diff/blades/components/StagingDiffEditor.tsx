@@ -1,6 +1,7 @@
-import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
+import type { DiffOnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { DiffEditor } from "@/core/components/diff/DiffEditor";
 import { WholeFileDiffEditor } from "@/core/components/diff/WholeFileDiffEditor";
 import { useMonacoTheme } from "@/core/hooks/useMonacoTheme";
 import type { DiffContentKind } from "@/core/lib/diffContent";
@@ -53,8 +54,6 @@ export function StagingDiffEditor({
   // widgets: the modified editor of the DiffEditor for two-sided diffs, or the
   // single WholeFileDiffEditor for added/deleted files.
   const modifiedEditorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
-  const modelsRef =
-    useRef<ReturnType<Parameters<DiffOnMount>[0]["getModel"]>>(null);
   const viewZoneIdsRef = useRef<string[]>([]);
   const hunkDecorationRef = useRef<editor.IEditorDecorationsCollection | null>(
     null,
@@ -530,7 +529,6 @@ export function StagingDiffEditor({
   };
 
   const handleMount: DiffOnMount = (diffEditor) => {
-    modelsRef.current = diffEditor.getModel();
     attachModifiedEditor(diffEditor.getModifiedEditor());
   };
 
@@ -546,15 +544,8 @@ export function StagingDiffEditor({
     [],
   );
 
-  // Dispose models on unmount. keepCurrentOriginalModel/keepCurrentModifiedModel
-  // tell @monaco-editor/react to skip model disposal in its own cleanup so the
-  // editor is disposed first (correct order). This parent useEffect cleanup then
-  // runs after the child's, safely disposing the now-detached models.
   useEffect(() => {
     return () => {
-      modelsRef.current?.original?.dispose();
-      modelsRef.current?.modified?.dispose();
-      modelsRef.current = null;
       viewZoneIdsRef.current = [];
       hunkDecorationRef.current = null;
       lineDecorationRef.current = null;
@@ -572,8 +563,6 @@ export function StagingDiffEditor({
           theme={monacoTheme}
           options={options}
           onMount={handleMount}
-          keepCurrentOriginalModel
-          keepCurrentModifiedModel
         />
       ) : (
         <WholeFileDiffEditor
