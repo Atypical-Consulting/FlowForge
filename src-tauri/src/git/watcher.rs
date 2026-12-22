@@ -75,7 +75,11 @@ pub fn is_relevant_path(path: &Path) -> bool {
         return true;
     };
 
-    let inside_git = &components[git_idx + 1..];
+    is_relevant_git_file(&components[git_idx + 1..])
+}
+
+/// [`is_relevant_path`] for a path given relative to its git directory.
+fn is_relevant_git_file(inside_git: &[&std::ffi::OsStr]) -> bool {
     let Some(first) = inside_git.first() else {
         // The `.git` directory itself
         return false;
@@ -97,13 +101,32 @@ pub fn is_relevant_path(path: &Path) -> bool {
     }
 }
 
+/// Git directories that lie outside the working tree at `root`: the working
+/// tree of a linked worktree or a submodule only holds a `.git` *file*, and its
+/// HEAD and refs live elsewhere. The more specific directory comes first.
+fn external_git_dirs(root: &Path) -> Vec<PathBuf> {
+    if !root.join(".git").is_file() {
+        return Vec::new();
+    }
+    let Ok(repo) = git2::Repository::open(root) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = [repo.path(), repo.commondir()]
+        .iter()
+        // Events carry canonical paths.
+        .filter_map(|dir| dir.canonicalize().ok())
+        .collect();
+    dirs.dedup();
+    dirs
+}
+
 /// Extract the paths of a raw `notify` event that should reach the frontend.
 ///
 /// Combines [`is_change_event`] and [`is_relevant_path`]. When the backend
 /// signals that events were lost (`Flag::Rescan`, e.g. an inotify queue
 /// overflow) the event carries no paths, so the watched root is reported
 /// instead: the frontend must assume anything may have changed.
-pub fn relevant_paths(event: &Event, root: &Path) -> Vec<PathBuf> {
+pub fn relevant_paths(event: &Event, root: &Path, git_dirs: &[PathBuf]) -> Vec<PathBuf> {
     if !is_change_event(&event.kind) {
         return Vec::new();
     }
@@ -115,7 +138,15 @@ pub fn relevant_paths(event: &Event, root: &Path) -> Vec<PathBuf> {
     event
         .paths
         .iter()
-        .filter(|path| is_relevant_path(path))
+        .filter(|path| {
+            match git_dirs.iter().find_map(|dir| path.strip_prefix(dir).ok()) {
+                Some(inside) => {
+                    let inside: Vec<_> = inside.components().map(|c| c.as_os_str()).collect();
+                    is_relevant_git_file(&inside)
+                }
+                None => is_relevant_path(path),
+            }
+        })
         .cloned()
         .collect()
 }
@@ -149,15 +180,25 @@ impl RepositoryWatcher {
             .map_err(|e| notify::Error::generic(&e.to_string()))?;
 
         let handler_root = root.clone();
+        let git_dirs = external_git_dirs(&root);
+        let handler_git_dirs = git_dirs.clone();
         let mut watcher = RecommendedWatcher::new(
             move |result: Result<Event, notify::Error>| match result {
-                Ok(event) => forward_event(&tx, &event, &handler_root),
+                Ok(event) => forward_event(&tx, &event, &handler_root, &handler_git_dirs),
                 Err(e) => eprintln!("Watcher error: {:?}", e),
             },
             Config::default(),
         )?;
 
         watcher.watch(&root, RecursiveMode::Recursive)?;
+        for dir in &git_dirs {
+            // Not recursive: `objects` alone can hold thousands of directories.
+            watcher.watch(dir, RecursiveMode::NonRecursive)?;
+            let refs = dir.join("refs");
+            if refs.is_dir() {
+                watcher.watch(&refs, RecursiveMode::Recursive)?;
+            }
+        }
 
         Ok(Self { watcher })
     }
@@ -167,8 +208,8 @@ impl RepositoryWatcher {
     }
 }
 
-fn forward_event(tx: &Sender<PathBuf>, event: &Event, root: &Path) {
-    for path in relevant_paths(event, root) {
+fn forward_event(tx: &Sender<PathBuf>, event: &Event, root: &Path, git_dirs: &[PathBuf]) {
+    for path in relevant_paths(event, root, git_dirs) {
         // A send error only means the debounce thread is gone (shutdown).
         if tx.send(path).is_err() {
             return;
@@ -343,7 +384,7 @@ mod tests {
         let event = Event::new(EventKind::Access(AccessKind::Open(AccessMode::Any)))
             .add_path(p("/repo/.git/HEAD"))
             .add_path(p("/repo/src/main.rs"));
-        assert!(relevant_paths(&event, &p("/repo")).is_empty());
+        assert!(relevant_paths(&event, &p("/repo"), &[]).is_empty());
     }
 
     #[test]
@@ -353,7 +394,7 @@ mod tests {
             .add_path(p("/repo/.git/index"))
             .add_path(p("/repo/src/main.rs"));
         assert_eq!(
-            relevant_paths(&event, &p("/repo")),
+            relevant_paths(&event, &p("/repo"), &[]),
             vec![p("/repo/.git/HEAD"), p("/repo/src/main.rs")]
         );
     }
@@ -362,7 +403,7 @@ mod tests {
     fn rescan_reports_the_watched_root() {
         // inotify queue overflow: kind Other, no paths, rescan flag
         let event = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
-        assert_eq!(relevant_paths(&event, &p("/repo")), vec![p("/repo")]);
+        assert_eq!(relevant_paths(&event, &p("/repo"), &[]), vec![p("/repo")]);
     }
 
     #[test]
@@ -487,6 +528,28 @@ mod tests {
                 "{batch:?}"
             );
             assert_quiet(&rx, "the same commit");
+        }
+
+        #[test]
+        fn a_branch_switch_in_a_linked_worktree_is_noticed() {
+            let (_dir, repo) = crate::gitflow::test_support::init_repo();
+            let parent = tempfile::tempdir().unwrap();
+            let path = parent.path().join("linked");
+            repo.worktree("linked", &path, None).unwrap();
+            let linked = git2::Repository::open(&path).unwrap();
+            let head = linked.head().unwrap().peel_to_commit().unwrap();
+
+            let (_watcher, rx) = watch(&path);
+            linked.branch("other", &head, false).unwrap();
+            linked.set_head("refs/heads/other").unwrap();
+
+            let mut seen = next_batch(&rx);
+            while let Ok(more) = rx.recv_timeout(DELAY * 4) {
+                seen.extend(more);
+            }
+            assert!(seen.iter().any(|p| p.ends_with("worktrees/linked/HEAD")), "{seen:?}");
+            assert!(seen.iter().any(|p| p.ends_with("refs/heads/other")), "{seen:?}");
+            assert!(!seen.iter().any(|p| p.ends_with("logs/HEAD")), "{seen:?}");
         }
 
         #[test]

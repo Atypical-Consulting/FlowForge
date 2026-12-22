@@ -345,12 +345,12 @@ export const commands = {
 	createWorktree: (options: CreateWorktreeOptions, _options?: InvokeOptions) => typedError<WorktreeInfo, GitError>(__TAURI_INVOKE("create_worktree", { options }, _options)),
 	/** Delete a worktree. */
 	deleteWorktree: (name: string, force: boolean, deleteBranch: boolean, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("delete_worktree", { name, force, deleteBranch }, options)),
-	/**
-	 * Get information about what can be undone.
-	 * Looks at HEAD reflog to find the previous state.
-	 */
+	/** Get information about what can be undone, from the HEAD reflog. */
 	getUndoInfo: (options?: InvokeOptions) => typedError<UndoInfo, GitError>(__TAURI_INVOKE("get_undo_info", undefined, options)),
-	/** Undo the last operation by resetting HEAD to the previous reflog entry. */
+	/**
+	 * Undo the last operation: switch back after a checkout, otherwise put the
+	 * current branch back where it was.
+	 */
 	undoLastOperation: (options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("undo_last_operation", undefined, options)),
 	/**
 	 * Clone a Git repository with progress tracking.

@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use tokio::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::git::error::GitError;
 
@@ -123,6 +122,15 @@ impl RepositoryState {
         }
     }
 
+    fn current(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        self.current_path.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether `path` is the repository commands act on right now.
+    pub(crate) fn is_current(&self, path: &Path) -> bool {
+        self.current().as_deref() == Some(path)
+    }
+
     /// Open repository at path and validate it's a git repo.
     ///
     /// This validates the path, stores it, and returns initial status.
@@ -141,24 +149,19 @@ impl RepositoryState {
         .await
         .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))??;
 
-        // Store the validated path
-        {
-            let mut current = self.current_path.lock().await;
-            *current = Some(path.clone());
-        }
-
-        // Return initial status
-        self.get_status_internal(&path).await
+        // Only switch once the status could be read: on failure the UI keeps
+        // showing the previous repository, and commands must keep acting on it.
+        let status = self.get_status_internal(&path).await?;
+        *self.current() = Some(path);
+        Ok(status)
     }
 
     /// Get status of current repository.
     pub async fn get_status(&self) -> Result<RepoStatus, GitError> {
-        let path = {
-            let current = self.current_path.lock().await;
-            current
-                .clone()
-                .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?
-        };
+        let path = self
+            .get_path()
+            .await
+            .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
 
         self.get_status_internal(&path).await
     }
@@ -183,8 +186,10 @@ impl RepositoryState {
                     }
                 }
                 Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
-                    // Fresh repo with no commits - get default branch name
-                    "main".to_string()
+                    // Fresh repo with no commits - HEAD names the future branch
+                    let head = repo.find_reference("HEAD")?;
+                    let target = head.symbolic_target()?.unwrap_or("HEAD");
+                    target.strip_prefix("refs/heads/").unwrap_or(target).to_string()
                 }
                 Err(e) => return Err(GitError::from(e)),
             };
@@ -193,8 +198,7 @@ impl RepositoryState {
             // Use fast options - don't recurse into untracked directories deeply
             let mut opts = git2::StatusOptions::new();
             opts.include_untracked(true)
-                .recurse_untracked_dirs(false)
-                .exclude_submodules(true);
+                .recurse_untracked_dirs(false);
 
             let statuses = repo.statuses(Some(&mut opts))?;
             let is_dirty = !statuses.is_empty();
@@ -252,18 +256,42 @@ impl RepositoryState {
     /// Check if a repository is currently open.
     #[allow(dead_code)]
     pub async fn is_open(&self) -> bool {
-        self.current_path.lock().await.is_some()
+        self.current().is_some()
     }
 
     /// Get the current repository path.
     pub async fn get_path(&self) -> Option<PathBuf> {
-        self.current_path.lock().await.clone()
+        self.current().clone()
+    }
+
+    /// Run `f` on the current repository, one caller at a time.
+    ///
+    /// Every command that rewrites the index goes through here: two commands
+    /// in parallel would each load the index, change it and write it back, and
+    /// the slower one would erase what the faster one had just staged.
+    pub(crate) async fn with_index<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&git2::Repository) -> Result<T, GitError> + Send + 'static,
+    ) -> Result<T, GitError> {
+        static INDEX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        let path = self
+            .get_path()
+            .await
+            .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
+        tokio::task::spawn_blocking(move || {
+            // A panic in another command leaves nothing to repair here.
+            let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let repo = git2::Repository::open(&path)?;
+            f(&repo)
+        })
+        .await
+        .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
     }
 
     /// Close the current repository.
     pub async fn close(&self) {
-        let mut current = self.current_path.lock().await;
-        *current = None;
+        *self.current() = None;
     }
 }
 
@@ -319,6 +347,70 @@ mod tests {
         // the status must not be cached.
         let status = state.get_status().await.unwrap();
         assert_eq!(status.branch_name, "feature/payments");
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+    use crate::gitflow::test_support::init_repo;
+
+    #[tokio::test]
+    async fn an_empty_repository_reports_its_real_branch_name() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.set_head("refs/heads/trunk").unwrap();
+        let status = RepositoryState::new().open(dir.path().to_path_buf()).await.unwrap();
+        assert_eq!(status.branch_name, "trunk");
+    }
+
+    #[tokio::test]
+    async fn a_repository_that_fails_to_open_does_not_replace_the_current_one() {
+        let (dir, _repo) = init_repo();
+        let bare = tempfile::TempDir::new().unwrap();
+        git2::Repository::init_bare(bare.path()).unwrap();
+        let state = RepositoryState::new();
+        state.open(dir.path().to_path_buf()).await.unwrap();
+
+        state.open(bare.path().to_path_buf()).await.unwrap_err();
+        assert_eq!(state.get_path().await.as_deref(), Some(dir.path()));
+    }
+}
+
+#[cfg(test)]
+mod index_lock_tests {
+    use super::*;
+    use crate::gitflow::test_support::init_repo;
+
+    #[tokio::test]
+    async fn concurrent_index_updates_are_all_kept() {
+        let (dir, _repo) = init_repo();
+        let state = RepositoryState::new();
+        state.open(dir.path().to_path_buf()).await.unwrap();
+
+        let mut tasks = Vec::new();
+        for i in 0..20 {
+            let name = format!("file{i}");
+            std::fs::write(dir.path().join(&name), "x").unwrap();
+            let state = RepositoryState {
+                current_path: state.current_path.clone(),
+            };
+            tasks.push(tokio::spawn(async move {
+                state
+                    .with_index(move |repo| {
+                        let mut index = repo.index()?;
+                        index.add_path(Path::new(&name))?;
+                        index.write()?;
+                        Ok(())
+                    })
+                    .await
+            }));
+        }
+        for task in tasks {
+            task.await.unwrap().unwrap();
+        }
+        let index = git2::Index::open(&dir.path().join(".git/index")).unwrap();
+        assert_eq!(index.len(), 20);
     }
 }
 

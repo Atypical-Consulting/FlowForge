@@ -1,6 +1,8 @@
 use git2::BranchType;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::io::ErrorKind;
+use std::path::PathBuf;
 use tauri::State;
 
 use crate::git::commit::conflicted_paths;
@@ -118,7 +120,7 @@ pub(crate) fn merge_branch_in_repo(
     let annotated = repo.reference_to_annotated_commit(branch.get())?;
 
     // Run merge analysis
-    let (analysis, _preference) = repo.merge_analysis(&[&annotated])?;
+    let (analysis, preference) = repo.merge_analysis(&[&annotated])?;
 
     // Handle up-to-date case
     if analysis.is_up_to_date() {
@@ -148,8 +150,15 @@ pub(crate) fn merge_branch_in_repo(
     let target_branch = head.shorthand().unwrap_or("HEAD").to_string();
     let subject = merge_commit_subject(&source_ref, source_commit.id(), &target_branch);
 
-    // Handle fast-forward
-    if analysis.is_fast_forward() {
+    // `merge.ff = only`
+    if preference.is_fastforward_only() && !analysis.is_fast_forward() {
+        return Err(GitError::OperationFailed(format!(
+            "'{source_branch}' cannot be fast-forwarded and merge.ff is set to 'only'"
+        )));
+    }
+
+    // Handle fast-forward, unless `merge.ff = false`
+    if analysis.is_fast_forward() && !preference.is_no_fast_forward() {
         let refname = head.name()?;
 
         // Update the working directory first using a SAFE checkout so that
@@ -189,6 +198,14 @@ pub(crate) fn merge_branch_in_repo(
         });
     }
 
+    // Before touching anything: without an identity the merge would stop halfway.
+    let sig = repo.signature().map_err(|e| {
+        GitError::SignatureError(format!(
+            "Could not determine commit author. Please configure git: {}",
+            e.message()
+        ))
+    })?;
+
     // Normal merge
     repo.merge(&[&annotated], None, None)?;
 
@@ -222,13 +239,6 @@ pub(crate) fn merge_branch_in_repo(
     let tree_oid = index.write_tree()?;
     let tree = repo.find_tree(tree_oid)?;
 
-    let sig = repo.signature().map_err(|e| {
-        GitError::SignatureError(format!(
-            "Could not determine commit author. Please configure git: {}",
-            e.message()
-        ))
-    })?;
-
     let merge_commit_oid = repo.commit(
         Some("HEAD"),
         &sig,
@@ -257,17 +267,26 @@ pub async fn merge_branch(
     source_branch: String,
     state: State<'_, RepositoryState>,
 ) -> Result<MergeResult, GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            merge_branch_in_repo(repo, &source_branch)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
+}
 
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        merge_branch_in_repo(&repo, &source_branch)
+fn merge_status(repo: &git2::Repository) -> Result<MergeStatus, GitError> {
+    let in_progress = repo.state() == git2::RepositoryState::Merge;
+
+    let conflicted_files = if in_progress {
+        conflicted_paths(&repo.index()?)?
+    } else {
+        Vec::new()
+    };
+
+    Ok(MergeStatus {
+        in_progress,
+        conflicted_files,
     })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Get the status of an in-progress merge.
@@ -281,65 +300,90 @@ pub async fn get_merge_status(state: State<'_, RepositoryState>) -> Result<Merge
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let in_progress = repo.state() == git2::RepositoryState::Merge;
-
-        let mut conflicted_files = Vec::new();
-        if in_progress {
-            let index = repo.index()?;
-            for conflict in index.conflicts()? {
-                if let Ok(conflict) = conflict
-                    && let Some(our) = conflict.our
-                        && let Ok(path) = std::str::from_utf8(&our.path) {
-                            conflicted_files.push(path.to_string());
-                        }
-            }
-        }
-
-        Ok(MergeStatus {
-            in_progress,
-            conflicted_files,
-        })
+        merge_status(&repo)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+/// Undo a merge in progress, like `git merge --abort`.
+///
+/// Only what the merge touched goes back to HEAD. A merge may start with
+/// uncommitted edits in unrelated files, so a hard reset would destroy them.
+fn abort_merge_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+    if repo.state() != git2::RepositoryState::Merge {
+        return Err(GitError::NoMergeInProgress);
+    }
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| GitError::OperationFailed("This repository is bare".to_string()))?;
+    let head_tree = repo.head()?.peel_to_tree()?;
+    let mut index = repo.index()?;
+
+    let mut touched: std::collections::BTreeSet<PathBuf> =
+        conflicted_paths(&index)?.into_iter().map(PathBuf::from).collect();
+    let diff = repo.diff_tree_to_index(Some(&head_tree), Some(&index), None)?;
+    for delta in diff.deltas() {
+        touched.extend([delta.old_file().path(), delta.new_file().path()].into_iter().flatten().map(PathBuf::from));
+    }
+
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force().disable_pathspec_match(true).update_index(false);
+    let mut restore = false;
+    for path in &touched {
+        if head_tree.get_path(path).is_ok() {
+            checkout.path(path);
+            restore = true;
+            continue;
+        }
+        // Brought in by the merge.
+        let file = workdir.join(path);
+        match std::fs::remove_file(&file) {
+            Ok(()) => {
+                // Only succeeds on directories this leaves empty.
+                let mut dir = file.parent();
+                while let Some(parent) = dir.filter(|d| *d != workdir) {
+                    if std::fs::remove_dir(parent).is_err() {
+                        break;
+                    }
+                    dir = parent.parent();
+                }
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            // A submodule's directory stays, as with git.
+            Err(_) if file.is_dir() => {}
+            Err(e) => {
+                return Err(GitError::OperationFailed(format!(
+                    "Failed to remove {}: {e}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    // An empty path list would mean "everything".
+    if restore {
+        repo.checkout_tree(head_tree.as_object(), Some(&mut checkout))?;
+    }
+    index.read_tree(&head_tree)?;
+    index.write()?;
+
+    // Clean up merge state (MERGE_HEAD, MERGE_MSG, etc.)
+    repo.cleanup_state()?;
+    Ok(())
 }
 
 /// Abort an in-progress merge.
 #[tauri::command]
 pub async fn abort_merge(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
-        .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        // Check if merge is in progress
-        if repo.state() != git2::RepositoryState::Merge {
-            return Err(GitError::NoMergeInProgress);
-        }
-
-        // Hard-reset to HEAD to restore both the index and working tree,
-        // discarding merge-produced staged changes and conflict-stage entries.
-        // A force checkout_head alone does not reset the index, so leftover
-        // staged/conflict entries would remain. This matches `git merge --abort`.
-        let head_commit = repo.head()?.peel_to_commit()?;
-        repo.reset(head_commit.as_object(), git2::ResetType::Hard, None)?;
-
-        // Clean up merge state (MERGE_HEAD, MERGE_MSG, etc.)
-        repo.cleanup_state()?;
-
-        Ok(())
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+    state.with_index(abort_merge_in_repo).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitflow::test_support::{checkout, commit_file, create_and_checkout, init_repo};
+    use crate::gitflow::test_support::{
+        checkout, commit_file, create_and_checkout, init_repo, read_file, write_file,
+    };
 
     /// `main` and `topic` both edit `shared.txt` (conflict) on top of a shared base.
     fn diverge_with_conflict(repo: &git2::Repository) {
@@ -466,5 +510,91 @@ mod tests {
             merge_message_with_conflicts("Merge branch 'a' into b", &[]),
             "Merge branch 'a' into b\n"
         );
+    }
+
+    #[test]
+    fn aborting_a_merge_keeps_unrelated_local_edits() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "notes.txt", "old\n", "notes");
+        diverge_with_conflict(&repo);
+        checkout(&repo, "topic");
+        std::fs::create_dir(dir.path().join("new")).unwrap();
+        commit_file(&repo, "new/topic.txt", "topic\n", "new file");
+        checkout(&repo, "main");
+        write_file(&repo, "notes.txt", "precious\n");
+        write_file(&repo, "untracked.txt", "mine\n");
+        assert!(merge_branch_in_repo(&repo, "topic").unwrap().has_conflicts);
+
+        abort_merge_in_repo(&repo).unwrap();
+
+        assert_eq!(read_file(&repo, "notes.txt"), "precious\n");
+        assert_eq!(read_file(&repo, "untracked.txt"), "mine\n");
+        assert_eq!(read_file(&repo, "shared.txt"), "main\n");
+        assert!(!dir.path().join("new").exists());
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
+        let status: Vec<_> = repo
+            .statuses(Some(git2::StatusOptions::new().include_untracked(true)))
+            .unwrap()
+            .iter()
+            .map(|e| (e.path().unwrap().to_string(), e.status()))
+            .collect();
+        assert_eq!(
+            status,
+            [
+                ("notes.txt".to_string(), git2::Status::WT_MODIFIED),
+                ("untracked.txt".to_string(), git2::Status::WT_NEW),
+            ]
+        );
+    }
+
+    #[test]
+    fn status_lists_a_conflict_on_a_file_deleted_on_our_side() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "gone.txt", "base\n", "base");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "gone.txt", "topic\n", "topic edit");
+        checkout(&repo, "main");
+        std::fs::remove_file(dir.path().join("gone.txt")).unwrap();
+        let mut index = repo.index().unwrap();
+        index.remove_path(std::path::Path::new("gone.txt")).unwrap();
+        index.write().unwrap();
+        commit_file(&repo, "other.txt", "x\n", "delete");
+
+        assert!(merge_branch_in_repo(&repo, "topic").unwrap().has_conflicts);
+        assert_eq!(merge_status(&repo).unwrap().conflicted_files, ["gone.txt"]);
+    }
+
+    #[test]
+    fn a_merge_without_an_identity_changes_nothing() {
+        let (dir, repo) = init_repo();
+        diverge_cleanly(&repo);
+        repo.config().unwrap().set_str("user.name", "").unwrap();
+
+        let err = merge_branch_in_repo(&repo, "topic").unwrap_err();
+
+        assert!(matches!(err, GitError::SignatureError(_)), "got {err:?}");
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
+        assert!(!dir.path().join("topic.txt").exists());
+    }
+
+    #[test]
+    fn the_merge_ff_setting_is_respected() {
+        let (_dir, repo) = init_repo();
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "topic.txt", "topic\n", "topic edit");
+        checkout(&repo, "main");
+        repo.config().unwrap().set_str("merge.ff", "false").unwrap();
+        let result = merge_branch_in_repo(&repo, "topic").unwrap();
+        assert!(!result.fast_forwarded);
+        assert_eq!(merge_commit(&repo, &result).parent_count(), 2);
+
+        create_and_checkout(&repo, "other");
+        commit_file(&repo, "other.txt", "x\n", "other");
+        checkout(&repo, "main");
+        let before = commit_file(&repo, "main.txt", "x\n", "main");
+        repo.config().unwrap().set_str("merge.ff", "only").unwrap();
+        merge_branch_in_repo(&repo, "other").unwrap_err();
+        assert_eq!(repo.head().unwrap().target(), Some(before));
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
     }
 }

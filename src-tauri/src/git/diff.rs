@@ -153,19 +153,101 @@ pub fn extract_hunks_from_diff(
     ))
 }
 
+/// Options to diff exactly the file `path`. Without the flag libgit2 reads the
+/// path as a glob pattern, and `[id].tsx` selects `i.tsx` but not itself.
+pub(crate) fn file_diff_options(path: &str) -> git2::DiffOptions {
+    let mut opts = git2::DiffOptions::new();
+    opts.pathspec(path).disable_pathspec_match(true);
+    opts
+}
+
+/// Patch of `path` in `diff`, if the file is part of it.
+pub(crate) fn file_patch<'d>(
+    diff: &'d git2::Diff<'_>,
+    path: &str,
+) -> Result<Option<git2::Patch<'d>>, git2::Error> {
+    let position = diff.deltas().position(|delta| {
+        [delta.new_file().path(), delta.old_file().path()].contains(&Some(Path::new(path)))
+    });
+    match position {
+        Some(i) => git2::Patch::from_diff(diff, i),
+        None => Ok(None),
+    }
+}
+
+/// Apply to `base` only the changes of `patch` for which `selected(hunk, line)`
+/// holds. Works on raw bytes, so line endings, encoding and a missing final
+/// newline survive exactly as they are in the blobs.
+pub(crate) fn apply_changes(
+    base: &[u8],
+    patch: &git2::Patch,
+    selected: impl Fn(u32, &git2::DiffLine) -> bool,
+) -> Result<Vec<u8>, GitError> {
+    let base_lines: Vec<&[u8]> = base.split_inclusive(|b| *b == b'\n').collect();
+    let eol: &[u8] = if base_lines.first().is_some_and(|l| l.ends_with(b"\r\n")) {
+        b"\r\n"
+    } else {
+        b"\n"
+    };
+    let mut out = Vec::with_capacity(base.len());
+    let push = |out: &mut Vec<u8>, line: &[u8]| {
+        // A line that used to be the unterminated last one now has a successor.
+        if !out.is_empty() && !out.ends_with(b"\n") {
+            out.extend_from_slice(eol);
+        }
+        out.extend_from_slice(line);
+    };
+
+    let mut next = 0; // first base line not yet handled
+    for hunk in 0..patch.num_hunks() {
+        let (header, line_count) = patch.hunk(hunk)?;
+        // For a pure insertion git reports the line *before* the hunk.
+        let start = header.old_start() as usize - usize::from(header.old_lines() > 0);
+        for line in &base_lines[next..start] {
+            push(&mut out, line);
+        }
+        next = start;
+
+        for i in 0..line_count {
+            let line = patch.line_in_hunk(hunk, i)?;
+            match line.origin() {
+                '+' => {
+                    if selected(hunk as u32, &line) {
+                        push(&mut out, line.content());
+                    }
+                }
+                '-' | ' ' => {
+                    if line.origin() == ' ' || !selected(hunk as u32, &line) {
+                        push(&mut out, base_lines[next]);
+                    }
+                    next += 1;
+                }
+                // "\\ No newline at end of file" markers are not content.
+                _ => {}
+            }
+        }
+    }
+    for line in &base_lines[next..] {
+        push(&mut out, line);
+    }
+    Ok(out)
+}
+
 /// Detect Monaco language ID from file extension.
 fn detect_language(path: &str) -> String {
-    let ext = Path::new(path)
+    let path = Path::new(path);
+    // Files such as `Dockerfile` are known by their name.
+    let ext = path
         .extension()
+        .or(path.file_name())
         .and_then(|e| e.to_str())
         .unwrap_or("");
 
     match ext.to_lowercase().as_str() {
         "rs" => "rust",
-        "ts" => "typescript",
-        "tsx" => "typescriptreact",
-        "js" => "javascript",
-        "jsx" => "javascriptreact",
+        // Monaco has no separate languages for the JSX variants.
+        "ts" | "tsx" => "typescript",
+        "js" | "jsx" => "javascript",
         "json" => "json",
         "md" => "markdown",
         "html" => "html",
@@ -223,15 +305,15 @@ pub async fn get_file_diff(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.context_lines(context_lines).pathspec(&file_path);
+        let mut diff_opts = file_diff_options(&file_path);
+        diff_opts.context_lines(context_lines);
 
         let (old_content, new_content, hunks, is_binary) = if staged {
             // Staged diff: HEAD -> index
             get_staged_diff(&repo, &file_path, &mut diff_opts)?
         } else {
             // Unstaged diff: index -> workdir
-            get_unstaged_diff(&repo, &file_path, &mut diff_opts, &repo_path)?
+            get_unstaged_diff(&repo, &file_path, &mut diff_opts)?
         };
 
         Ok(FileDiff {
@@ -266,8 +348,7 @@ pub async fn get_file_diff_hunks(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec(&file_path);
+        let mut diff_opts = file_diff_options(&file_path);
 
         let diff = if staged {
             // Staged diff: HEAD -> index
@@ -326,6 +407,9 @@ fn get_staged_diff(
     // Get new content from index
     let index = repo.index()?;
     let new_content = if let Some(entry) = index.get_path(Path::new(file_path), 0) {
+        if entry.mode == 0o160000 {
+            return Ok((old_content, submodule_text(entry.id), hunks, false));
+        }
         let blob = repo.find_blob(entry.id)?;
         if blob.is_binary() {
             return Ok((String::new(), String::new(), hunks, true));
@@ -343,8 +427,12 @@ fn get_unstaged_diff(
     repo: &git2::Repository,
     file_path: &str,
     diff_opts: &mut git2::DiffOptions,
-    repo_path: &std::path::Path,
 ) -> Result<(String, String, Vec<DiffHunk>, bool), GitError> {
+    diff_opts
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .show_untracked_content(true)
+        .include_typechange(true);
     let diff = repo.diff_index_to_workdir(None, Some(diff_opts))?;
 
     let (hunks, _detailed, is_binary) = extract_hunks_from_diff(&diff, false)?;
@@ -355,26 +443,43 @@ fn get_unstaged_diff(
 
     // Get old content from index
     let index = repo.index()?;
-    let old_content = if let Some(entry) = index.get_path(Path::new(file_path), 0) {
+    let old_content = if let Some(entry) = index.get_path(Path::new(file_path), 0)
+        && entry.mode == 0o160000
+    {
+        submodule_text(entry.id).into_bytes()
+    } else if let Some(entry) = index.get_path(Path::new(file_path), 0) {
         let blob = repo.find_blob(entry.id)?;
         if blob.is_binary() {
             return Ok((String::new(), String::new(), hunks, true));
         }
-        String::from_utf8_lossy(blob.content()).to_string()
+        blob.content().to_vec()
     } else {
-        String::new()
+        Vec::new()
     };
 
-    // Get new content from workdir
-    let workdir_file = repo_path.join(file_path);
-    let new_content = if workdir_file.exists() {
-        std::fs::read_to_string(&workdir_file)
-            .map_err(|e| GitError::Internal(format!("Failed to read file: {}", e)))?
-    } else {
-        String::new()
+    // The new content comes from the diff, not from reading the file: that would
+    // follow symbolic links and fail on anything that is not UTF-8.
+    let new_content = match file_patch(&diff, file_path)? {
+        // libgit2 has no text for a file turned into a link or back.
+        Some(patch) if patch.delta().status() == git2::Delta::Typechange => {
+            let file = repo.workdir().unwrap_or(repo.path()).join(file_path);
+            match std::fs::read_link(&file) {
+                Ok(target) => target.to_string_lossy().into_owned().into_bytes(),
+                Err(_) => std::fs::read(&file).map_err(|e| {
+                    GitError::OperationFailed(format!("Failed to read {file_path}: {e}"))
+                })?,
+            }
+        }
+        Some(patch) => apply_changes(&old_content, &patch, |_, _| true)?,
+        None => old_content.clone(),
     };
 
-    Ok((old_content, new_content, hunks, false))
+    Ok((
+        String::from_utf8_lossy(&old_content).to_string(),
+        String::from_utf8_lossy(&new_content).to_string(),
+        hunks,
+        false,
+    ))
 }
 
 /// Get the diff for a specific file at a given commit.
@@ -420,8 +525,8 @@ pub async fn get_commit_file_diff(
         let new_content = get_blob_content(&repo, &commit_tree, &file_path)?;
 
         // Generate hunks
-        let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.context_lines(context_lines).pathspec(&file_path);
+        let mut diff_opts = file_diff_options(&file_path);
+        diff_opts.context_lines(context_lines);
 
         let diff = repo.diff_tree_to_tree(
             parent_tree.as_ref(),
@@ -570,6 +675,11 @@ fn mime_from_extension(path: &str) -> &'static str {
     }
 }
 
+/// What git shows as the content of a submodule entry.
+fn submodule_text(commit: git2::Oid) -> String {
+    format!("Subproject commit {commit}\n")
+}
+
 /// Get blob content from a tree by path.
 fn get_blob_content(
     repo: &git2::Repository,
@@ -577,6 +687,10 @@ fn get_blob_content(
     path: &str,
 ) -> Result<String, GitError> {
     match tree.get_path(Path::new(path)) {
+        // A submodule: the commit it points at lives in another repository.
+        Ok(entry) if entry.kind() == Some(git2::ObjectType::Commit) => {
+            Ok(submodule_text(entry.id()))
+        }
         Ok(entry) => {
             let blob = repo.find_blob(entry.id())?;
             if blob.is_binary() {
@@ -641,5 +755,94 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = resolve_within_repo(dir.path(), "does_not_exist.png").unwrap_err();
         assert!(matches!(err, GitError::PathNotFound(_)));
+    }
+
+    fn commit_all(repo: &git2::Repository) {
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "c", &tree, &[&parent])
+            .unwrap();
+    }
+
+    /// `(old, new, is_binary)` as the unstaged diff viewer gets them.
+    fn unstaged(repo: &git2::Repository, path: &str) -> (String, String, bool) {
+        let (old, new, _, binary) =
+            get_unstaged_diff(repo, path, &mut file_diff_options(path)).unwrap();
+        (old, new, binary)
+    }
+
+    #[test]
+    fn unstaged_diff_of_non_utf8_and_untracked_files() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let write = |name: &str, content: &[u8]| {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        };
+        write("latin1.txt", b"caf\xe9\n");
+        commit_all(&repo);
+        write("latin1.txt", b"caf\xe9\nnew\n");
+        write("logo.png", b"\x89PNG\0\0\xff");
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        write("sub/new.txt", b"hello");
+
+        let text = |s: &str| s.to_string();
+        assert_eq!(
+            unstaged(&repo, "latin1.txt"),
+            (text("caf\u{fffd}\n"), text("caf\u{fffd}\nnew\n"), false)
+        );
+        assert!(unstaged(&repo, "logo.png").2, "untracked image is binary");
+        assert_eq!(unstaged(&repo, "sub/new.txt"), (text(""), text("hello"), false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unstaged_diff_of_a_symlink_shows_its_target_path() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let link = dir.path().join("link");
+        std::fs::create_dir(dir.path().join("folder")).unwrap();
+        std::os::unix::fs::symlink("gone", &link).unwrap();
+        std::fs::write(dir.path().join("file"), "text\n").unwrap();
+        commit_all(&repo);
+        for target in ["folder", "missing"] {
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            assert_eq!(
+                unstaged(&repo, "link"),
+                ("gone".to_string(), target.to_string(), false)
+            );
+        }
+        // A file replaced by a link.
+        std::fs::remove_file(dir.path().join("file")).unwrap();
+        std::os::unix::fs::symlink("gone", dir.path().join("file")).unwrap();
+        assert_eq!(
+            unstaged(&repo, "file"),
+            ("text\n".to_string(), "gone".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn a_submodule_is_shown_as_the_commit_it_points_at() {
+        let (_dir, repo) = crate::gitflow::test_support::init_repo();
+        let commit = repo.head().unwrap().target().unwrap();
+        let mut builder = repo.treebuilder(None).unwrap();
+        builder.insert("sub", commit, 0o160000).unwrap();
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        assert_eq!(
+            get_blob_content(&repo, &tree, "sub").unwrap(),
+            format!("Subproject commit {commit}\n")
+        );
+    }
+
+    #[test]
+    fn languages_are_ones_monaco_knows() {
+        assert_eq!(detect_language("src/App.tsx"), "typescript");
+        assert_eq!(detect_language("src/App.jsx"), "javascript");
+        assert_eq!(detect_language("docker/Dockerfile"), "dockerfile");
+        assert_eq!(detect_language("LICENSE"), "plaintext");
     }
 }
