@@ -1,3 +1,4 @@
+import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { useToastStore } from "@/framework/stores/toast";
 import {
   fireEvent,
@@ -139,5 +140,23 @@ describe("InitRepoForm", () => {
 
     expect(await screen.findByText(/Template not found/)).toBeInTheDocument();
     expect(mockCommands.gitInit).not.toHaveBeenCalled();
+  });
+
+  it("leaves the wizard once the repository opened from the command is ready", async () => {
+    getNavigationActor().send({
+      type: "PUSH_BLADE",
+      bladeType: "init-repo",
+      title: "Initialize Repository",
+      props: { directoryPath: "/tmp/new" },
+    });
+    render(<InitRepoForm />);
+    initialize();
+
+    await waitFor(() =>
+      expect(
+        getNavigationActor().getSnapshot().context.bladeStack,
+      ).toHaveLength(1),
+    );
+    expect(mockCommands.openRepository).toHaveBeenCalledWith("/tmp/new");
   });
 });

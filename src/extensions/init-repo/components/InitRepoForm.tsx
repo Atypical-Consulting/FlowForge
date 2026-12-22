@@ -102,6 +102,8 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
       } else {
         await openRepository(store.directoryPath);
         await addRecentRepo(store.directoryPath);
+        // Leave the wizard, and any blade of the repository open before
+        navigation.resetStack();
       }
 
       // Step 4: Write the files, except those the folder already has: writing
