@@ -116,7 +116,9 @@ export function CloneForm({ onCancel }: CloneFormProps) {
       try {
         await switchRepository(clonedPath);
       } catch (e) {
-        console.error("Failed to open cloned repository:", e);
+        toast.error(
+          `Could not open the clone: ${e instanceof Error ? e.message : String(e)}`,
+        );
       }
     },
     onError: (error) => {

@@ -1,4 +1,11 @@
-import { Check, Cloud, GitBranch, LocateFixed, Tag } from "lucide-react";
+import {
+  Archive,
+  Check,
+  Cloud,
+  GitBranch,
+  LocateFixed,
+  Tag,
+} from "lucide-react";
 import { memo, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/framework/lib/utils";
@@ -9,6 +16,7 @@ const ICONS = {
   branch: GitBranch,
   remote: Cloud,
   tag: Tag,
+  stash: Archive,
 };
 
 function RefPill({ label, color }: { label: RefLabel; color: string }) {

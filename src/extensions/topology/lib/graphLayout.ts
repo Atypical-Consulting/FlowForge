@@ -33,12 +33,14 @@ export interface LayoutOptions {
   trunk?: string | null;
   /** Commit the uncommitted changes will come after: linked to the row above. */
   uncommittedOn?: string | null;
+  /** Stashes: beside the lines of development, without being on one. */
+  stashes?: ReadonlySet<string>;
   /** Colour wanted for the line that a commit starts, e.g. that of `main`. */
   colorOf?: (oid: string) => number | undefined;
 }
 
 export const NO_LINE = -1;
-/** Line from the uncommitted changes down to HEAD. */
+/** Line from what is not committed, stashes included, to its commit. */
 export const UNCOMMITTED_LINE = 0;
 const TRUNK_LINE = 1;
 
@@ -63,7 +65,8 @@ interface Lane {
  *
  * - The first parent continues straight down in the column of its child, until
  *   the row of that parent. If several children do, the leftmost keeps the
- *   column and the others bend to it there.
+ *   column and the others bend to it there. The stashes on it share a lane
+ *   that gives way to them, and it starts a line when there is no other.
  * - The other parents of a merge join a lane already heading to them, or open
  *   one where it crosses the fewest others.
  * - A lane never moves, is free again from the commit it ends in, and never
@@ -74,7 +77,7 @@ interface Lane {
  */
 export function layoutGraph(
   commits: readonly LayoutCommit[],
-  { trunk, uncommittedOn, colorOf }: LayoutOptions = {},
+  { trunk, uncommittedOn, stashes, colorOf }: LayoutOptions = {},
 ): GraphLayout {
   const rows: GraphRow[] = [];
   const colors: number[] = [-1]; // UNCOMMITTED_LINE has a colour of its own
@@ -165,11 +168,18 @@ export function layoutGraph(
   for (const { oid, parentOids } of commits) {
     const above = below;
     const isTrunk = oid === first;
+    const isStash = !!stashes?.has(oid);
     const ending: number[] = [];
     let column = -1;
     for (let c = 0; c < lanes.length; c++) {
       const lane = lanes[c];
-      if (lane?.target !== oid) continue;
+      // The stashes of a commit are all on one lane.
+      const isShared =
+        isStash &&
+        lane?.line === UNCOMMITTED_LINE &&
+        !lane.isFirstParent &&
+        lane.target === parentOids[0];
+      if (!lane || (lane.target !== oid && !isShared)) continue;
       ending.push(c);
       if (column < 0 || (lane.isFirstParent && !lanes[column]?.isFirstParent))
         column = c;
@@ -181,11 +191,12 @@ export function layoutGraph(
       line = TRUNK_LINE;
     } else if (column >= 0) {
       line = (lanes[column] as Lane).line;
+      if (line === UNCOMMITTED_LINE && !isStash) line = newLine(column, oid);
     } else {
       // Beside the lane it will end in, if there is one.
       const goal = lanes.findIndex((l) => l && l.target === parentOids[0]);
       column = freeColumn(Math.max(goal, 0));
-      line = newLine(column, oid);
+      line = isStash ? UNCOMMITTED_LINE : newLine(column, oid);
     }
     for (const c of ending) lanes[c] = null;
     const incoming =
@@ -193,11 +204,13 @@ export function layoutGraph(
     if (isTrunk) trunkIsShown = true;
 
     const outgoing: number[] = [];
-    let isNewLane = ending.length !== 1 || ending[0] !== column || isTrunk;
+    let isNewLane =
+      ending.length !== 1 || ending[0] !== column || above[column] !== line;
     parentOids.forEach((parent, i) => {
       if (parentOids.indexOf(parent) < i) return;
       if (i === 0) {
-        lanes[column] = { target: parent, line, isFirstParent: true };
+        const isFirstParent = line !== UNCOMMITTED_LINE;
+        lanes[column] = { target: parent, line, isFirstParent };
         outgoing.push(column);
         return;
       }

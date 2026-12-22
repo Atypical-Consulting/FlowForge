@@ -66,3 +66,31 @@ for (const [what, value] of broken)
       .poll(() => (app.settings.settings as never)?.["general"])
       .toEqual({ defaultTab: "history" });
   });
+
+test("without pictures of the authors, gravatar.com is never asked", async ({
+  app,
+  page,
+  repo,
+}) => {
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("gravatar")) asked.push(r.url());
+  });
+  app.settings.settings = {
+    general: { defaultTab: "history" },
+    appearance: { authorPictures: false },
+  };
+  await app.open(repo);
+  await expect(page.getByTitle("E2E User", { exact: true }).first()).toHaveText(
+    "E",
+  );
+  expect(asked).toEqual([]);
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: /^Settings/ }).click();
+  await page.getByRole("tab", { name: "Appearance" }).click();
+  const setting = page.getByLabel("Pictures of the authors");
+  await expect(setting).not.toBeChecked();
+  await setting.check();
+  await page.getByRole("button", { name: "Close blade" }).click();
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
+});

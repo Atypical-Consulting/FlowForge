@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { SidebarListStatus } from "@/core/components/sidebar/SidebarListStatus";
 import { EmptyState } from "@/core/components/ui/EmptyState";
 import { useGitOpsStore as useStashStore } from "@/core/stores/domain/git-ops";
-import { confirm } from "@/framework/stores/confirm";
+import { stashActions } from "../stashActions";
 import { StashDialog } from "./StashDialog";
 import { StashItem } from "./StashItem";
 
@@ -23,27 +23,12 @@ export function StashList({
     stashesLoaded: isLoaded,
     stashError: error,
     loadStashes,
-    applyStash,
-    popStash,
-    dropStash,
     clearStashError: clearError,
   } = useStashStore();
 
   useEffect(() => {
     loadStashes();
   }, [loadStashes]);
-
-  const handleDrop = async (oid: string) => {
-    const confirmed = await confirm({
-      title: "Drop stash",
-      description: "Drop this stash? This cannot be undone.",
-      confirmLabel: "Drop",
-      danger: true,
-    });
-    if (confirmed) {
-      await dropStash(oid);
-    }
-  };
 
   return (
     <div className="flex flex-col">
@@ -64,15 +49,18 @@ export function StashList({
             description="Stash changes when you need a clean working tree without committing."
           />
         ) : (
-          stashes.map((stash) => (
-            <StashItem
-              key={stash.oid}
-              stash={stash}
-              onApply={() => applyStash(stash.oid)}
-              onPop={() => popStash(stash.oid)}
-              onDrop={() => handleDrop(stash.oid)}
-            />
-          ))
+          stashes.map((stash) => {
+            const { apply, pop, drop } = stashActions(stash.oid);
+            return (
+              <StashItem
+                key={stash.oid}
+                stash={stash}
+                onApply={apply}
+                onPop={pop}
+                onDrop={drop}
+              />
+            );
+          })
         )}
       </div>
 

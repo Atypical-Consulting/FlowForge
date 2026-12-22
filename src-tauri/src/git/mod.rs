@@ -11,6 +11,7 @@ pub mod config;
 pub mod credentials;
 pub mod conventional;
 pub mod diff;
+pub(crate) mod download;
 pub mod error;
 pub mod gitignore;
 pub mod graph;

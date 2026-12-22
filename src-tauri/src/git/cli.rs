@@ -140,8 +140,7 @@ fn with_proxies(
     use reqwest::{NoProxy, Proxy};
     let get = |name: &str| {
         let found = environment.iter().find(|(n, _)| n.eq_ignore_ascii_case(name));
-        // reqwest is built without SOCKS: better none, as before, than one that fails.
-        found.map(|(_, value)| value.as_str()).filter(|v| !v.is_empty() && !v.starts_with("socks"))
+        found.map(|(_, value)| value.as_str()).filter(|v| !v.is_empty())
     };
     let exceptions = get("no_proxy").and_then(NoProxy::from_string);
     let https = get("https_proxy").map(Proxy::https);
@@ -214,15 +213,20 @@ pub(crate) fn run_git(
     Err(lines[lines.len().saturating_sub(20)..].join("\n"))
 }
 
+/// Whether this clone left files with its server, to get them when needed.
+pub(crate) fn is_partial_clone(repo: &git2::Repository) -> Result<bool, git2::Error> {
+    let config = repo.config()?.snapshot()?;
+    Ok(config.entries(Some("remote\\..*\\.promisor"))?.next().is_some()
+        || config.get_string("extensions.partialclone").is_ok())
+}
+
 /// Have the files that `commit` changed at hand. A partial clone downloads those
 /// of past commits when they are needed, which libgit2 cannot do.
 pub(crate) fn download_missing_files(
     repo: &git2::Repository,
     commit: git2::Oid,
 ) -> Result<(), GitError> {
-    let mut partial = repo.config()?.snapshot()?.entries(Some("remote\\..*\\.promisor"))?.next().is_some();
-    partial |= repo.config()?.get_string("extensions.partialclone").is_ok();
-    if partial && git_available() {
+    if is_partial_clone(repo)? && git_available() {
         let commit = commit.to_string();
         let show = ["show", "--first-parent", "-m", "--format=", "--numstat", "--no-ext-diff"];
         run_git(repo, &[&show, &["--no-textconv", &commit][..]].concat(), &[], &[])
@@ -356,6 +360,34 @@ mod tests {
         end(&mut child);
 
         assert!(!lock.exists());
+    }
+
+    #[tokio::test]
+    async fn what_is_asked_without_git_goes_through_a_socks_proxy() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("socks5h://{}", server.local_addr().unwrap());
+        let proxy = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut greeting = [0; 3];
+            stream.read_exact(&mut greeting).unwrap();
+            assert_eq!(greeting, [5, 1, 0]); // version 5, no password
+            stream.write_all(&[5, 0]).unwrap();
+            let mut head = [0; 5];
+            stream.read_exact(&mut head).unwrap();
+            let mut name = vec![0; head[4] as usize + 2];
+            stream.read_exact(&mut name).unwrap();
+            stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
+            let _ = stream.read(&mut [0; 1000]).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello").unwrap();
+            String::from_utf8(name[..name.len() - 2].to_vec()).unwrap()
+        });
+        let environment = [("ALL_PROXY".to_string(), address)];
+        let client = with_proxies(reqwest::Client::builder(), &environment).build().unwrap();
+        let answer = client.get("http://api.example.test/").send().await.unwrap();
+        assert_eq!(answer.text().await.unwrap(), "hello");
+        // The proxy finds the server: its name may mean nothing here.
+        assert_eq!(proxy.join().unwrap(), "api.example.test");
     }
 
     #[test]

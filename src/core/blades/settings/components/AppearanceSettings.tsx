@@ -27,6 +27,7 @@ export function AppearanceSettings() {
     themePreference: theme,
     setTheme,
     settingsData: settings,
+    updateSetting,
     setWindowDecorations,
   } = useThemeStore();
 
@@ -92,6 +93,33 @@ export function AppearanceSettings() {
               ))}
             </select>
           </SettingsField>
+
+          <div>
+            <label className="flex items-center gap-2 text-sm font-medium text-ctp-subtext1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.appearance.authorPictures}
+                onChange={(e) =>
+                  updateSetting(
+                    "appearance",
+                    "authorPictures",
+                    e.target.checked,
+                  )
+                }
+                aria-describedby="author-pictures-help"
+                className="w-4 h-4 rounded border-ctp-surface1 bg-ctp-surface0 text-ctp-blue focus:ring-ctp-blue focus:ring-offset-0"
+              />
+              Pictures of the authors
+            </label>
+            <p
+              id="author-pictures-help"
+              className="text-xs text-ctp-subtext0 mt-1"
+            >
+              They come from gravatar.com, which gets a hash of the email
+              address of each author shown. Without them, initials are shown and
+              nothing is sent.
+            </p>
+          </div>
         </div>
       </div>
     </div>

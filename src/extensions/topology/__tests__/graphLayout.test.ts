@@ -46,10 +46,18 @@ function expectSound(commits: LayoutCommit[], options?: LayoutOptions) {
   const layout = layoutGraph(commits, options);
   const known = new Set(commits.map((c) => c.oid));
   expect(drawnParents(layout, commits)).toEqual(
-    commits.map((c) =>
-      [...new Set(c.parentOids)].map((p) =>
-        known.has(p) ? p : "below the last row",
-      ),
+    commits.map((c, i) =>
+      [...new Set(c.parentOids)].map((p) => {
+        const next = commits[i + 1];
+        // On the way to their commit, stashes are along the same lane
+        if (
+          options?.stashes?.has(c.oid) &&
+          options.stashes.has(next?.oid) &&
+          next.parentOids[0] === p
+        )
+          return next.oid;
+        return known.has(p) ? p : "below the last row";
+      }),
     ),
   );
   const problems: string[] = [];
@@ -160,6 +168,41 @@ describe("layoutGraph", () => {
     expect(rows[2].incoming).toEqual([0, 1, 2]);
     // Without them, what continues HEAD is on the same straight line.
     expect(columns(commits, { trunk: "n" })).toEqual([0, 1, 0, 0]);
+  });
+
+  it("keeps the stashes beside the lines of development", () => {
+    // s0 on the tip, s1 and s2 on m, which only they and the tip lead to, s3
+    // on the tip of another branch.
+    const commits = history("s0:t t:m s3:f f:m s1:m s2:m m:");
+    const stashes = new Set(["s0", "s1", "s2", "s3"]);
+    const colorOf = (oid: string) => (oid === "f" ? 1 : undefined);
+    const { rows, colors } = expectSound(commits, {
+      trunk: "t",
+      stashes,
+      colorOf,
+    });
+    commits.forEach(({ oid }, i) => {
+      expect(rows[i].line === UNCOMMITTED_LINE).toBe(stashes.has(oid));
+    });
+    expect([rows[1].column, rows[6].column]).toEqual([0, 0]);
+    expect(colors[rows[3].line]).toBe(1);
+    expect(rows[6].line).toBe(rows[1].line);
+  });
+
+  it("keeps to one lane for 100 stashes on one commit", () => {
+    const names = Array.from({ length: 100 }, (_, i) => `s${i}`);
+    const { rows } = expectSound(
+      [
+        ...names.map((oid) => ({ oid, parentOids: ["b"] })),
+        ...history("b:a a:"),
+      ],
+      { trunk: "b", stashes: new Set(names) },
+    );
+    expect(new Set(rows.slice(0, 100).map((r) => r.column))).toEqual(
+      new Set([1]),
+    );
+    expect(rows[100].column).toBe(0);
+    expect(rows[100].below).toHaveLength(1);
   });
 
   it("does not take the lane of the uncommitted changes for a parent", () => {

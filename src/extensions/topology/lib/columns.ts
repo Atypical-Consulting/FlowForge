@@ -21,13 +21,15 @@ export const graphContentWidth = (laneCount: number): number =>
 
 /**
  * Lanes to make room for: enough for 95% of the latest commits. A few old
- * merges far to the right do not push the subjects away.
+ * merges far to the right do not push the subjects away. A second lane always
+ * has its room: a lone stash or branch would be out of sight.
  */
 export function usualLaneCount(rows: readonly { column: number }[]): number {
   // The first page, so that loading more does not move the columns
   const columns = rows.slice(0, 500).map((row) => row.column);
   columns.sort((a, b) => a - b);
-  return (columns[Math.floor((columns.length - 1) * 0.95)] ?? 0) + 1;
+  const usual = columns[Math.floor((columns.length - 1) * 0.95)] ?? 0;
+  return Math.max(usual, Math.min(columns[columns.length - 1] ?? 0, 1)) + 1;
 }
 
 export type ColumnWidths = Partial<Record<HistoryColumn, number>>;

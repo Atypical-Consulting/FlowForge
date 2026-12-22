@@ -78,7 +78,10 @@ export const GraphCell = memo(function GraphCell({
     );
 
   const { column, line, above, below, incoming, outgoing } = row;
-  const color = `var(--graph-lane-${colors[line]})`;
+  const isStash = line === UNCOMMITTED_LINE;
+  const color = isStash
+    ? "var(--catppuccin-color-overlay1)"
+    : `var(--graph-lane-${colors[line]})`;
   // Its commit is out of sight: say on which side.
   const hiddenOn =
     x(column) > scrollX + width - NODE
@@ -134,15 +137,20 @@ export const GraphCell = memo(function GraphCell({
             strokeWidth={1.5}
           />
         )}
-        {/* Hollow for a merge, solid for the others */}
+        {/* Hollow for a merge, dashed for a stash, solid for the others */}
         <circle
           data-node={column}
           cx={x(column)}
           cy={MIDDLE}
           r={isMerge ? NODE - 1 : NODE}
           className="fill-ctp-base"
-          style={isMerge ? { stroke: color } : { fill: color, stroke: color }}
-          strokeWidth={isMerge ? 2 : 0}
+          style={
+            isMerge || isStash
+              ? { stroke: color }
+              : { fill: color, stroke: color }
+          }
+          strokeWidth={isMerge ? 2 : isStash ? 1.5 : 0}
+          strokeDasharray={isStash ? "2.5 2" : undefined}
         />
       </Frame>
       {hiddenOn && (

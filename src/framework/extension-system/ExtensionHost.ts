@@ -53,7 +53,7 @@ export const CURRENT_API_VERSION = "1";
  * code of an extension found in a repository is never loaded.
  */
 const NOT_RUN =
-  "FlowForge only runs its built-in extensions: this one is installed but does nothing";
+  "FlowForge only runs its built-in extensions: this one does nothing";
 
 // ---------------------------------------------------------------------------
 // Module-level Maps (NOT in the Zustand store -- hold JS references)

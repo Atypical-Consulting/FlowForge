@@ -20,7 +20,6 @@ import { useContextMenuRegistry } from "@/framework/extension-system/contextMenu
 import { useExtensionHost } from "@/framework/extension-system/ExtensionHost";
 import { useStatusBarRegistry } from "@/framework/extension-system/statusBarRegistry";
 import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
-import type { TrustLevel } from "@/framework/extension-system/types";
 import { getAllBladeTypes } from "@/framework/layout/bladeRegistry";
 import { useSidebarPanelRegistry } from "@/framework/layout/sidebarPanelRegistry";
 import { getExtensionReadme } from "../../../extensions/extensionReadme";
@@ -65,12 +64,6 @@ const STATUS_STYLES: Record<string, { label: string; className: string }> = {
   },
 };
 
-const TRUST_STYLES: Record<TrustLevel, { label: string; className: string }> = {
-  "built-in": { label: "Built-in", className: "text-ctp-green" },
-  "user-trusted": { label: "User Trusted", className: "text-ctp-blue" },
-  sandboxed: { label: "Sandboxed", className: "text-ctp-yellow" },
-};
-
 export function ExtensionDetailBlade({
   extensionId,
 }: ExtensionDetailBladeProps) {
@@ -97,8 +90,6 @@ export function ExtensionDetailBlade({
   const isBuiltIn = extension.builtIn === true;
   const statusStyle =
     STATUS_STYLES[extension.status] ?? STATUS_STYLES.discovered;
-  const trustStyle =
-    TRUST_STYLES[extension.trustLevel] ?? TRUST_STYLES.sandboxed;
 
   // Gather live contributions from registries
   const extSource = `ext:${extensionId}`;
@@ -194,16 +185,6 @@ export function ExtensionDetailBlade({
             Built-in
           </span>
         )}
-
-        <span
-          className={cn(
-            "flex items-center gap-1 text-xs",
-            trustStyle.className,
-          )}
-        >
-          <Shield className="w-3 h-3" />
-          {trustStyle.label}
-        </span>
 
         <span className="text-xs text-ctp-overlay0 flex items-center gap-1">
           <Info className="w-3 h-3" />

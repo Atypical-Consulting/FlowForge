@@ -19,6 +19,7 @@ import { useContextMenuRegistry } from "@/framework/extension-system/contextMenu
 import { useOpenChildProps } from "@/framework/layout/bladeContext";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { cn } from "@/framework/lib/utils";
+import { toast } from "@/framework/stores/toast";
 import {
   type CommitSummary,
   commands,
@@ -38,6 +39,7 @@ import { CreateBranchDialog } from "../../branches/components/CreateBranchDialog
 import { AuthorFilter } from "../../commits/components/AuthorFilter";
 import { CommitSearch } from "../../commits/components/CommitSearch";
 import { useInsightsStore } from "../../git-insights/insightsStore";
+import { stashActions } from "../../stash/stashActions";
 import { CreateTagDialog } from "../../tags/components/CreateTagDialog";
 import {
   type ColumnWidths,
@@ -81,6 +83,17 @@ const HEADERS: [HistoryColumn, string][] = [
   ["date", "Date"],
   ["hash", "Commit"],
 ];
+
+/** The sidebar, which tells why one of them failed, may be out of sight. */
+function stashMenu(oid: string) {
+  const { apply, pop, drop } = stashActions(oid);
+  const run = (action: () => Promise<boolean>) => async () => {
+    if (await action()) return;
+    const { stashError } = useGitOpsStore.getState();
+    if (stashError) toast.error(stashError);
+  };
+  return { apply: run(apply), pop: run(pop), drop: run(drop) };
+}
 
 const showChanges = () =>
   getNavigationActor().send({ type: "SWITCH_WORKFLOW", workflow: "staging" });
@@ -162,6 +175,9 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
     return layoutGraph(loaded, {
       trunk: heads.trunk,
       uncommittedOn: isDirty ? heads.head : null,
+      stashes: new Set(
+        heads.refs.filter((r) => r.kind === "stash").map((r) => r.oid),
+      ),
       colorOf,
     });
   }, [showGraph, heads, loaded, labels, isDirty, gitflow]);
@@ -388,6 +404,18 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
       .getElementById(commitRowId(commit.oid))
       ?.getBoundingClientRect();
     const refs = labels.get(commit.oid) ?? [];
+    const at =
+      isKeyboard && rowBox
+        ? { x: rowBox.left + graphWidth, y: rowBox.bottom }
+        : { x: e.clientX, y: e.clientY };
+    const { showMenu } = useContextMenuRegistry.getState();
+    if (refs.some((l) => l.kind === "stash")) {
+      showMenu(at, "stash-list", {
+        location: "stash-list",
+        actions: stashMenu(commit.oid),
+      });
+      return;
+    }
     const pill = target.closest<HTMLElement>("[data-ref]")?.dataset;
     // The branch under the pointer, or the first that is not checked out.
     const branch = refs.find((l) =>
@@ -396,28 +424,20 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
         : !l.isCurrent && (l.kind === "branch" || l.kind === "remote"),
     );
     const isBranch = branch?.kind === "branch" || branch?.kind === "remote";
-    useContextMenuRegistry
-      .getState()
-      .showMenu(
-        isKeyboard && rowBox
-          ? { x: rowBox.left + graphWidth, y: rowBox.bottom }
-          : { x: e.clientX, y: e.clientY },
-        "commit-list",
-        {
-          location: "commit-list",
-          commitOid: commit.oid,
-          branchName: isBranch ? branch.name : undefined,
-          isHead: branch?.isCurrent,
-          actions: {
-            open: () => open(index),
-            checkout: isBranch
-              ? () => switchToBranch(branch.name, branch.kind === "remote")
-              : undefined,
-            createBranch: () => setDialog({ kind: "branch", target: commit }),
-            createTag: () => setDialog({ kind: "tag", target: commit }),
-          },
-        },
-      );
+    showMenu(at, "commit-list", {
+      location: "commit-list",
+      commitOid: commit.oid,
+      branchName: isBranch ? branch.name : undefined,
+      isHead: branch?.isCurrent,
+      actions: {
+        open: () => open(index),
+        checkout: isBranch
+          ? () => switchToBranch(branch.name, branch.kind === "remote")
+          : undefined,
+        createBranch: () => setDialog({ kind: "branch", target: commit }),
+        createTag: () => setDialog({ kind: "tag", target: commit }),
+      },
+    });
   };
 
   // ── Rendering ──

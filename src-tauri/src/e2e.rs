@@ -45,10 +45,13 @@ pub fn serve_stdio() {
         .build()
         .expect("failed to build the headless window");
 
-    app.listen_any("repository-changed", |event| {
-        let payload: Value = serde_json::from_str(event.payload()).unwrap_or_default();
-        send(json!({ "event": "repository-changed", "payload": payload }));
-    });
+    crate::git::download::ask_in(app.handle().clone());
+    for name in ["repository-changed", "server-question"] {
+        app.listen_any(name, move |event| {
+            let payload: Value = serde_json::from_str(event.payload()).unwrap_or_default();
+            send(json!({ "event": name, "payload": payload }));
+        });
+    }
 
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(message) = serde_json::from_str::<Value>(&line) else {

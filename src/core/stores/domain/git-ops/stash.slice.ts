@@ -1,5 +1,5 @@
 import type { StateCreator } from "zustand";
-import type { StashEntry } from "../../../../bindings";
+import type { GitError, StashEntry } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
@@ -35,6 +35,11 @@ export const createStashSlice: StateCreator<
   /** Whether the error is that of a load, and not of what the user did. */
   let isLoadError = false;
 
+  const fail = (error: GitError) => {
+    isLoadError = false;
+    set({ stashError: getErrorMessage(error), stashIsLoading: false });
+  };
+
   /** Run a stash command; one that no longer exists leaves the list. */
   const onStash = async (
     oid: string,
@@ -42,8 +47,14 @@ export const createStashSlice: StateCreator<
   ): ReturnType<typeof commands.stashDrop> => {
     const result = await run(oid);
     if (result.status === "error" && result.error.type === "NotFound")
-      await get().loadStashes();
+      await reload();
     return result;
+  };
+
+  // The history shows them too, and the file watcher does not see every change
+  const reload = async () => {
+    if (get().graphHeads) void get().loadGraph();
+    await get().loadStashes();
   };
 
   return {
@@ -94,11 +105,10 @@ export const createStashSlice: StateCreator<
       const belongsElsewhere = trackFailure(get);
       const result = await commands.stashSave(message, includeUntracked);
       if (result.status === "ok") {
-        await get().loadStashes();
+        await reload();
         return true;
       }
-      if (belongsElsewhere(result.error)) return false;
-      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      if (!belongsElsewhere(result.error)) fail(result.error);
       return false;
     },
 
@@ -114,8 +124,7 @@ export const createStashSlice: StateCreator<
         set({ stashIsLoading: false }, undefined, "gitOps:stash/applyOk");
         return true;
       }
-      if (belongsElsewhere(result.error)) return false;
-      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      if (!belongsElsewhere(result.error)) fail(result.error);
       return false;
     },
 
@@ -128,11 +137,10 @@ export const createStashSlice: StateCreator<
       const belongsElsewhere = trackFailure(get);
       const result = await onStash(oid, commands.stashPop);
       if (result.status === "ok") {
-        await get().loadStashes();
+        await reload();
         return true;
       }
-      if (belongsElsewhere(result.error)) return false;
-      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      if (!belongsElsewhere(result.error)) fail(result.error);
       return false;
     },
 
@@ -145,11 +153,10 @@ export const createStashSlice: StateCreator<
       const belongsElsewhere = trackFailure(get);
       const result = await onStash(oid, commands.stashDrop);
       if (result.status === "ok") {
-        await get().loadStashes();
+        await reload();
         return true;
       }
-      if (belongsElsewhere(result.error)) return false;
-      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      if (!belongsElsewhere(result.error)) fail(result.error);
       return false;
     },
 

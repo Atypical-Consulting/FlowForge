@@ -1,7 +1,8 @@
-import { type FormEvent, useCallback, useId } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { type FormEvent, useCallback, useEffect, useId } from "react";
 import { create } from "zustand";
 import { toast } from "@/framework/stores/toast";
-import { commands } from "../../../bindings";
+import { commands, type SyncProgress } from "../../../bindings";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "./dialog";
 import { Input } from "./input";
@@ -41,6 +42,19 @@ const report = (e: unknown) =>
 export function QuestionDialogHost() {
   const question = useQuestionStore((s) => s.question);
   const inputId = useId();
+
+  // A checkout, a merge or a new worktree may have to download files
+  useEffect(() => {
+    const unlisten = listen<SyncProgress>("server-question", ({ payload }) => {
+      if (payload.event === "question")
+        showQuestion({ ...payload.data, cancel: () => commands.cancelSync() });
+      else closeQuestion();
+    });
+    return () => {
+      unlisten.then((stop) => stop()).catch(console.error);
+    };
+  }, []);
+
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!question) return;

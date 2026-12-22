@@ -8,8 +8,10 @@ use tauri::State;
 use crate::git::branch::{changed_paths, checkout_tree_safe, ensure_no_operation_in_progress};
 use crate::git::cli::{git_available, run_git, run_hook};
 use crate::git::commit::conflicted_paths;
+use crate::git::download::{all_or_nothing, download_for_merge};
 use crate::git::error::GitError;
 use crate::git::repository::{RepositoryState, patiently};
+use crate::git::transport;
 
 /// Result of merge analysis.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -125,6 +127,10 @@ pub(crate) fn merge_into_working_tree(
     if !git_available() {
         return merge_with_libgit2(repo, source, message);
     }
+    download_for_merge(repo, source.id(), None, None)?;
+    let head = repo.head()?.peel_to_commit()?;
+    let base = repo.merge_base(head.id(), source.id()).ok();
+    let files = [source.id(), head.id()].map(|side| (base, side));
     let oid = source.id().to_string();
     // The name ends up in the conflict markers. A tag of that name comes first.
     let refname = source.refname().unwrap_or(&oid);
@@ -139,7 +145,7 @@ pub(crate) fn merge_into_working_tree(
         None => args.push("--no-commit"),
     }
     args.push(name);
-    let Err(printed) = run_git(repo, &args, &[], &[]) else {
+    let Err(printed) = all_or_nothing(repo, &files, &args) else {
         return Ok(true);
     };
     if repo.state() == git2::RepositoryState::Merge {
@@ -152,7 +158,7 @@ pub(crate) fn merge_into_working_tree(
     }
     match overwritten_by_merge(repo, source.id()) {
         Ok(files) if !files.is_empty() => Err(GitError::CheckoutWouldOverwrite(files.join(", "))),
-        _ => Err(GitError::OperationFailed(printed)),
+        _ => Err(transport::error(&printed)),
     }
 }
 

@@ -149,13 +149,19 @@ fn undo_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
             {
                 return Err(e);
             }
-            // Mixed: the index follows, working directory changes are kept.
+            // The index follows, working directory changes are kept. What was added
+            // to a commit was staged: there the index stays, and has just that.
+            let (mode, kind) = if last.message.starts_with("commit (amend)") {
+                ("--soft", git2::ResetType::Soft)
+            } else {
+                ("--mixed", git2::ResetType::Mixed)
+            };
             if git_available() {
                 let target = target.to_string();
-                run_git(repo, &["reset", "--quiet", "--mixed", &target], &[], &[])
+                run_git(repo, &["reset", "--quiet", mode, &target], &[], &[])
                     .map_err(GitError::OperationFailed)?;
             } else {
-                repo.reset(commit.as_object(), git2::ResetType::Mixed, None)?;
+                repo.reset(commit.as_object(), kind, None)?;
             }
         }
     }
@@ -231,6 +237,29 @@ mod tests {
         undo_in_repo(&repo).unwrap();
         assert_eq!(tip(&repo, "main"), before);
         assert!(dir.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn undoing_an_amend_leaves_staged_what_was() {
+        use crate::gitflow::test_support::git;
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "a.txt", "one\n", "add a");
+        commit_file(&repo, "gone.txt", "one\n", "add gone");
+        let before = tip(&repo, "main");
+        write_file(&repo, "a.txt", "two\n");
+        write_file(&repo, "new.txt", "new\n");
+        git(&repo, &["rm", "-q", "gone.txt"]);
+        git(&repo, &["add", "-A"]);
+        write_file(&repo, "a.txt", "three\n");
+        let status = git(&repo, &["status", "--porcelain"]);
+        assert_eq!(status, "MM a.txt\nD  gone.txt\nA  new.txt");
+        git(&repo, &["commit", "-q", "--amend", "-m", "more"]);
+
+        undo_in_repo(&repo).unwrap();
+
+        assert_eq!(tip(&repo, "main"), before);
+        assert_eq!(git(&repo, &["status", "--porcelain"]), status);
+        assert_eq!(git(&repo, &["show", ":a.txt"]), "two");
     }
 
     #[test]

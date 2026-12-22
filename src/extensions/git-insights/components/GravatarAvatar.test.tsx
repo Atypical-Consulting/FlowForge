@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { usePreferencesStore } from "../../../core/stores/domain/preferences";
 import { GravatarAvatar } from "./GravatarAvatar";
 
 it("shows the initial until the picture is there, for each author anew", async () => {
@@ -26,4 +27,18 @@ it("shows the initial until the picture is there, for each author anew", async (
   fireEvent.load(await picture(src));
   expect(avatar()).toHaveTextContent("");
   expect(container.querySelector("img")).not.toBeNull();
+});
+
+it("asks for no picture when the setting is off", async () => {
+  const avatar = <GravatarAvatar email="ann@example.test" name="Ann" />;
+  const { container } = render(avatar);
+  await vi.waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+  await act(() =>
+    usePreferencesStore
+      .getState()
+      .updateSetting("appearance", "authorPictures", false),
+  );
+  expect(container.querySelector("img")).toBeNull();
+  // Whose address is known already
+  expect(render(avatar).container.querySelector("img")).toBeNull();
 });

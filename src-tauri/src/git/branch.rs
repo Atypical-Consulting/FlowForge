@@ -7,9 +7,11 @@ use specta_typescript::Number;
 use tauri::State;
 
 use crate::git::cli::{git_available, run_git, run_hook};
+use crate::git::download::{EMPTY_TREE, all_or_nothing, download_files};
 use crate::git::error::GitError;
 use crate::git::history::commit_text;
 use crate::git::repository::{RepositoryState, patiently};
+use crate::git::transport;
 
 /// How many commits a local branch is ahead/behind its upstream.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -207,9 +209,6 @@ fn staged_paths_overwritten_by(
     Ok(staged)
 }
 
-/// Tree of a commit without files, which git knows without storing it.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
 /// Update the index and working tree to `target` with a *safe* checkout.
 ///
 /// Local modifications that do not overlap with the differences between the
@@ -228,16 +227,15 @@ pub(crate) fn checkout_tree_safe(
     if !git_available() {
         return checkout_with_libgit2(repo, target, false);
     }
-    let from = match repo.head() {
-        Ok(head) => head.peel_to_tree()?.id().to_string(),
-        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => EMPTY_TREE.to_string(),
-        Err(e) => return Err(e.into()),
-    };
-    let to = target.peel_to_tree()?.id().to_string();
+    let from = head_if_born(repo)?.map(|head| head.peel_to_tree()).transpose()?.map(|tree| tree.id());
+    download_files(repo, from, target.id(), None, None)?;
+    let to = target.peel_to_tree()?.id();
+    let files = [(from, to)];
+    let (from, to) = (from.map_or(EMPTY_TREE.to_string(), |oid| oid.to_string()), to.to_string());
     // `read-tree` takes a file whose times alone changed for an edited one. This
     // fails when there are real edits, which is not for here to judge.
     let _ = run_git(repo, &["update-index", "-q", "--refresh"], &[], &[]);
-    let Err(printed) = run_git(repo, &["read-tree", "-m", "-u", &from, &to], &[], &[]) else {
+    let Err(printed) = all_or_nothing(repo, &files, &["read-tree", "-m", "-u", &from, &to]) else {
         return Ok(());
     };
     // Git stops at the first file in the way. Name them all.
@@ -249,7 +247,7 @@ pub(crate) fn checkout_tree_safe(
         .find_map(|before| printed.split_once(before)?.1.split_once('\'').map(|(path, _)| path));
     Err(match in_the_way {
         Some(path) => GitError::CheckoutWouldOverwrite(path.to_string()),
-        None => GitError::OperationFailed(printed),
+        None => transport::error(&printed),
     })
 }
 

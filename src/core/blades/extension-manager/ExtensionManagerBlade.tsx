@@ -4,7 +4,6 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
-  Plus,
   Puzzle,
   Search,
   Workflow,
@@ -16,11 +15,8 @@ import {
   getCategoryMeta,
   groupExtensionsByCategory,
 } from "../../../extensions/extensionCategories";
-import { Button } from "../../components/ui/button";
-import { useGitOpsStore as useRepositoryStore } from "../../stores/domain/git-ops";
 import { ExtensionCard } from "./components/ExtensionCard";
-import { InstallExtensionDialog } from "./components/InstallExtensionDialog";
-import { extensionsDirOf, uninstallExtension } from "./extensionActions";
+import { uninstallExtension } from "./extensionActions";
 
 const CATEGORY_ICONS: Record<ExtensionCategory, LucideIcon> = {
   "source-control": GitBranch,
@@ -31,14 +27,8 @@ const CATEGORY_ICONS: Record<ExtensionCategory, LucideIcon> = {
 };
 
 export function ExtensionManagerBlade() {
-  const [installDialogOpen, setInstallDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const extensions = useExtensionHost((s) => s.extensions);
-  const discoverExtensions = useExtensionHost((s) => s.discoverExtensions);
-  const activateAll = useExtensionHost((s) => s.activateAll);
-  const repoPath = useRepositoryStore((s) => s.repoStatus?.repoPath ?? "");
-
-  const extensionsDir = extensionsDirOf(repoPath);
 
   // Convert Map to sorted array, filtered by search, grouped by category
   const { categorizedBuiltIn, installedExts } = useMemo(() => {
@@ -63,13 +53,6 @@ export function ExtensionManagerBlade() {
     };
   }, [extensions, searchQuery]);
 
-  const handleInstalled = async () => {
-    if (repoPath) {
-      await discoverExtensions(repoPath);
-      await activateAll();
-    }
-  };
-
   return (
     <div className="h-full flex flex-col">
       {/* Top bar */}
@@ -84,27 +67,23 @@ export function ExtensionManagerBlade() {
             className="w-full bg-ctp-mantle border border-ctp-surface1 rounded pl-8 pr-3 py-1.5 text-xs text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:border-ctp-blue"
           />
         </div>
-        <Button
-          size="sm"
-          onClick={() => setInstallDialogOpen(true)}
-          disabled={!extensionsDir}
-        >
-          <Plus className="w-3.5 h-3.5 mr-1" />
-          Install
-        </Button>
       </div>
 
       {/* Extension list */}
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
-        {/* Installed section */}
+        {/* Those of the repository: listed, never run */}
         {installedExts.length > 0 && (
           <section>
             <h3 className="text-xs font-medium text-ctp-subtext1 mb-2 flex items-center gap-1.5">
-              Installed
+              Found in this repository
               <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text">
                 {installedExts.length}
               </span>
             </h3>
+            <p className="mb-2 text-xs text-ctp-subtext0">
+              FlowForge only runs its built-in extensions. The code of these is
+              never loaded.
+            </p>
             <div className="space-y-2">
               {installedExts.map((ext) => (
                 <ExtensionCard
@@ -151,14 +130,6 @@ export function ExtensionManagerBlade() {
           </div>
         )}
       </div>
-
-      {/* Install dialog */}
-      <InstallExtensionDialog
-        open={installDialogOpen}
-        onOpenChange={setInstallDialogOpen}
-        onInstalled={handleInstalled}
-        extensionsDir={extensionsDir}
-      />
     </div>
   );
 }

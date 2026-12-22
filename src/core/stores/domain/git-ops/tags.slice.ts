@@ -69,6 +69,7 @@ export const createTagSlice: StateCreator<
         return true;
       }
       if (belongsElsewhere(result.error)) return false;
+      isLoadError = false;
       set({ tagError: getErrorMessage(result.error), tagIsLoading: false });
       return false;
     },

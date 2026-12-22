@@ -112,6 +112,38 @@ test("clones a local repository while another one is open", async ({
   expect(readFileSync(join(target, "origin", "a.txt"), "utf8")).toBe("a\n");
 });
 
+test("a clone can be opened, whatever ref format git prefers, or it says why", async ({
+  app,
+  page,
+  repo,
+  tmp,
+}) => {
+  const target = join(tmp, "clones");
+  mkdirSync(target);
+  await app.open(repo);
+  repo.git("config", "--global", "init.defaultRefFormat", "reftable");
+  await page.keyboard.press(`${await mod(page)}+Shift+o`);
+  const clone = async (url: string) => {
+    await page.getByLabel("Repository URL").fill(url);
+    app.dialogAnswers.push(target);
+    await page.getByRole("button", { name: "Choose folder" }).click();
+    await page.getByRole("button", { name: "Clone", exact: true }).click();
+  };
+  const newer = join(tmp, "newer");
+  repo.git("init", "-q", "--object-format=sha256", newer);
+  repo.git("-C", newer, "commit", "-q", "--allow-empty", "-m", "first");
+  await clone(newer);
+  await expect(
+    page.getByText(/Could not open the clone: .*SHA-256/),
+  ).toBeVisible();
+
+  repo.git("clone", "-q", "--bare", repo.path, join(tmp, "origin.git"));
+  await clone(join(tmp, "origin.git"));
+  await expect(
+    page.getByRole("button", { name: "Repository: origin" }),
+  ).toBeVisible();
+});
+
 test("sets up an existing folder without touching or committing its files", async ({
   app,
   page,

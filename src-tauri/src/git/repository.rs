@@ -2,10 +2,11 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::git::cli::{git_available, run_git};
+use crate::git::cli::{git_available, git_command, run_git};
 use crate::git::error::GitError;
 use crate::git::staging::has_external_filter;
 
@@ -218,6 +219,51 @@ pub(crate) enum Untracked {
     /// Not what is inside untracked folders.
     Folders,
     Files,
+}
+
+/// `file_statuses` for those who ask at the same moment, as the panels do after
+/// each change: the working tree is gone through once for all of them. Whoever
+/// asks once that has started starts another, so nothing is older than its
+/// question.
+pub(crate) fn shared_file_statuses(
+    repo: &git2::Repository,
+    untracked: Untracked,
+) -> Result<Vec<(String, git2::Status)>, GitError> {
+    /// How long the others may take to ask.
+    const GATHER: Duration = Duration::from_millis(10);
+    type Statuses = Result<Vec<(String, git2::Status)>, GitError>;
+    struct Scan {
+        folder: PathBuf,
+        /// Somebody wants the files inside untracked folders too
+        lists_files: AtomicBool,
+        statuses: OnceLock<Statuses>,
+    }
+    static WAITING: Mutex<Vec<Arc<Scan>>> = Mutex::new(Vec::new());
+    let waiting = || WAITING.lock().unwrap_or_else(|e| e.into_inner());
+
+    let folder = repo.workdir().unwrap_or(repo.path());
+    let scan = {
+        let mut waiting = waiting();
+        let scan = waiting.iter().find(|scan| scan.folder == folder).cloned().unwrap_or_else(|| {
+            let scan = Arc::new(Scan {
+                folder: folder.to_path_buf(),
+                lists_files: AtomicBool::new(false),
+                statuses: OnceLock::new(),
+            });
+            waiting.push(scan.clone());
+            scan
+        });
+        // Under the lock: it has not started yet.
+        scan.lists_files.fetch_or(untracked == Untracked::Files, Ordering::Relaxed);
+        scan
+    };
+    let statuses = scan.statuses.get_or_init(|| {
+        std::thread::sleep(GATHER);
+        waiting().retain(|other| !Arc::ptr_eq(other, &scan));
+        let lists_files = scan.lists_files.load(Ordering::Relaxed);
+        file_statuses(repo, if lists_files { Untracked::Files } else { Untracked::Folders })
+    });
+    statuses.clone()
 }
 
 /// Path and status of the changed files, as git sees them.
@@ -461,6 +507,19 @@ pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Err
     patiently(|| index.write())
 }
 
+/// Whether git, which knows more formats than this app, has files of `folder` in
+/// the repository `root`.
+fn git_tracks(root: &Path, folder: &Path) -> bool {
+    git_available()
+        && git_command()
+            .arg("-C")
+            .arg(root)
+            .args(["ls-files", "-z", "--"])
+            .arg(folder)
+            .output()
+            .is_ok_and(|listed| listed.status.success() && !listed.stdout.is_empty())
+}
+
 /// Root of the repository `path` belongs to: itself, or a parent that tracks
 /// files in it. A folder the parent knows nothing about is not part of it (a
 /// new project somewhere below a versioned home folder).
@@ -469,7 +528,7 @@ pub(crate) fn repository_root(path: &Path) -> Result<Option<PathBuf>, git2::Erro
         let repo = match git2::Repository::open(dir) {
             Ok(repo) => repo,
             Err(e) if e.code() == git2::ErrorCode::NotFound => continue,
-            Err(e) if dir == path => return Err(e),
+            Err(e) if dir == path || git_tracks(dir, path) => return Err(e),
             // A parent that cannot be read says nothing about this folder.
             Err(_) => return Ok(None),
         };
@@ -568,7 +627,7 @@ impl RepositoryState {
             };
 
             // Check if working directory is dirty
-            let is_dirty = !file_statuses(&repo, Untracked::Folders)?.is_empty();
+            let is_dirty = !shared_file_statuses(&repo, Untracked::Folders)?.is_empty();
 
             // Extract repo name from path
             let repo_name = path
@@ -674,6 +733,48 @@ impl Default for RepositoryState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn those_who_ask_at_the_same_moment_share_a_scan_that_misses_nothing() {
+        use crate::gitflow::test_support::{commit_file, init_repo};
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "a.txt", "1\n", "a");
+        std::fs::create_dir_all(dir.path().join("new/empty")).unwrap();
+        let ask = |untracked| {
+            let repo = git2::Repository::open(dir.path()).unwrap();
+            let files = shared_file_statuses(&repo, untracked).unwrap();
+            files.into_iter().map(|(path, _)| path).collect::<Vec<_>>()
+        };
+        // Nothing to list in folders without files, for either.
+        assert!(ask(Untracked::Folders).is_empty() && ask(Untracked::Files).is_empty());
+
+        std::fs::write(dir.path().join("new/b.txt"), "x").unwrap();
+        assert_eq!(ask(Untracked::Folders), ["new/"]);
+        let start = std::sync::Barrier::new(3);
+        let together: Vec<_> = std::thread::scope(|scope| {
+            let asked = [Untracked::Folders, Untracked::Files, Untracked::Folders].map(|untracked| {
+                let (ask, start) = (&ask, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    ask(untracked)
+                })
+            });
+            asked.into_iter().map(|thread| thread.join().unwrap()).collect()
+        });
+        assert_eq!(together[1], ["new/b.txt"]);
+        assert!(together.iter().all(|files| files.len() == 1));
+
+        // What changed before the question is always in the answer.
+        for i in 0..20 {
+            std::thread::scope(|scope| {
+                let other = scope.spawn(|| ask(Untracked::Files));
+                let file = format!("c{i}.txt");
+                std::fs::write(dir.path().join(&file), "x").unwrap();
+                assert!(ask(Untracked::Files).contains(&file));
+                other.join().unwrap();
+            });
+        }
+    }
     use tempfile::TempDir;
 
     /// Fresh repository with an initial commit on `main` and a local signature.

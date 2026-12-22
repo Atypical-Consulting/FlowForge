@@ -412,6 +412,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_folder_inside_a_repository_of_an_unknown_format_is_no_place_for_a_new_one() {
+        crate::git::error::refuse_untested_formats();
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        for folder in ["src", "new"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        crate::gitflow::test_support::commit_file(&repo, "src/a.txt", "a\n", "a");
+        repo.config().unwrap().set_i32("core.repositoryformatversion", 1).unwrap();
+        repo.config().unwrap().set_str("extensions.sample", "1").unwrap();
+        let is_repo = |folder: &str| is_git_repository(dir.path().join(folder).display().to_string());
+        // Git does not know this one either: nothing can be said.
+        assert!(!is_repo("src").await.unwrap());
+
+        repo.config().unwrap().remove("extensions.sample").unwrap();
+        let moved = crate::git::cli::git_command()
+            .arg("-C")
+            .arg(dir.path())
+            .args(["refs", "migrate", "--ref-format=reftable"])
+            .output()
+            .unwrap();
+        if !moved.status.success() {
+            return; // an older git
+        }
+        let refused = is_repo("src").await.unwrap_err().to_string();
+        assert!(refused.contains("reftable"), "{refused}");
+        assert!(!is_repo("new").await.unwrap());
+    }
+
+    #[tokio::test]
     async fn a_folder_inside_a_repository_opens_the_repository() {
         let (dir, repo) = crate::gitflow::test_support::init_repo();
         for folder in ["src/app", "new", "src-other"] {

@@ -13,6 +13,7 @@ import {
 } from "../../../test-utils";
 import { ExtensionDetailBlade } from "../../extension-detail/ExtensionDetailBlade";
 import { ExtensionCard } from "../components/ExtensionCard";
+import { ExtensionManagerBlade } from "../ExtensionManagerBlade";
 
 const extension = {
   id: "demo",
@@ -82,4 +83,16 @@ it("uninstalls from the extension's page and leaves it", async () => {
     expect(actor.getSnapshot().context.bladeStack).toHaveLength(1),
   );
   expect(uninstall).toHaveBeenCalledWith("demo", "/repo/.flowforge/extensions");
+});
+
+it("offers to install nothing, and calls nothing trusted that does not run", () => {
+  const found = { ...extension, status: "error", trustLevel: "user-trusted" };
+  useExtensionHost.setState({
+    extensions: new Map([["demo", found as ExtensionInfo]]),
+  });
+  render(<ExtensionManagerBlade />);
+  expect(screen.getByText(/only runs its built-in/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Install/ })).toBeNull();
+  render(<ExtensionDetailBlade extensionId="demo" />);
+  expect(screen.queryByText(/trusted/i)).toBeNull();
 });
