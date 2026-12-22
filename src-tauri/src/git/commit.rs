@@ -390,6 +390,9 @@ pub(crate) fn create_commit_in_repo(
         PendingOperation::RebaseStep => remove_state_file(repo, "MERGE_MSG")?,
     }
 
+    // Git would offer it again as the message of the next commit.
+    remove_state_file(repo, "SQUASH_MSG")?;
+
     Ok(CommitInfo {
         oid: oid.to_string(),
         short_oid: format!("{:.7}", oid),
@@ -859,6 +862,21 @@ mod tests {
         create_commit_in_repo(&repo, "merge", false).unwrap();
 
         assert_eq!(read_file(&repo, "other.txt"), "unfinished\n");
+    }
+
+    #[test]
+    fn the_message_of_a_squash_does_not_outlive_its_commit() {
+        use crate::gitflow::test_support::git;
+        let (dir, repo) = init_repo();
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "topic.txt", "topic\n", "topic");
+        checkout(&repo, "main");
+        git(&repo, &["merge", "--quiet", "--squash", "topic"]);
+        assert!(dir.path().join(".git/SQUASH_MSG").exists());
+
+        create_commit_in_repo(&repo, "squashed", false).unwrap();
+
+        assert!(!dir.path().join(".git/SQUASH_MSG").exists());
     }
 
     #[cfg(unix)]
