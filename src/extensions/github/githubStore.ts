@@ -398,25 +398,26 @@ export const useGitHubStore = create<GitHubState>()(
       },
 
       detectRemotes: async () => {
-        // The previous repository's remotes and selection are void from here
         const detection = ++latestDetection;
-        set(
-          { detectedRemotes: [], selectedRemoteIndex: 0 },
-          false,
-          "github/detect-remotes",
-        );
         try {
           const result = await commands.githubDetectRemotes();
           if (detection !== latestDetection) return;
           if (result.status === "error") return;
 
-          const origin = result.data.findIndex(
-            (r) => r.remoteName === "origin",
-          );
+          // Nothing new: leave the lists on screen alone
+          const { detectedRemotes, selectedRemoteIndex } = get();
+          if (JSON.stringify(result.data) === JSON.stringify(detectedRemotes))
+            return;
+
+          const selected =
+            detectedRemotes[selectedRemoteIndex]?.remoteName ?? "origin";
+          const index = (name: string) =>
+            result.data.findIndex((r) => r.remoteName === name);
           set(
             {
               detectedRemotes: result.data,
-              selectedRemoteIndex: Math.max(0, origin),
+              selectedRemoteIndex:
+                [index(selected), index("origin")].find((i) => i >= 0) ?? 0,
             },
             false,
             "github/remotes-detected",

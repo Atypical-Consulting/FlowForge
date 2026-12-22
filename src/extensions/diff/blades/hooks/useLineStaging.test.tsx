@@ -17,6 +17,7 @@ const hunk = (
   lines: [DiffLineOrigin, number | null, number | null][],
 ): DiffHunkDetail => ({
   index,
+  id: `hunk-${index}`,
   oldStart: 1,
   oldLines: 1,
   newStart: 1,
@@ -72,8 +73,8 @@ describe("useLineStaging", () => {
     act(() => result.current.stageSelectedLines());
     await flush();
     expect(mocks.stageLines.mock.calls).toEqual([
-      ["a", 1, [{ start: 40, end: 40, kind: "addition" }]],
-      ["a", 0, [{ start: 5, end: 5, kind: "deletion" }]],
+      ["a", "hunk-1", [{ start: 40, end: 40, kind: "addition" }]],
+      ["a", "hunk-0", [{ start: 5, end: 5, kind: "deletion" }]],
     ]);
   });
 

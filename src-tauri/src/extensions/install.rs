@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use super::manifest::ExtensionManifest;
+use crate::git::credentials::create_credentials_callback;
 
 /// Validate an extension `id` before it is used to build a filesystem path.
 ///
@@ -88,7 +89,13 @@ pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchR
 
     // Clone the repository (blocking git2 operation)
     tokio::task::spawn_blocking(move || {
-        git2::Repository::clone(&url_clone, &path_clone)
+        let mut callbacks = git2::RemoteCallbacks::new();
+        callbacks.credentials(create_credentials_callback());
+        let mut options = git2::FetchOptions::new();
+        options.remote_callbacks(callbacks);
+        git2::build::RepoBuilder::new()
+            .fetch_options(options)
+            .clone(&url_clone, &path_clone)
             .map_err(|e| format!("Failed to clone repository '{}': {}", url_clone, e))
     })
     .await

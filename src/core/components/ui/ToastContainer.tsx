@@ -57,7 +57,8 @@ export function ToastContainer() {
   return (
     <div
       role="status"
-      className="fixed bottom-4 right-4 z-50 flex flex-col-reverse gap-2"
+      // Above the action bar of a blade; at the top while a dialog is open.
+      className="fixed bottom-20 right-4 z-50 flex flex-col-reverse gap-2 in-[body:has([aria-modal=true])]:top-4 in-[body:has([aria-modal=true])]:bottom-auto"
     >
       <AnimatePresence mode="popLayout">
         {visibleToasts.map((toast) => (

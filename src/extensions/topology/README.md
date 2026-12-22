@@ -15,7 +15,6 @@ topology/
 │   └── TopologyRootBlade.tsx         # Root blade (lazy-loaded)
 ├── components/
 │   ├── CommitBadge.tsx               # Commit type badge
-│   ├── LaneBackground.tsx            # Lane background rendering
 │   ├── LaneHeader.tsx                # Lane header with branch name
 │   ├── TopologyEmptyState.tsx        # Empty state placeholder
 │   └── TopologyPanel.tsx             # Main topology panel
@@ -32,9 +31,7 @@ topology/
 
 ## Commands
 
-| ID | Title | Category | Shortcut | Description |
-|----|-------|----------|----------|-------------|
-| `show-topology` | Show History | Navigation | `Mod+2` | Switch to the topology (history) view |
+This extension does not register any commands: "Show History" (`Mod+2`) is a core command.
 
 ## Toolbar Actions
 
@@ -46,7 +43,7 @@ This extension does not contribute any sidebar panels.
 
 ## Lifecycle
 
-- **onActivate**: Registers the topology-graph blade (coreOverride), the show-topology command with keyboard shortcut, a file watcher listener for auto-refresh, and applies the defaultTab user setting.
+- **onActivate**: Registers the topology-graph blade (coreOverride), a file watcher listener for auto-refresh, and applies the defaultTab user setting.
 - **onDeactivate**: No-op. Cleanup is handled by `api.cleanup()`. Topology data stays in GitOpsStore (shared core state).
 
 <details>

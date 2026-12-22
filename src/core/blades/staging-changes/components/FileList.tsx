@@ -1,7 +1,6 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import type { FileChange } from "../../../../bindings";
-import { getSectionPaths } from "../utils/sectionPaths";
 import { FileItem } from "./FileItem";
 
 interface FileListProps {
@@ -11,8 +10,8 @@ interface FileListProps {
   defaultExpanded?: boolean;
   onStageAll?: () => void;
   onUnstageAll?: () => void;
-  onBulkStage?: (paths: string[]) => void;
-  onBulkUnstage?: (paths: string[]) => void;
+  onBulkStage?: (files: FileChange[]) => void;
+  onBulkUnstage?: (files: FileChange[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
@@ -54,12 +53,10 @@ export function FileList({
   }, [selected.length, files]);
 
   const handleBulkAction = useCallback(() => {
-    const paths = getSectionPaths(selected);
-    if (paths.length === 0) return;
     if (section === "staged") {
-      onBulkUnstage?.(paths);
+      onBulkUnstage?.(selected);
     } else {
-      onBulkStage?.(paths);
+      onBulkStage?.(selected);
     }
     setSelectedPaths(new Set());
   }, [selected, section, onBulkStage, onBulkUnstage]);

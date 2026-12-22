@@ -14,7 +14,10 @@ import { useHunkStaging } from "./useHunkStaging";
 it("ignores a second click until the hunks are up to date", async () => {
   // Hunk 0 of the old list is staged: index 0 now means the next hunk.
   mocks.stageHunks.mockResolvedValue({ status: "ok", data: null });
-  mocks.getFileDiffHunks.mockResolvedValueOnce({ status: "ok", data: [] });
+  mocks.getFileDiffHunks.mockResolvedValueOnce({
+    status: "ok",
+    data: [{ id: "first" }, { id: "second" }],
+  });
   let refreshed = (_: unknown) => {};
   mocks.getFileDiffHunks.mockReturnValueOnce(
     new Promise((resolve) => {
@@ -37,8 +40,12 @@ it("ignores a second click until the hunks are up to date", async () => {
   await act(async () => result.current.toggleHunk(0));
   expect(mocks.stageHunks).toHaveBeenCalledTimes(1);
 
-  await act(async () => refreshed({ status: "ok", data: [] }));
+  await act(async () => refreshed({ status: "ok", data: [{ id: "second" }] }));
   await waitFor(() => expect(result.current.isOperationPending).toBe(false));
   act(() => result.current.toggleHunk(0));
   await waitFor(() => expect(mocks.stageHunks).toHaveBeenCalledTimes(2));
+  expect(mocks.stageHunks.mock.calls).toEqual([
+    ["a", ["first"]],
+    ["a", ["second"]],
+  ]);
 });

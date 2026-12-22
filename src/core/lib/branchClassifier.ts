@@ -1,4 +1,4 @@
-import type { BranchInfo } from "../../bindings";
+import type { BranchInfo, GitflowConfig } from "../../bindings";
 
 /**
  * Branch type classification for Gitflow workflows.
@@ -14,25 +14,35 @@ export type GitflowBranchType =
 /**
  * Classify a branch name into its Gitflow type.
  *
- * Handles ref-prefixed names (refs/heads/, origin/) and recognizes
- * slash and dash prefix variants (feature/, feature-).
- *
- * @param branchName - The branch name (e.g., "refs/heads/feature/login", "main")
- * @returns The Gitflow branch type classification
+ * Handles ref-prefixed names (refs/heads/, origin/). The names and prefixes of
+ * the repository's own configuration win; without one, the usual names with a
+ * slash or dash (feature/, feature-) are recognized.
  */
-export function classifyBranch(branchName: string): GitflowBranchType {
-  const bare = branchName
-    .replace(/^refs\/heads\//, "")
-    .replace(/^origin\//, "");
+export function classifyBranch(
+  branchName: string,
+  config?: GitflowConfig | null,
+  remoteName = "origin",
+): GitflowBranchType {
+  const name = branchName.replace(/^refs\/(heads|remotes)\//, "");
+  const bare = name.startsWith(`${remoteName}/`)
+    ? name.slice(remoteName.length + 1)
+    : name;
+
+  if (config) {
+    if (bare === config.mainBranch) return "main";
+    if (bare === config.developBranch) return "develop";
+    const under = (prefix: string) => prefix !== "" && bare.startsWith(prefix);
+    if (under(config.featurePrefix)) return "feature";
+    if (under(config.releasePrefix)) return "release";
+    if (under(config.hotfixPrefix)) return "hotfix";
+  }
 
   if (bare === "main" || bare === "master") return "main";
   if (bare === "develop" || bare === "development" || bare === "dev")
     return "develop";
-  if (bare.startsWith("feature/") || bare.startsWith("feature-"))
-    return "feature";
-  if (bare.startsWith("release/") || bare.startsWith("release-"))
-    return "release";
-  if (bare.startsWith("hotfix/") || bare.startsWith("hotfix-")) return "hotfix";
+  if (/^feature[/-]/.test(bare)) return "feature";
+  if (/^release[/-]/.test(bare)) return "release";
+  if (/^hotfix[/-]/.test(bare)) return "hotfix";
   return "other";
 }
 

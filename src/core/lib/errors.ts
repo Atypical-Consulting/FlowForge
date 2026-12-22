@@ -24,7 +24,21 @@ export function getErrorMessage(error: GitError | GitflowError): string {
     // Check this before using the `in` operator below, which throws a
     // TypeError when applied to a string primitive.
     if (typeof error.data === "string") {
-      return `${error.type}: ${error.data}`;
+      switch (error.type) {
+        case "ReleaseInProgress":
+        case "HotfixInProgress":
+          return `${error.data} is still in progress; finish or abort it first`;
+        case "BranchNotFound":
+          return `Branch '${error.data}' not found`;
+        case "BranchExists":
+          return `A branch named '${error.data}' already exists`;
+        case "TagExists":
+          return `A tag named '${error.data}' already exists`;
+        case "InvalidBranchName":
+          return `'${error.data}' is not a valid branch name`;
+        default:
+          return error.data;
+      }
     }
     if (
       error.data &&
@@ -82,7 +96,18 @@ export function getErrorMessage(error: GitError | GitflowError): string {
   // the enum name.
   switch (error.type) {
     case "EmptyRepository":
+    case "UnbornHead":
       return "The repository has no commits yet";
+    case "NotGitflowRepo":
+      return "Gitflow is not set up in this repository";
+    case "NotOnFeatureBranch":
+      return "You are not on a feature branch";
+    case "NotOnReleaseBranch":
+      return "You are not on a release branch";
+    case "NotOnHotfixBranch":
+      return "You are not on a hotfix branch";
+    case "MergeConflict":
+      return "The branches conflict; nothing was changed";
     case "NoStagedChanges":
       return "There are no staged changes to commit";
     case "CannotDeleteCurrentBranch":

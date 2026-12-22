@@ -5,11 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use specta_typescript::Number;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::ipc::Channel;
 
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
+use crate::git::remote::{PROGRESS_INTERVAL, at_most_every, transport_message};
 
 /// Progress events for clone operations.
 ///
@@ -23,7 +26,8 @@ pub enum CloneProgress {
     Receiving {
         received: u32,
         total: u32,
-        bytes: u32,
+        #[specta(type = Number)]
+        bytes: u64,
     },
     /// Resolving deltas
     Resolving { current: u32, total: u32 },
@@ -145,72 +149,14 @@ pub async fn clone_repository(
         .send(CloneProgress::Started { url: url.clone() })
         .ok();
 
-    let url_clone = url.clone();
-    let destination_clone = destination.clone();
     let progress_channel = on_progress.clone();
+    let run = CLONE_RUN.load(Ordering::SeqCst);
 
     let result = tokio::task::spawn_blocking(move || {
-        let mut callbacks = git2::RemoteCallbacks::new();
-
-        // Transfer progress callback for receiving/resolving phases
-        let progress_transfer = progress_channel.clone();
-        callbacks.transfer_progress(move |stats| {
-            let received = stats.received_objects() as u32;
-            let total = stats.total_objects() as u32;
-            let indexed = stats.indexed_deltas() as u32;
-            let total_deltas = stats.total_deltas() as u32;
-
-            if total_deltas > 0 && indexed > 0 {
-                // We're in the resolving deltas phase
-                let _ = progress_transfer.send(CloneProgress::Resolving {
-                    current: indexed,
-                    total: total_deltas,
-                });
-            } else {
-                // We're in the receiving objects phase
-                let _ = progress_transfer.send(CloneProgress::Receiving {
-                    received,
-                    total,
-                    bytes: stats.received_bytes() as u32,
-                });
-            }
-            true
-        });
-
-        // Set up credentials callback for authentication
-        callbacks.credentials(create_credentials_callback());
-
-        // Configure fetch options with our callbacks
-        let mut fetch_options = git2::FetchOptions::new();
-        fetch_options.remote_callbacks(callbacks);
-
-        // Configure checkout with progress callback
-        let mut checkout_builder = git2::build::CheckoutBuilder::new();
-        let progress_checkout = progress_channel.clone();
-
-        checkout_builder.progress(move |path, current, total| {
-            let path_str = path
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_default();
-
-            let _ = progress_checkout.send(CloneProgress::Checkout {
-                current: current as u32,
-                total: total as u32,
-                path: path_str,
-            });
-        });
-
-        // Build and execute clone
-        let mut builder = git2::build::RepoBuilder::new();
-        builder.fetch_options(fetch_options);
-        builder.with_checkout(checkout_builder);
-
-        let dest_path = Path::new(&destination_clone);
-        builder
-            .clone(&url_clone, dest_path)
-            .map_err(|e| GitError::CloneFailed(e.message().to_string()))?;
-
-        Ok::<_, GitError>(destination_clone)
+        clone_into(&url, &dest_path, progress_channel, || {
+            CLONE_RUN.load(Ordering::SeqCst) != run
+        })?;
+        Ok::<_, GitError>(destination)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))??;
@@ -223,6 +169,99 @@ pub async fn clone_repository(
         .ok();
 
     Ok(result)
+}
+
+/// Changes to stop every clone started before.
+static CLONE_RUN: AtomicU32 = AtomicU32::new(0);
+
+/// Stop the clone in progress; it then fails with "Clone cancelled".
+///
+/// ponytail: only while objects are received, the bulk of the time. libgit2
+/// offers no way to interrupt a connection attempt or the final checkout.
+#[tauri::command]
+pub async fn cancel_clone() -> Result<(), GitError> {
+    CLONE_RUN.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+fn clone_into(
+    url: &str,
+    destination: &Path,
+    progress_channel: Channel<CloneProgress>,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), GitError> {
+    let stop = &cancelled;
+    let mut callbacks = git2::RemoteCallbacks::new();
+
+    // Transfer progress callback for receiving/resolving phases
+    let progress_transfer = progress_channel.clone();
+    let mut due = at_most_every(PROGRESS_INTERVAL);
+    callbacks.transfer_progress(move |stats| {
+        if !due() {
+            return !stop();
+        }
+        let received = stats.received_objects() as u32;
+        let total = stats.total_objects() as u32;
+        let indexed = stats.indexed_deltas() as u32;
+        let total_deltas = stats.total_deltas() as u32;
+
+        if total_deltas > 0 && indexed > 0 {
+            // We're in the resolving deltas phase
+            let _ = progress_transfer.send(CloneProgress::Resolving {
+                current: indexed,
+                total: total_deltas,
+            });
+        } else {
+            // We're in the receiving objects phase
+            let _ = progress_transfer.send(CloneProgress::Receiving {
+                received,
+                total,
+                bytes: stats.received_bytes() as u64,
+            });
+        }
+        !stop()
+    });
+
+    // Set up credentials callback for authentication
+    callbacks.credentials(create_credentials_callback());
+
+    // Configure fetch options with our callbacks
+    let mut fetch_options = git2::FetchOptions::new();
+    fetch_options.remote_callbacks(callbacks);
+
+    // Configure checkout with progress callback
+    let mut checkout_builder = git2::build::CheckoutBuilder::new();
+    let progress_checkout = progress_channel.clone();
+
+    let mut due = at_most_every(PROGRESS_INTERVAL);
+    checkout_builder.progress(move |path, current, total| {
+        if !due() {
+            return;
+        }
+        let path_str = path
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        let _ = progress_checkout.send(CloneProgress::Checkout {
+            current: current as u32,
+            total: total as u32,
+            path: path_str,
+        });
+    });
+
+    // Build and execute clone
+    let mut builder = git2::build::RepoBuilder::new();
+    builder.fetch_options(fetch_options);
+    builder.with_checkout(checkout_builder);
+
+    builder.clone(url, destination).map_err(|e| {
+        if cancelled() {
+            GitError::OperationFailed("Clone cancelled".to_string())
+        } else {
+            GitError::CloneFailed(transport_message(&e))
+        }
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -278,5 +317,27 @@ mod tests {
         assert_eq!(expand_home("~", home()), Path::new("/home/me"));
         assert_eq!(expand_home("/srv/~x", home()), Path::new("/srv/~x"));
         assert_eq!(expand_home("~other/x", home()), Path::new("~other/x"));
+    }
+
+    #[test]
+    fn a_clone_that_fails_or_is_cancelled_leaves_nothing_behind() {
+        let (source, repo) = crate::gitflow::test_support::init_repo();
+        crate::gitflow::test_support::commit_file(&repo, "a.txt", "a\n", "a");
+        let parent = tempfile::tempdir().unwrap();
+        let destination = parent.path().join("clone");
+        // file:///tmp/x, or file:///C:/x on Windows
+        let path = source.path().to_string_lossy().replace('\\', "/");
+        let url = format!("file:///{}", path.trim_start_matches('/'));
+        let clone = |url: &str, cancel: bool| {
+            clone_into(url, &destination, Channel::new(|_| Ok(())), || cancel)
+        };
+
+        let err = clone(&url, true).unwrap_err();
+        assert!(err.to_string().contains("Clone cancelled"), "{err}");
+        assert!(!destination.exists());
+        clone(&format!("{url}-missing"), false).unwrap_err();
+        assert!(!destination.exists());
+        clone(&url, false).unwrap();
+        assert!(destination.join("a.txt").exists());
     }
 }

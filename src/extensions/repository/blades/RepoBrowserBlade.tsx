@@ -11,6 +11,7 @@ import { FileTypeIcon } from "../../../core/components/icons/FileTypeIcon";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { bladeTypeForFile } from "../../../core/lib/fileDispatch";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
+import { formatBytes } from "../lib/formatBytes";
 
 interface RepoBrowserBladeProps {
   path?: string;
@@ -201,15 +202,9 @@ const FileRow = forwardRef<HTMLButtonElement, FileRowProps>(function FileRow(
       </span>
       {!entry.isDir && entry.size > 0 && (
         <span className="text-xs text-ctp-overlay0 tabular-nums shrink-0">
-          {formatFileSize(entry.size)}
+          {formatBytes(entry.size)}
         </span>
       )}
     </button>
   );
 });
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}

@@ -8,14 +8,17 @@ import { StagingDiffPreview } from "./components/StagingDiffPreview";
 import { StagingPanel } from "./components/StagingPanel";
 import { useStagingActions } from "./hooks/useStagingActions";
 import { useStagingKeyboard } from "./hooks/useStagingKeyboard";
+import { listedFiles } from "./utils/listedFiles";
 
 export function StagingChangesBlade() {
   const { openStagingDiff } = useBladeNavigation();
-  const { stageFile, unstageFile } = useStagingActions();
+  const { stageFiles, unstageFiles } = useStagingActions();
   const {
     stagingSelectedFile: selectedFile,
     stagingSelectedSection: selectedSection,
     selectFile,
+    stagingFilter,
+    stagingConflictsOnly,
   } = useStagingStore();
   const [fileListFocused, setFileListFocused] = useState(false);
   const fileListRef = useRef<HTMLDivElement>(null);
@@ -35,16 +38,20 @@ export function StagingChangesBlade() {
     refetchInterval: 2000,
   });
 
-  // Build flat ordered file list for navigation
+  // Flat list of the files on screen for navigation
   const allFiles = useMemo(() => {
     if (!statusResult || statusResult.status !== "ok") return [];
-    const s = statusResult.data;
+    const s = listedFiles(
+      statusResult.data,
+      stagingFilter,
+      stagingConflictsOnly,
+    );
     return [
       ...s.staged.map((f) => ({ file: f, section: "staged" as const })),
       ...s.unstaged.map((f) => ({ file: f, section: "unstaged" as const })),
       ...s.untracked.map((f) => ({ file: f, section: "untracked" as const })),
     ];
-  }, [statusResult]);
+  }, [statusResult, stagingFilter, stagingConflictsOnly]);
 
   const currentIndex = useMemo(
     () =>
@@ -67,8 +74,8 @@ export function StagingChangesBlade() {
 
   const handleToggleStage = () => {
     if (!selectedFile) return;
-    if (selectedSection === "staged") unstageFile(selectedFile.path);
-    else stageFile(selectedFile.path);
+    if (selectedSection === "staged") unstageFiles([selectedFile]);
+    else stageFiles([selectedFile]);
   };
 
   const handleNavigateFile = useCallback(

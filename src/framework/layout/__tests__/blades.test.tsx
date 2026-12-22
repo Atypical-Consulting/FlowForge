@@ -24,6 +24,7 @@ it("leaves the error of a workflow behind when switching to another", () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   registerBlade({
     type: "broken",
+    showBack: false,
     defaultTitle: "Broken",
     component: () => {
       throw new Error("boom");
@@ -38,6 +39,8 @@ it("leaves the error of a workflow behind when switching to another", () => {
     <BladeRenderer blade={blade("broken")} goBack={() => {}} />,
   );
   expect(screen.getByText("boom")).toBeInTheDocument();
+  // Nothing lies beneath a root blade.
+  expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
   rerender(<BladeRenderer blade={blade("sound")} goBack={() => {}} />);
   expect(screen.getByText("all good")).toBeInTheDocument();
 });

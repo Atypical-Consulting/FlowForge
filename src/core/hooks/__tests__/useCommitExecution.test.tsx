@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   createCommit: vi.fn(),
   pushToRemote: vi.fn(),
+  getRemotes: vi.fn(),
 }));
 vi.mock("../../../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
@@ -44,6 +45,27 @@ describe("useCommitExecution", () => {
     expect(messages()).toEqual([
       "Commit failed: Resolve the conflicts in a.txt first",
     ]);
+  });
+
+  it("pushes to the remote of the repository, whatever its name", async () => {
+    mocks.createCommit.mockResolvedValue({ status: "ok", data: {} });
+    mocks.getRemotes.mockResolvedValue({
+      status: "ok",
+      data: [{ name: "github", url: "" }],
+    });
+    mocks.pushToRemote.mockResolvedValue({
+      status: "error",
+      error: { type: "NetworkError", message: "offline" },
+    });
+    const { result } = renderHook(() => useCommitExecution(), { wrapper });
+
+    await act(() => result.current.commitAndPush("feat: x"));
+
+    expect(mocks.pushToRemote).toHaveBeenCalledWith(
+      "github",
+      expect.anything(),
+    );
+    expect(result.current.isPushing).toBe(false);
   });
 
   it("creates one commit when submitted twice in a row", async () => {

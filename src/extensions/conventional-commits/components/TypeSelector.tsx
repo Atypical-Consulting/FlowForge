@@ -1,4 +1,5 @@
 import { motion } from "motion/react";
+import { useId } from "react";
 import { cn } from "@/framework/lib/utils";
 import type { TypeSuggestion } from "../../../bindings";
 import { COMMIT_TYPE_THEME } from "../lib/commit-type-theme";
@@ -20,9 +21,12 @@ export function TypeSelector({
   onApplySuggestion,
   columns = 4,
 }: TypeSelectorProps) {
+  const id = useId();
   return (
     <div className="space-y-2">
-      <label className="text-sm font-medium text-ctp-subtext1">Type *</label>
+      <span id={id} className="text-sm font-medium text-ctp-subtext1">
+        Type *
+      </span>
 
       {/* Suggestion banner */}
       {suggestion && !value && (
@@ -50,6 +54,8 @@ export function TypeSelector({
 
       {/* Type grid */}
       <div
+        role="group"
+        aria-labelledby={id}
         className={cn(
           "grid gap-2",
           columns === 6 ? "grid-cols-6" : "grid-cols-4",
@@ -63,6 +69,7 @@ export function TypeSelector({
             <motion.button
               key={type}
               type="button"
+              aria-pressed={isSelected}
               onClick={() => onChange(type)}
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}

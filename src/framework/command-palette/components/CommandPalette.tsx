@@ -179,8 +179,11 @@ export function CommandPalette() {
               </div>
 
               {/* Results list */}
-              <ul
+              <div
                 id="command-palette-list"
+                role="listbox"
+                // A click beside a command must not take the keys from the input.
+                onMouseDown={(e) => e.preventDefault()}
                 aria-label="Commands"
                 className="max-h-80 overflow-y-auto py-1"
               >
@@ -188,17 +191,18 @@ export function CommandPalette() {
                   groupedResults ? (
                     // Grouped by category when no query
                     groupedResults.map((group) => (
-                      <li key={group.category} role="presentation">
+                      <div key={group.category} role="presentation">
                         <div className="text-xs text-ctp-overlay0 uppercase tracking-wider px-3 pt-2 pb-1">
                           {group.category}
                         </div>
-                        <ul role="group" aria-label={group.category}>
+                        <div role="group" aria-label={group.category}>
                           {group.items.map((scored) => {
                             const currentIndex = flatIndex++;
                             return (
-                              <li
+                              <div
                                 key={scored.command.id}
                                 id={`cmd-${scored.command.id}`}
+                                role="option"
                                 aria-selected={currentIndex === selectedIndex}
                               >
                                 <CommandPaletteItem
@@ -208,18 +212,19 @@ export function CommandPalette() {
                                   onClick={() => handleItemClick(currentIndex)}
                                   index={currentIndex}
                                 />
-                              </li>
+                              </div>
                             );
                           })}
-                        </ul>
-                      </li>
+                        </div>
+                      </div>
                     ))
                   ) : (
                     // Flat results when query is active
                     results.map((scored, i) => (
-                      <li
+                      <div
                         key={scored.command.id}
                         id={`cmd-${scored.command.id}`}
+                        role="option"
                         aria-selected={i === selectedIndex}
                       >
                         <CommandPaletteItem
@@ -229,15 +234,18 @@ export function CommandPalette() {
                           onClick={() => handleItemClick(i)}
                           index={i}
                         />
-                      </li>
+                      </div>
                     ))
                   )
                 ) : (
-                  <li className="px-4 py-8 text-center text-sm text-ctp-overlay0">
+                  <div
+                    role="presentation"
+                    className="px-4 py-8 text-center text-sm text-ctp-overlay0"
+                  >
                     No matching commands
-                  </li>
+                  </div>
                 )}
-              </ul>
+              </div>
 
               {/* Screen reader result count */}
               <div aria-live="polite" className="sr-only">

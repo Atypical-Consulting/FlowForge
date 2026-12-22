@@ -1,14 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Channel } from "@tauri-apps/api/core";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import { toast } from "@/framework/stores/toast";
-import { commands, type GitError, type SyncProgress } from "../../bindings";
-import {
-  describeSyncResult,
-  formatSyncException,
-} from "../../extensions/sync/lib/syncMessages";
+import { commands, type GitError } from "../../bindings";
 import { getErrorMessage } from "../lib/errors";
+import { runSync } from "../lib/syncRemote";
 
 function commitErrorMessage(error: GitError): string {
   // The backend only sends the paths for this one.
@@ -19,8 +15,6 @@ function commitErrorMessage(error: GitError): string {
 
 interface UseCommitExecutionOptions {
   onCommitSuccess?: (message: string) => void;
-  onPushSuccess?: () => void;
-  onPushError?: (error: unknown) => void;
 }
 
 /**
@@ -31,35 +25,13 @@ interface UseCommitExecutionOptions {
 export function useCommitExecution(options?: UseCommitExecutionOptions) {
   const queryClient = useQueryClient();
 
-  const pushMutation = useMutation({
-    mutationFn: () => {
-      const channel = new Channel<SyncProgress>();
-      return commands.pushToRemote("origin", channel);
-    },
-    onSuccess: (result) => {
-      const outcome = describeSyncResult("push", result, "origin");
-      if (!outcome.ok) {
-        toast.error(outcome.message);
-        options?.onPushError?.(
-          result.status === "error"
-            ? result.error
-            : new Error(result.data.message),
-        );
-        return;
-      }
-      toast.success(outcome.message);
-      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-      gitHookBus.emitDid("push");
-      options?.onPushSuccess?.();
-    },
-    onError: (error) => {
-      toast.error(formatSyncException("push", error), {
-        label: "Retry",
-        onClick: () => pushMutation.mutate(),
-      });
-      options?.onPushError?.(error);
-    },
-  });
+  const [isPushing, setIsPushing] = useState(false);
+
+  const push = async () => {
+    setIsPushing(true);
+    await runSync("push");
+    setIsPushing(false);
+  };
 
   const commitMutation = useMutation({
     mutationFn: async ({
@@ -88,7 +60,7 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
           : commitMessage;
       toast.success(`Committed: ${shortMessage}`, {
         label: "Push now",
-        onClick: () => pushMutation.mutate(),
+        onClick: () => void push(),
       });
       options?.onCommitSuccess?.(commitMessage);
     },
@@ -126,22 +98,13 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
     if (await commit(message, amend)) await push();
   };
 
-  const push = async () => {
-    try {
-      await pushMutation.mutateAsync();
-    } catch {
-      /* surfaced by onError toast */
-    }
-  };
-
   return {
     commit,
     commitAndPush,
     push,
     isCommitting: commitMutation.isPending,
-    isPushing: pushMutation.isPending,
-    isBusy: commitMutation.isPending || pushMutation.isPending,
+    isPushing,
+    isBusy: commitMutation.isPending || isPushing,
     commitError: commitMutation.error,
-    pushError: pushMutation.error,
   };
 }

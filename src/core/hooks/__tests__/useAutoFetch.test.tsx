@@ -16,6 +16,10 @@ it("fetches the open repository at the chosen interval", async () => {
   const fetch = vi
     .spyOn(commands, "fetchFromRemote")
     .mockResolvedValue({ status: "ok", data: {} as never });
+  vi.spyOn(commands, "getRemotes").mockResolvedValue({
+    status: "ok",
+    data: [{ name: "upstream", url: "" }],
+  });
   const { settingsData } = usePreferencesStore.getState();
   usePreferencesStore.setState({
     settingsData: {

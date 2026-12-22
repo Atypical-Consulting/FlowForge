@@ -1,5 +1,7 @@
 import { getStore } from "@/framework/stores/persistence/tauri";
-import { useExtensionHost } from "../ExtensionHost";
+import { useToastStore } from "@/framework/stores/toast";
+import { configureExtensionHost, useExtensionHost } from "../ExtensionHost";
+import type { ExtensionManifest } from "../manifest";
 
 const saved = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@/framework/stores/persistence/tauri", () => {
@@ -64,4 +66,42 @@ it("does not disable a repository's extensions when the repository closes", asyn
 
   expect(status("linter")).toBe("discovered");
   expect(saved.get("disabledExtensions") ?? []).toEqual([]);
+});
+
+describe("extensions found in a repository", () => {
+  const found = (id: string) =>
+    configureExtensionHost({
+      discoverExtensions: async () => ({
+        status: "ok",
+        data: [
+          {
+            id,
+            name: "Found",
+            version: "1.0.0",
+            apiVersion: "1",
+            main: "a.js",
+          },
+        ] as ExtensionManifest[],
+      }),
+    });
+
+  it("says that they do not run, without an error at each opening", async () => {
+    useToastStore.setState({ toasts: [] });
+    found("found");
+    await host().discoverExtensions("/repo");
+    await host().activateAll();
+    expect(host().extensions.get("found")?.error).toMatch(/built-in/);
+    expect(useToastStore.getState().toasts).toEqual([]);
+  });
+
+  it("does not let one take the place of a built-in extension", async () => {
+    await host().registerBuiltIn(builtIn("tags"));
+    found("tags");
+    await host().discoverExtensions("/repo");
+    expect(host().extensions.get("tags")).toMatchObject({
+      name: "tags",
+      builtIn: true,
+      status: "active",
+    });
+  });
 });

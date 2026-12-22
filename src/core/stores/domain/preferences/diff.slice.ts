@@ -33,62 +33,44 @@ export const createDiffSlice: StateCreator<
   PreferencesMiddleware,
   [],
   DiffSlice
-> = (set, get) => ({
-  diffPreferences: defaultDiffPreferences,
-
-  setDiffViewMode: async (mode) => {
+> = (set, get) => {
+  const update = async (change: Partial<DiffPreferences>, action: string) => {
+    // Before saving, or a second change would start from the old values.
+    const diffPreferences = { ...get().diffPreferences, ...change };
+    set({ diffPreferences }, false, `preferences:diff/${action}`);
     try {
       const store = await getStore();
-      const newPrefs: DiffPreferences = {
-        ...get().diffPreferences,
-        viewMode: mode,
-      };
-
-      await store.set("diff-preferences", newPrefs);
+      await store.set("diff-preferences", diffPreferences);
       await store.save();
-
-      set({ diffPreferences: newPrefs }, false, "preferences:diff/setViewMode");
     } catch (e) {
-      console.error("Failed to update diff view mode:", e);
+      console.error("Failed to save the diff preferences:", e);
     }
-  },
+  };
 
-  setDiffCollapseUnchanged: async (collapse) => {
-    try {
-      const store = await getStore();
-      const newPrefs: DiffPreferences = {
-        ...get().diffPreferences,
-        collapseUnchanged: collapse,
-      };
+  return {
+    diffPreferences: defaultDiffPreferences,
 
-      await store.set("diff-preferences", newPrefs);
-      await store.save();
+    setDiffViewMode: (viewMode) => update({ viewMode }, "setViewMode"),
 
-      set(
-        { diffPreferences: newPrefs },
-        false,
-        "preferences:diff/setCollapseUnchanged",
-      );
-    } catch (e) {
-      console.error("Failed to update diff collapse setting:", e);
-    }
-  },
+    setDiffCollapseUnchanged: (collapseUnchanged) =>
+      update({ collapseUnchanged }, "setCollapseUnchanged"),
 
-  initDiffPreferences: async () => {
-    try {
-      const store = await getStore();
-      const saved =
-        await store.get<Partial<DiffPreferences>>("diff-preferences");
+    initDiffPreferences: async () => {
+      try {
+        const store = await getStore();
+        const saved =
+          await store.get<Partial<DiffPreferences>>("diff-preferences");
 
-      if (saved) {
-        set(
-          { diffPreferences: mergeDiffPreferences(saved) },
-          false,
-          "preferences:diff/init",
-        );
+        if (saved) {
+          set(
+            { diffPreferences: mergeDiffPreferences(saved) },
+            false,
+            "preferences:diff/init",
+          );
+        }
+      } catch (e) {
+        console.error("Failed to initialize diff preferences:", e);
       }
-    } catch (e) {
-      console.error("Failed to initialize diff preferences:", e);
-    }
-  },
-});
+    },
+  };
+};

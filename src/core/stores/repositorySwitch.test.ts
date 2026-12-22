@@ -1,4 +1,5 @@
 import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { useConfirmStore } from "@/framework/stores/confirm";
 import { queryClient } from "../lib/queryClient";
 import {
   createBranchInfo,
@@ -68,6 +69,26 @@ beforeEach(() => {
   );
 });
 
+it("ends on the repository opened last, however the backend is scheduled", async () => {
+  backendHolds("x");
+  await store().openRepository("/start");
+  // Like the real one: the switch happens some time after the call, and the
+  // first call takes the longest.
+  let backendOn = "";
+  let delay = 30;
+  mockCommands.openRepository.mockImplementation(async (path: string) => {
+    delay -= 10;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    backendOn = path;
+    return statusOf(path);
+  });
+
+  await Promise.all(["/a", "/b", "/c"].map((p) => store().openRepository(p)));
+
+  expect(store().repoStatus?.repoPath).toBe("/c");
+  expect(backendOn).toBe("/c");
+});
+
 it("replaces everything of the old repository when switching", async () => {
   backendHolds("a");
   await store().openRepository("/a");
@@ -121,11 +142,23 @@ it("ignores lists of the old repository that arrive after the switch", async () 
   }
   const loading = loadAll();
 
+  mockCommands.getUndoInfo.mockImplementationOnce(async () => {
+    await gate;
+    return ok({ canUndo: true });
+  });
+  mockCommands.getGitflowStatus.mockImplementationOnce(async () => {
+    await gate;
+    return ok({ currentBranch: "a" });
+  });
+  const loadingRest = [store().loadUndoInfo(), store().refreshGitflow()];
+
   backendHolds("b");
   await store().openRepository("/b");
   await vi.waitFor(() => expect(shown()).toEqual(Array(5).fill("b")));
   release();
-  await loading;
+  await Promise.all([loading, ...loadingRest]);
+  expect(store().undoInfo).toBeNull();
+  expect(store().gitflowStatus).toBeNull();
 
   expect(shown()).toEqual(Array(5).fill("b"));
 });
@@ -142,4 +175,43 @@ it("does not reopen a closed repository when its status arrives late", async () 
   release();
   await refreshing;
   expect(store().repoStatus).toBeNull();
+});
+
+describe("with unsaved input", () => {
+  const dirty = () => getNavigationActor().getSnapshot().context.dirtyBladeIds;
+
+  beforeEach(async () => {
+    await store().openRepository("/a");
+    mockCommands.openRepository.mockClear();
+    mockCommands.closeRepository.mockClear();
+    getNavigationActor().send({ type: "MARK_DIRTY", bladeId: "message" });
+  });
+  afterEach(() => {
+    getNavigationActor().send({ type: "MARK_CLEAN", bladeId: "message" });
+  });
+
+  it("asks before leaving the repository, and stays when told to", async () => {
+    const switching = store().openRepository("/b");
+    expect(useConfirmStore.getState().pending).not.toBeNull();
+    useConfirmStore.getState().settle(false);
+    expect(await switching).toBe(false);
+
+    const closing = store().closeRepository();
+    useConfirmStore.getState().settle(false);
+    await closing;
+
+    expect(mockCommands.openRepository).not.toHaveBeenCalled();
+    expect(mockCommands.closeRepository).not.toHaveBeenCalled();
+    expect(store().repoStatus?.repoPath).toBe("/a");
+    expect(dirty()).toEqual({ message: true });
+  });
+
+  it("switches once the user accepts to lose it", async () => {
+    const switching = store().openRepository("/b");
+    useConfirmStore.getState().settle(true);
+    expect(await switching).toBe(true);
+    expect(store().repoStatus?.repoPath).toBe("/b");
+    expect(getNavigationActor().getSnapshot().value).toBe("navigating");
+    expect(dirty()).toEqual({});
+  });
 });

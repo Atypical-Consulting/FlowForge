@@ -28,7 +28,7 @@ export interface ConflictFile {
    * backend. A placeholder from the file list has empty contents and no hunks.
    */
   loaded: boolean;
-  /** Why this file cannot be resolved in the app, when that is the case. */
+  /** Why this file cannot be merged as text; one side is taken as it is. */
   blocked?: string;
   /** The side that deleted the file, in a modify/delete conflict. */
   deletedBy?: "ours" | "theirs";

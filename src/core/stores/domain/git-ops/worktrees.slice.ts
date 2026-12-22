@@ -118,8 +118,7 @@ export const createWorktreeSlice: StateCreator<
 
   switchToWorktree: async (path) => {
     try {
-      await get().openRepository(path);
-      return true;
+      return await get().openRepository(path);
     } catch (e) {
       toast.error(
         `Could not switch to this worktree: ${e instanceof Error ? e.message : String(e)}`,

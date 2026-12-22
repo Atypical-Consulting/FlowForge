@@ -7,6 +7,7 @@ import type {
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 // Gitflow operations (start/finish/abort) moved to src/extensions/gitflow/machines/
@@ -45,7 +46,9 @@ export const createGitflowSlice: StateCreator<
       undefined,
       "gitOps:gitflow/refresh",
     );
+    const isSameRepository = trackRepository(get);
     const result = await commands.getGitflowStatus();
+    if (!isSameRepository()) return;
     if (result.status === "ok") {
       set(
         { gitflowStatus: result.data, gitflowIsLoading: false },

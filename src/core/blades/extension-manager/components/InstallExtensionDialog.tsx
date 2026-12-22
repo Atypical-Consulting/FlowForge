@@ -78,6 +78,14 @@ export function InstallExtensionDialog({
         setStep("error");
         return;
       }
+      try {
+        if (!JSON.parse(result.data.manifestJson)?.name) throw new Error();
+      } catch {
+        commands.extensionCancelInstall(result.data.tempPath).catch(() => {});
+        setErrorMessage("The manifest of this extension cannot be read");
+        setStep("error");
+        return;
+      }
       setManifestJson(result.data.manifestJson);
       setTempPath(result.data.tempPath);
       setStep("review");
@@ -219,11 +227,16 @@ export function InstallExtensionDialog({
               })()}
             </div>
 
+            <p className="text-xs text-ctp-yellow">
+              FlowForge only runs its built-in extensions for now. This one will
+              be added to the repository, but it will not do anything here.
+            </p>
+
             <DialogFooter>
               <Button variant="ghost" onClick={handleClose}>
                 Cancel
               </Button>
-              <Button onClick={handleInstall}>Install &amp; Activate</Button>
+              <Button onClick={handleInstall}>Install</Button>
             </DialogFooter>
           </div>
         )}
@@ -264,7 +277,17 @@ export function InstallExtensionDialog({
               <Button variant="ghost" onClick={handleClose}>
                 Cancel
               </Button>
-              <Button onClick={() => setStep("input")}>Try Again</Button>
+              <Button
+                onClick={() => {
+                  // The address is kept, the failed download is not.
+                  if (tempPath)
+                    commands.extensionCancelInstall(tempPath).catch(() => {});
+                  setTempPath("");
+                  setStep("input");
+                }}
+              >
+                Try Again
+              </Button>
             </DialogFooter>
           </div>
         )}

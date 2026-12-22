@@ -1,5 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useToastStore } from "@/framework/stores/toast";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import {
   fireEvent,
   render,
@@ -9,6 +10,7 @@ import {
 
 const mockCommands = vi.hoisted(() => ({
   cloneRepository: vi.fn(),
+  cancelClone: vi.fn(),
   openRepository: vi.fn(),
 }));
 
@@ -26,7 +28,11 @@ const typeUrl = (url: string) =>
   });
 
 describe("CloneForm", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useToastStore.getState().clearAll();
+    useGitOpsStore.getState().resetClone();
+  });
 
   it("proposes a real folder in the home directory", async () => {
     render(<CloneForm />);
@@ -72,6 +78,33 @@ describe("CloneForm", () => {
     render(<CloneForm />);
     typeUrl("not/an address");
     expect(screen.getByRole("button", { name: "Clone" })).toBeDisabled();
+  });
+
+  it("cancels a running clone and goes back to the form", async () => {
+    let fail: (result: unknown) => void = () => {};
+    mockCommands.cloneRepository.mockReturnValue(
+      new Promise((resolve) => {
+        fail = resolve;
+      }),
+    );
+    mockCommands.cancelClone.mockImplementation(async () =>
+      fail({
+        status: "error",
+        error: { type: "OperationFailed", message: "Clone cancelled" },
+      }),
+    );
+    render(<CloneForm />);
+    typeUrl("https://example.test/team/app.git");
+    await screen.findByDisplayValue("/home/me/repo/app");
+    fireEvent.click(screen.getByRole("button", { name: "Clone" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    expect(await screen.findByLabelText("Repository URL")).toHaveValue(
+      "https://example.test/team/app.git",
+    );
+    expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+      "Clone cancelled",
+    ]);
   });
 
   it("explains a failed clone in a sentence", async () => {

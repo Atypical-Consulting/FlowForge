@@ -59,29 +59,37 @@ export function useHunkStaging({
 
   const stageHunksMutation = useMutation({
     mutationKey,
-    mutationFn: (hunkIndices: number[]) =>
-      orThrow(commands.stageHunks(filePath, hunkIndices)),
+    mutationFn: (hunkIds: string[]) =>
+      orThrow(commands.stageHunks(filePath, hunkIds)),
     onError: (error) => toast.error(`Could not stage: ${error.message}`),
     onSettled: invalidateAll,
   });
 
   const unstageHunksMutation = useMutation({
     mutationKey,
-    mutationFn: (hunkIndices: number[]) =>
-      orThrow(commands.unstageHunks(filePath, hunkIndices)),
+    mutationFn: (hunkIds: string[]) =>
+      orThrow(commands.unstageHunks(filePath, hunkIds)),
     onError: (error) => toast.error(`Could not unstage: ${error.message}`),
     onSettled: invalidateAll,
   });
 
+  const hunks: DiffHunkDetail[] =
+    hunkQuery.data?.status === "ok" ? hunkQuery.data.data : NO_HUNKS;
+  // Name the hunks on screen: the file may have changed since.
+  const idsOf = useCallback(
+    (indices: number[]) => indices.flatMap((i) => hunks[i]?.id ?? []),
+    [hunks],
+  );
+
   const { mutate: stage } = stageHunksMutation;
   const { mutate: unstage } = unstageHunksMutation;
   const stageHunks = useCallback(
-    (indices: number[]) => whenIdle(() => stage(indices)),
-    [whenIdle, stage],
+    (indices: number[]) => whenIdle(() => stage(idsOf(indices))),
+    [whenIdle, stage, idsOf],
   );
   const unstageHunks = useCallback(
-    (indices: number[]) => whenIdle(() => unstage(indices)),
-    [whenIdle, unstage],
+    (indices: number[]) => whenIdle(() => unstage(idsOf(indices))),
+    [whenIdle, unstage, idsOf],
   );
   const toggleHunk = useCallback(
     (hunkIndex: number) => (staged ? unstageHunks : stageHunks)([hunkIndex]),
@@ -90,9 +98,6 @@ export function useHunkStaging({
 
   const isOperationPending =
     stageHunksMutation.isPending || unstageHunksMutation.isPending;
-
-  const hunks: DiffHunkDetail[] =
-    hunkQuery.data?.status === "ok" ? hunkQuery.data.data : NO_HUNKS;
 
   return {
     hunks,

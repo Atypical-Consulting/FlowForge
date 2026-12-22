@@ -5,6 +5,8 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use tauri::State;
 
+use crate::git::branch::{changed_paths, checkout_tree_safe, ensure_no_operation_in_progress};
+use crate::git::cli::{commit_with_git, signs_commits};
 use crate::git::commit::conflicted_paths;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
@@ -105,6 +107,43 @@ fn find_source_branch<'r>(
         .map_err(|_| GitError::BranchNotFound(name.to_string()))
 }
 
+/// `git merge --no-commit`, naming the files that stand in the way where
+/// libgit2 only counts them.
+pub(crate) fn merge_into_working_tree(
+    repo: &git2::Repository,
+    source: &git2::AnnotatedCommit<'_>,
+) -> Result<(), GitError> {
+    let Err(e) = repo.merge(&[source], None, None) else {
+        return Ok(());
+    };
+    match overwritten_by_merge(repo, source.id()) {
+        Ok(files) if !files.is_empty() => {
+            Err(GitError::CheckoutWouldOverwrite(files.join(", ")))
+        }
+        _ => Err(e.into()),
+    }
+}
+
+/// Everything staged, and what the merge changes that was edited on disk.
+fn overwritten_by_merge(
+    repo: &git2::Repository,
+    source: git2::Oid,
+) -> Result<Vec<String>, git2::Error> {
+    let head = repo.head()?.peel_to_commit()?;
+    let base = repo.find_commit(repo.merge_base(head.id(), source)?)?.tree()?;
+    let source = repo.find_commit(source)?.tree()?;
+    let mut opts = git2::DiffOptions::new();
+    opts.include_untracked(true).recurse_untracked_dirs(true);
+
+    let incoming = changed_paths(&repo.diff_tree_to_tree(Some(&base), Some(&source), None)?);
+    let mut files = changed_paths(&repo.diff_index_to_workdir(None, Some(&mut opts))?);
+    files.retain(|path| incoming.contains(path));
+    files.extend(changed_paths(&repo.diff_tree_to_index(Some(&head.tree()?), None, None)?));
+    let mut files: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
+    files.sort();
+    Ok(files)
+}
+
 /// Synchronous core of [`merge_branch`], operating on an open repository.
 pub(crate) fn merge_branch_in_repo(
     repo: &git2::Repository,
@@ -112,6 +151,7 @@ pub(crate) fn merge_branch_in_repo(
 ) -> Result<MergeResult, GitError> {
     // Find source branch and get its commit
     let branch = find_source_branch(repo, source_branch)?;
+    ensure_no_operation_in_progress(repo, "merge")?;
     let source_commit = branch.get().peel_to_commit()?;
     let source_ref = branch.get().name()?.to_string();
 
@@ -167,18 +207,7 @@ pub(crate) fn merge_branch_in_repo(
         // clobber dirty files, matching `git merge`'s refusal to fast-forward
         // over local changes. Doing this before moving the ref also ensures
         // HEAD is not left advanced on a dirty working tree.
-        let target_tree = source_commit.tree()?;
-        repo.checkout_tree(
-            target_tree.as_object(),
-            Some(git2::build::CheckoutBuilder::new().safe()),
-        )
-        .map_err(|e| {
-            if e.message().contains("conflict") || e.message().contains("overwrite") {
-                GitError::DirtyWorkingDirectory
-            } else {
-                GitError::from(e)
-            }
-        })?;
+        checkout_tree_safe(repo, source_commit.as_object())?;
 
         // Update reference to point to source commit
         repo.reference(
@@ -207,7 +236,7 @@ pub(crate) fn merge_branch_in_repo(
     })?;
 
     // Normal merge
-    repo.merge(&[&annotated], None, None)?;
+    merge_into_working_tree(repo, &annotated)?;
 
     // Check for conflicts
     let index = repo.index()?;
@@ -239,14 +268,21 @@ pub(crate) fn merge_branch_in_repo(
     let tree_oid = index.write_tree()?;
     let tree = repo.find_tree(tree_oid)?;
 
-    let merge_commit_oid = repo.commit(
-        Some("HEAD"),
-        &sig,
-        &sig,
-        &subject,
-        &tree,
-        &[&head_commit, &source_commit],
-    )?;
+    let merge_commit_oid = if signs_commits(repo) {
+        // The hooks of `git commit` are not for a merge without conflicts.
+        commit_with_git(repo, &subject, None, &["--no-verify"]).inspect_err(|_| {
+            let _ = abort_merge_in_repo(repo);
+        })?
+    } else {
+        repo.commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            &subject,
+            &tree,
+            &[&head_commit, &source_commit],
+        )?
+    };
 
     // Clean up merge state
     repo.cleanup_state()?;
@@ -375,7 +411,7 @@ fn abort_merge_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
 /// Abort an in-progress merge.
 #[tauri::command]
 pub async fn abort_merge(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    state.with_index(abort_merge_in_repo).await
+    state.with_index(|repo| abort_merge_in_repo(repo)).await
 }
 
 #[cfg(test)]
@@ -575,6 +611,77 @@ mod tests {
         assert!(matches!(err, GitError::SignatureError(_)), "got {err:?}");
         assert_eq!(repo.state(), git2::RepositoryState::Clean);
         assert!(!dir.path().join("topic.txt").exists());
+    }
+
+    /// `notes.txt` staged as "mine", with the file on disk back to its HEAD version.
+    fn stage_only(repo: &git2::Repository, content: &str) {
+        let head = read_file(repo, "notes.txt");
+        write_file(repo, "notes.txt", content);
+        crate::gitflow::test_support::stage_file(repo, "notes.txt");
+        write_file(repo, "notes.txt", &head);
+    }
+
+    fn staged(repo: &git2::Repository) -> String {
+        let index = repo.index().unwrap();
+        let entry = index.get_path(std::path::Path::new("notes.txt"), 0).unwrap();
+        String::from_utf8(repo.find_blob(entry.id).unwrap().content().to_vec()).unwrap()
+    }
+
+    #[test]
+    fn a_fast_forward_does_not_discard_staged_work() {
+        let (_dir, repo) = init_repo();
+        let before = commit_file(&repo, "notes.txt", "old\n", "notes");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "notes.txt", "topic\n", "topic edit");
+        checkout(&repo, "main");
+        stage_only(&repo, "mine\n");
+
+        let err = merge_branch_in_repo(&repo, "topic").unwrap_err();
+
+        assert!(matches!(err, GitError::CheckoutWouldOverwrite(ref f) if f == "notes.txt"), "{err:?}");
+        assert_eq!(staged(&repo), "mine\n");
+        assert_eq!(repo.head().unwrap().target(), Some(before));
+    }
+
+    #[test]
+    fn a_refused_merge_names_the_files_in_the_way() {
+        for (file, stage) in [("notes.txt", true), ("shared.txt", false), ("new.txt", false)] {
+            let (_dir, repo) = init_repo();
+            commit_file(&repo, "notes.txt", "old\n", "notes");
+            commit_file(&repo, "shared.txt", "old\n", "shared");
+            diverge_cleanly(&repo);
+            checkout(&repo, "topic");
+            commit_file(&repo, "new.txt", "topic\n", "new");
+            commit_file(&repo, "shared.txt", "topic\n", "shared");
+            checkout(&repo, "main");
+            write_file(&repo, "main.txt", "not touched by topic\n");
+            write_file(&repo, file, "mine\n");
+            if stage {
+                crate::gitflow::test_support::stage_file(&repo, file);
+            }
+
+            let err = merge_branch_in_repo(&repo, "topic").unwrap_err();
+
+            assert!(matches!(err, GitError::CheckoutWouldOverwrite(ref f) if f == file), "{err:?}");
+            assert_eq!(read_file(&repo, file), "mine\n");
+            assert_eq!(repo.state(), git2::RepositoryState::Clean);
+        }
+    }
+
+    #[test]
+    fn no_merge_starts_during_another_operation() {
+        let (_dir, repo) = init_repo();
+        create_and_checkout(&repo, "topic");
+        let picked = commit_file(&repo, "topic.txt", "topic\n", "topic edit");
+        checkout(&repo, "main");
+        repo.cherrypick(&repo.find_commit(picked).unwrap(), None).unwrap();
+        let before = repo.head().unwrap().target();
+
+        let err = merge_branch_in_repo(&repo, "topic").unwrap_err();
+
+        assert!(err.to_string().contains("a cherry-pick is in progress"), "{err}");
+        assert_eq!(repo.head().unwrap().target(), before);
+        assert_eq!(repo.state(), git2::RepositoryState::CherryPick);
     }
 
     #[test]

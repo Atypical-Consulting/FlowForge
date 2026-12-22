@@ -260,6 +260,9 @@ pub fn init_gitflow_in_repo(
     validate_prefix(&config.release_prefix, "Release")?;
     validate_prefix(&config.hotfix_prefix, "Hotfix")?;
 
+    // Released before pushing, which can take long and leaves the files alone.
+    let lock = crate::git::repository::lock_index();
+
     // 1. Verify main branch exists
     if repo
         .find_branch(&config.main_branch, git2::BranchType::Local)
@@ -310,6 +313,7 @@ pub fn init_gitflow_in_repo(
 
     // 4. Store config in .git/config
     store_gitflow_config(repo, config)?;
+    drop(lock);
 
     // 5. Optionally push develop (checked out by now) to origin. Gitflow is
     //    initialized either way, so a failure is reported, not returned.

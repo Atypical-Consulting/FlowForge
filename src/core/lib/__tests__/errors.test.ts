@@ -8,7 +8,9 @@ describe("getErrorMessage", () => {
       data: "release/0.9",
     } as unknown as GitflowError;
 
-    expect(getErrorMessage(error)).toBe("ReleaseInProgress: release/0.9");
+    expect(getErrorMessage(error)).toBe(
+      "release/0.9 is still in progress; finish or abort it first",
+    );
   });
 
   it("formats other string-data GitflowError variants", () => {
@@ -17,7 +19,15 @@ describe("getErrorMessage", () => {
       data: "feature/foo",
     } as unknown as GitflowError;
 
-    expect(getErrorMessage(error)).toBe("BranchNotFound: feature/foo");
+    expect(getErrorMessage(error)).toBe("Branch 'feature/foo' not found");
+  });
+
+  it.each<[GitflowError, string]>([
+    [{ type: "Git", data: "index is locked" }, "index is locked"],
+    [{ type: "NotGitflowRepo" }, "Gitflow is not set up in this repository"],
+    [{ type: "UnbornHead" }, "The repository has no commits yet"],
+  ])("never shows the name of a variant: %o", (error, expected) => {
+    expect(getErrorMessage(error)).toBe(expected);
   });
 
   it("formats object data with expected/actual fields", () => {

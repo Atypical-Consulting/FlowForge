@@ -5,7 +5,7 @@ use std::path::Path;
 use tauri::State;
 
 use crate::git::commit::intent_to_add_paths;
-use crate::git::diff::{apply_changes, file_diff_options, file_patch};
+use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -203,6 +203,36 @@ fn remove_staged(repo: &git2::Repository, path: &str) -> Result<(), GitError> {
     index.remove_path(Path::new(path))?;
     index.write()?;
     Ok(())
+}
+
+/// Where the hunks displayed as `ids` are now. Fails when the file was edited or
+/// staged since: the same position may hold another change by now.
+fn displayed_hunks(
+    repo: &git2::Repository,
+    path: &str,
+    staged: bool,
+    ids: &[String],
+) -> Result<Vec<u32>, GitError> {
+    let mut opts = file_diff_options(path);
+    let diff = if staged {
+        repo.diff_tree_to_index(head_tree(repo)?.as_ref(), None, Some(&mut opts))?
+    } else {
+        repo.diff_index_to_workdir(None, Some(&mut opts))?
+    };
+    let mut current = Vec::new();
+    if let Some(patch) = file_patch(&diff, path)? {
+        for hunk in 0..patch.num_hunks() {
+            current.push(hunk_id(&patch, hunk)?);
+        }
+    }
+    ids.iter()
+        .map(|id| current.iter().position(|c| c == id).map(|i| i as u32))
+        .collect::<Option<_>>()
+        .ok_or_else(|| {
+            GitError::OperationFailed(format!(
+                "{path} changed since it was displayed. Check the new diff and try again."
+            ))
+        })
 }
 
 fn stage_hunks_in_repo(
@@ -509,43 +539,17 @@ fn has_external_filter(repo: &git2::Repository, path: &Path) -> bool {
 
 /// Stage files whose content must go through an external filter with git itself.
 fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let failed = |e: String| {
-        GitError::OperationFailed(format!(
-            "Staging files that use a Git filter (such as Git LFS) failed: {e}"
-        ))
-    };
-    let mut command = Command::new("git");
-    if cfg!(target_os = "macos") {
-        // An app started from the Finder does not get the shell's PATH.
-        let path = std::env::var("PATH").unwrap_or_default();
-        command.env("PATH", format!("{path}:/opt/homebrew/bin:/usr/local/bin"));
-    }
-    let mut child = command
-        .args(["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"])
-        .current_dir(repo.workdir().unwrap_or(repo.path()))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| failed(e.to_string()))?;
     let list = paths
         .iter()
         .map(|path| path.to_string_lossy())
         .collect::<Vec<_>>()
         .join("\0");
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(list.as_bytes())
-            .map_err(|e| failed(e.to_string()))?;
-    }
-    let output = child.wait_with_output().map_err(|e| failed(e.to_string()))?;
-    if !output.status.success() {
-        return Err(failed(String::from_utf8_lossy(&output.stderr).trim().to_string()));
-    }
-    Ok(())
+    let args = ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"];
+    crate::git::cli::run_git(repo, &args, &[], list.as_bytes()).map_err(|e| {
+        GitError::OperationFailed(format!(
+            "Staging files that use a Git filter (such as Git LFS) failed: {e}"
+        ))
+    })
 }
 
 /// Stage `paths` with a single write of the index.
@@ -701,16 +705,17 @@ pub async fn unstage_all(state: State<'_, RepositoryState>) -> Result<(), GitErr
 #[tauri::command]
 pub async fn stage_hunks(
     path: String,
-    hunk_indices: Vec<u32>,
+    hunk_ids: Vec<String>,
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
-    if hunk_indices.is_empty() {
+    if hunk_ids.is_empty() {
         return Ok(());
     }
 
     state
         .with_index(move |repo| {
-            stage_hunks_in_repo(repo, &path, &hunk_indices)
+            let hunks = displayed_hunks(repo, &path, false, &hunk_ids)?;
+            stage_hunks_in_repo(repo, &path, &hunks)
         })
         .await
 }
@@ -722,16 +727,17 @@ pub async fn stage_hunks(
 #[tauri::command]
 pub async fn unstage_hunks(
     path: String,
-    hunk_indices: Vec<u32>,
+    hunk_ids: Vec<String>,
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
-    if hunk_indices.is_empty() {
+    if hunk_ids.is_empty() {
         return Ok(());
     }
 
     state
         .with_index(move |repo| {
-            unstage_hunks_in_repo(repo, &path, &hunk_indices)
+            let hunks = displayed_hunks(repo, &path, true, &hunk_ids)?;
+            unstage_hunks_in_repo(repo, &path, &hunks)
         })
         .await
 }
@@ -743,7 +749,7 @@ pub async fn unstage_hunks(
 #[tauri::command]
 pub async fn stage_lines(
     path: String,
-    hunk_index: u32,
+    hunk_id: String,
     line_ranges: Vec<LineRange>,
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
@@ -763,7 +769,8 @@ pub async fn stage_lines(
 
     state
         .with_index(move |repo| {
-            stage_lines_in_repo(repo, &path, hunk_index, &line_ranges)
+            let hunk = displayed_hunks(repo, &path, false, &[hunk_id])?[0];
+            stage_lines_in_repo(repo, &path, hunk, &line_ranges)
         })
         .await
 }
@@ -775,7 +782,7 @@ pub async fn stage_lines(
 #[tauri::command]
 pub async fn unstage_lines(
     path: String,
-    hunk_index: u32,
+    hunk_id: String,
     line_ranges: Vec<LineRange>,
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
@@ -795,7 +802,8 @@ pub async fn unstage_lines(
 
     state
         .with_index(move |repo| {
-            unstage_lines_in_repo(repo, &path, hunk_index, &line_ranges)
+            let hunk = displayed_hunks(repo, &path, true, &[hunk_id])?[0];
+            unstage_lines_in_repo(repo, &path, hunk, &line_ranges)
         })
         .await
 }
@@ -848,6 +856,43 @@ mod tests {
         } else {
             String::new()
         }
+    }
+
+    #[test]
+    fn a_hunk_that_changed_since_it_was_displayed_is_refused() {
+        let (dir, repo) = setup_repo();
+        initial_commit(&repo, dir.path());
+        create_multi_hunk_changes(dir.path());
+        let ids = |staged: bool| {
+            let mut opts = file_diff_options("file.txt");
+            let diff = if staged {
+                let tree = head_tree(&repo).unwrap();
+                repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut opts)).unwrap()
+            } else {
+                repo.diff_index_to_workdir(None, Some(&mut opts)).unwrap()
+            };
+            let patch = file_patch(&diff, "file.txt").unwrap().unwrap();
+            (0..patch.num_hunks()).map(|i| hunk_id(&patch, i).unwrap()).collect::<Vec<_>>()
+        };
+        let shown = ids(false);
+        let find = |staged, id: &String| displayed_hunks(&repo, "file.txt", staged, std::slice::from_ref(id));
+        assert_eq!(find(false, &shown[1]).unwrap(), [1]);
+
+        // The first change is undone in an editor: the second is now hunk 0.
+        fs::write(
+            dir.path().join("file.txt"),
+            "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nMODIFIED10\n",
+        )
+        .unwrap();
+        let err = find(false, &shown[0]).unwrap_err();
+        assert!(err.to_string().contains("changed since"), "{err}");
+        assert_eq!(find(false, &shown[1]).unwrap(), [0]);
+        stage_file_for_test(&repo);
+        assert_eq!(find(true, &ids(true)[0]).unwrap(), [0]);
+    }
+
+    fn stage_file_for_test(repo: &git2::Repository) {
+        stage_paths(repo, &["file.txt"]).unwrap();
     }
 
     #[test]
@@ -1323,6 +1368,8 @@ mod tests {
         write("[id].tsx", b"two\n");
         let status = || git(&repo, &["status", "--porcelain"]);
 
+        // As `with_index` does before every command.
+        crate::git::repository::unhide_racy_edits(&repo).unwrap();
         stage_hunks_in_repo(&repo, "[id].tsx", &[0]).unwrap();
         assert_eq!(status(), b"M  [id].tsx\n M i.tsx\n");
         git(&repo, &["add", "-A"]);

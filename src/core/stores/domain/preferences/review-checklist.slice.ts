@@ -89,6 +89,11 @@ export const createReviewChecklistSlice: StateCreator<
   ) => {
     const { checklistCustomItems } = get();
     const updated = { ...checklistCustomItems, [flowType]: items };
+    set(
+      { checklistCustomItems: updated },
+      false,
+      "preferences:checklist/update",
+    );
     try {
       const store = await getStore();
       await store.set("review-checklist-items", updated);
@@ -97,11 +102,6 @@ export const createReviewChecklistSlice: StateCreator<
       toast.error("Failed to save checklist changes");
       console.error("Failed to persist review checklist:", e);
     }
-    set(
-      { checklistCustomItems: updated },
-      false,
-      "preferences:checklist/update",
-    );
   },
 
   resetChecklistToDefaults: async (flowType: FlowType) => {
@@ -110,6 +110,11 @@ export const createReviewChecklistSlice: StateCreator<
       ...checklistCustomItems,
       [flowType]: DEFAULT_CHECKLIST[flowType],
     };
+    set(
+      { checklistCustomItems: updated },
+      false,
+      "preferences:checklist/reset",
+    );
     try {
       const store = await getStore();
       await store.set("review-checklist-items", updated);
@@ -118,10 +123,5 @@ export const createReviewChecklistSlice: StateCreator<
       toast.error("Failed to reset checklist to defaults");
       console.error("Failed to persist review checklist reset:", e);
     }
-    set(
-      { checklistCustomItems: updated },
-      false,
-      "preferences:checklist/reset",
-    );
   },
 });

@@ -52,7 +52,7 @@ export function DiffToolbar({
         <div className="flex bg-ctp-surface0 rounded p-0.5">
           <button
             type="button"
-            onClick={() => onTogglePreview?.()}
+            onClick={() => showPreview && onTogglePreview?.()}
             className={`flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors ${
               !showPreview
                 ? "bg-ctp-surface1 text-ctp-text"
@@ -65,7 +65,7 @@ export function DiffToolbar({
           </button>
           <button
             type="button"
-            onClick={() => onTogglePreview?.()}
+            onClick={() => !showPreview && onTogglePreview?.()}
             className={`flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors ${
               showPreview
                 ? "bg-ctp-surface1 text-ctp-text"

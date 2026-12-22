@@ -10,10 +10,10 @@ interface ToastProps {
 }
 
 const typeStyles = {
-  success: "bg-ctp-green/10 border-ctp-green/30 text-ctp-green",
-  error: "bg-ctp-red/10 border-ctp-red/30 text-ctp-red",
-  info: "bg-ctp-blue/10 border-ctp-blue/30 text-ctp-blue",
-  warning: "bg-ctp-yellow/10 border-ctp-yellow/30 text-ctp-yellow",
+  success: "border-ctp-green/50 text-ctp-green",
+  error: "border-ctp-red/50 text-ctp-red",
+  info: "border-ctp-blue/50 text-ctp-blue",
+  warning: "border-ctp-yellow/50 text-ctp-yellow",
 };
 
 const icons = {
@@ -56,7 +56,7 @@ export function Toast({ toast, onDismiss }: ToastProps) {
       transition={{ type: "spring", stiffness: 400, damping: 25 }}
       className={cn(
         "relative flex items-center gap-3 px-4 py-3 rounded-lg border",
-        "shadow-lg backdrop-blur-sm min-w-75 max-w-100",
+        "shadow-lg bg-ctp-mantle min-w-75 max-w-100",
         "overflow-hidden",
         typeStyles[toast.type],
       )}

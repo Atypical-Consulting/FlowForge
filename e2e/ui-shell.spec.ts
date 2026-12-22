@@ -178,6 +178,8 @@ test("navigation survives closing a repository with a commit message in progress
     .fill("work in progress");
   await page.getByRole("menuitem", { name: "File" }).click();
   await page.getByRole("menuitem", { name: "Close Repository" }).click();
+  await page.getByRole("button", { name: "Discard and leave" }).click();
+  await expect(page.getByRole("alertdialog")).toBeHidden();
   await expect(page.getByText("Welcome to FlowForge")).toBeVisible();
   await page.keyboard.press(`${mod()}+,`);
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();

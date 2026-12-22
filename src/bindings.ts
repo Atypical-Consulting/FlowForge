@@ -21,7 +21,7 @@ export const commands = {
 	 */
 	getRepositoryStatus: (options?: InvokeOptions) => typedError<RepoStatus, GitError>(__TAURI_INVOKE("get_repository_status", undefined, options)),
 	/**
-	 * Check if a path is a valid Git repository.
+	 * Check if a path is a valid Git repository, or a folder one tracks.
 	 * 
 	 * Used for drag-drop and "Open Repository" validation before attempting to open.
 	 * 
@@ -121,28 +121,28 @@ export const commands = {
 	 * Applies only the selected hunks from the workdir diff to the index,
 	 * leaving other hunks unstaged.
 	 */
-	stageHunks: (path: string, hunkIndices: number[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stage_hunks", { path, hunkIndices }, options)),
+	stageHunks: (path: string, hunkIds: string[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stage_hunks", { path, hunkIds }, options)),
 	/**
 	 * Unstage specific hunks of a file.
 	 * 
 	 * Reverts the selected hunks from the index back to HEAD state,
 	 * keeping other staged hunks intact.
 	 */
-	unstageHunks: (path: string, hunkIndices: number[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("unstage_hunks", { path, hunkIndices }, options)),
+	unstageHunks: (path: string, hunkIds: string[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("unstage_hunks", { path, hunkIds }, options)),
 	/**
 	 * Stage specific lines within a hunk of a file.
 	 * 
 	 * Lines are identified by their position in the diff. Only additions and deletions
 	 * within the specified line ranges are staged.
 	 */
-	stageLines: (path: string, hunkIndex: number, lineRanges: LineRange[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stage_lines", { path, hunkIndex, lineRanges }, options)),
+	stageLines: (path: string, hunkId: string, lineRanges: LineRange[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stage_lines", { path, hunkId, lineRanges }, options)),
 	/**
 	 * Unstage specific lines within a hunk of a file.
 	 * 
 	 * Reverts the selected lines from the index back to HEAD state,
 	 * keeping other staged lines intact.
 	 */
-	unstageLines: (path: string, hunkIndex: number, lineRanges: LineRange[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("unstage_lines", { path, hunkIndex, lineRanges }, options)),
+	unstageLines: (path: string, hunkId: string, lineRanges: LineRange[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("unstage_lines", { path, hunkId, lineRanges }, options)),
 	/**
 	 * Create a new commit from staged changes.
 	 * 
@@ -245,12 +245,12 @@ export const commands = {
 	listStashes: (options?: InvokeOptions) => typedError<StashEntry[], GitError>(__TAURI_INVOKE("list_stashes", undefined, options)),
 	/** Save current changes to stash. */
 	stashSave: (message: string | null, includeUntracked: boolean, options?: InvokeOptions) => typedError<string, GitError>(__TAURI_INVOKE("stash_save", { message, includeUntracked }, options)),
-	/** Apply a stash by index without removing it. */
-	stashApply: (index: number, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_apply", { index }, options)),
-	/** Apply a stash by index and remove it from the stash list. */
-	stashPop: (index: number, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_pop", { index }, options)),
-	/** Drop a stash by index without applying it. */
-	stashDrop: (index: number, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_drop", { index }, options)),
+	/** Apply a stash without removing it. */
+	stashApply: (oid: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_apply", { oid }, options)),
+	/** Apply a stash and remove it from the stash list. */
+	stashPop: (oid: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_pop", { oid }, options)),
+	/** Drop a stash without applying it. */
+	stashDrop: (oid: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stash_drop", { oid }, options)),
 	/** List all tags in the repository. */
 	listTags: (options?: InvokeOptions) => typedError<TagInfo[], GitError>(__TAURI_INVOKE("list_tags", undefined, options)),
 	/** Create a new tag. */
@@ -283,6 +283,11 @@ export const commands = {
 	 * via `index.add_path()` which automatically clears the conflict entry.
 	 */
 	resolveConflictFile: (path: string, content: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("resolve_conflict_file", { path, content }, options)),
+	/**
+	 * Resolve a conflict with one side as it is, whatever it contains: binary
+	 * data, text in another encoding, or the deletion of the file.
+	 */
+	resolveConflictWithSide: (path: string, side: ConflictSide, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("resolve_conflict_with_side", { path, side }, options)),
 	/**
 	 * Initialize Gitflow on the currently open repository.
 	 * 
@@ -368,6 +373,13 @@ export const commands = {
 	 */
 	cloneRepository: (url: string, destination: string, onProgress: Channel<CloneProgress>, options?: InvokeOptions) => typedError<string, GitError>(__TAURI_INVOKE("clone_repository", { url, destination, onProgress }, options)),
 	/**
+	 * Stop the clone in progress; it then fails with "Clone cancelled".
+	 * 
+	 * ponytail: only while objects are received, the bulk of the time. libgit2
+	 * offers no way to interrupt a connection attempt or the final checkout.
+	 */
+	cancelClone: (options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("cancel_clone", undefined, options)),
+	/**
 	 * Initialize a new Git repository at the specified path.
 	 * 
 	 * Validates the path exists and is a directory that is not already a git repository,
@@ -444,7 +456,7 @@ export const commands = {
 	 * 
 	 * # Arguments
 	 * * `key` - The config key (e.g. "user.name", "user.email", "init.defaultBranch")
-	 * * `value` - The value to set
+	 * * `value` - The value to set, or an empty string to unset it
 	 */
 	setGitGlobalConfig: (key: string, value: string, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("set_git_global_config", { key, value }, options)),
 	/**
@@ -904,6 +916,9 @@ export type ConflictContent = {
 	theirsName: string,
 };
 
+/**  One side of a conflict. */
+export type ConflictSide = "ours" | "theirs";
+
 /**  Contributor statistics aggregated from commit history. */
 export type ContributorStats = {
 	/**  Author name */
@@ -979,6 +994,8 @@ export type DiffHunk = {
 /**  Enhanced diff hunk with per-line detail for interactive staging. */
 export type DiffHunkDetail = {
 	index: number,
+	/**  Identifies the hunk by its content, to stage what was on screen. */
+	id: string,
 	oldStart: number,
 	oldLines: number,
 	newStart: number,

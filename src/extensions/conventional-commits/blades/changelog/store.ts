@@ -15,6 +15,8 @@ interface ChangelogState {
   // Output
   changelog: ChangelogOutput | null;
   isGenerating: boolean;
+  /** The generation in progress; one that a reset forgot must not land. */
+  request: object | null;
   error: string | null;
 
   // Actions
@@ -35,6 +37,7 @@ export const useChangelogStore = createBladeStore<ChangelogState>(
     version: "",
     changelog: null,
     isGenerating: false,
+    request: null,
     error: null,
 
     // Setters
@@ -44,7 +47,8 @@ export const useChangelogStore = createBladeStore<ChangelogState>(
 
     generate: async () => {
       const { fromRef, toRef, version } = get();
-      set({ isGenerating: true, error: null });
+      const request = {};
+      set({ isGenerating: true, error: null, request });
 
       try {
         const result = await commands.generateChangelogCmd(
@@ -53,6 +57,7 @@ export const useChangelogStore = createBladeStore<ChangelogState>(
           version || null,
         );
 
+        if (get().request !== request) return;
         if (result.status === "ok") {
           set({ changelog: result.data, isGenerating: false });
         } else {
@@ -63,6 +68,7 @@ export const useChangelogStore = createBladeStore<ChangelogState>(
           set({ error: errorMessage, isGenerating: false });
         }
       } catch (e) {
+        if (get().request !== request) return;
         set({ error: String(e), isGenerating: false });
       }
     },
@@ -73,6 +79,8 @@ export const useChangelogStore = createBladeStore<ChangelogState>(
         toRef: "HEAD",
         version: "",
         changelog: null,
+        isGenerating: false,
+        request: null,
         error: null,
       }),
   }),
