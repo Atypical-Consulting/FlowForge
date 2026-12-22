@@ -132,7 +132,7 @@ export function GitHubAccountBlade() {
           <div className="space-y-2">
             {detectedRemotes.map((remote) => (
               <div
-                key={remote.url}
+                key={remote.remoteName}
                 className="flex items-center gap-3 p-2.5 bg-ctp-surface0 rounded-lg"
               >
                 <GithubIcon className="w-4 h-4 text-ctp-overlay1 shrink-0" />

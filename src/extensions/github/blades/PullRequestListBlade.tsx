@@ -59,7 +59,7 @@ export function PullRequestListBlade() {
             className="w-full text-xs bg-ctp-surface0 text-ctp-text border border-ctp-surface1 rounded px-2 py-1"
           >
             {detectedRemotes.map((r, i) => (
-              <option key={r.url} value={i}>
+              <option key={r.remoteName} value={i}>
                 {r.owner}/{r.repo}
               </option>
             ))}

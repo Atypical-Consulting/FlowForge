@@ -12,33 +12,27 @@ use super::types::GitHubRemoteInfo;
 
 /// Parse a git remote URL to extract GitHub owner and repo.
 ///
-/// Handles the following formats:
-/// - HTTPS: `https://github.com/owner/repo.git`
-/// - HTTP: `http://github.com/owner/repo.git`
-/// - SSH (git@): `git@github.com:owner/repo.git`
-/// - SSH (protocol): `ssh://git@github.com/owner/repo.git`
-///
-/// Case-insensitive check for "github.com" but preserves
-/// original case in owner/repo names.
+/// Handles `http(s)://`, `ssh://` and `git://` URLs, with or without user
+/// name, password and port, as well as the scp-like `git@github.com:owner/repo`
+/// form. The host is matched case-insensitively; owner and repo keep their
+/// case.
 pub fn parse_github_url(url: &str) -> Option<(String, String)> {
-    let normalized = url.to_lowercase();
-    if !normalized.contains("github.com") {
+    let (authority, path) = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?,
+        None => {
+            let (authority, path) = url.split_once(':')?;
+            (authority, path.strip_prefix('/').unwrap_or(path))
+        }
+    };
+
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    // ssh.github.com serves SSH over port 443, for networks that block 22.
+    if !["github.com", "www.github.com", "ssh.github.com"]
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(host))
+    {
         return None;
     }
-
-    // Match the host case-insensitively while preserving the original case
-    // of the owner/repo path. We locate the prefix on the lowercased copy and
-    // then slice the same byte range from the original `url`.
-    const PREFIXES: [&str; 4] = [
-        "https://github.com/",
-        "http://github.com/",
-        "ssh://git@github.com/",
-        "git@github.com:",
-    ];
-
-    let path = PREFIXES
-        .iter()
-        .find_map(|prefix| normalized.strip_prefix(prefix).map(|_| &url[prefix.len()..]))?;
 
     // Trim a trailing slash first (covers `.../repo.git/`), then remove
     // exactly one `.git` suffix (strip_suffix avoids trim_end_matches'
@@ -47,7 +41,7 @@ pub fn parse_github_url(url: &str) -> Option<(String, String)> {
     let clean = clean.strip_suffix(".git").unwrap_or(clean);
     let (owner, repo) = clean.split_once('/')?;
 
-    if owner.is_empty() || repo.is_empty() {
+    if owner.is_empty() || repo.is_empty() || repo.contains('/') {
         return None;
     }
 
@@ -84,9 +78,10 @@ pub async fn github_detect_remotes(
                     && let Some((owner, repo_name)) = parse_github_url(url) {
                         github_remotes.push(GitHubRemoteInfo {
                             remote_name: name.to_string(),
+                            // Not the configured URL, which may hold a token
+                            url: format!("https://github.com/{owner}/{repo_name}"),
                             owner,
                             repo: repo_name,
-                            url: url.to_string(),
                         });
                     }
         }
@@ -140,5 +135,35 @@ mod tests {
         assert_eq!(parse_github_url("https://gitlab.com/owner/repo.git"), None);
         assert_eq!(parse_github_url("https://github.com/owner"), None);
         assert_eq!(parse_github_url("https://github.com//repo.git"), None);
+    }
+
+    #[test]
+    fn accepts_credentials_ports_and_alternate_hosts() {
+        let expected = Some(("owner".to_string(), "repo".to_string()));
+        for url in [
+            "https://user@github.com/owner/repo.git",
+            "https://user:token@github.com/owner/repo.git",
+            "https://www.github.com/owner/repo",
+            "ssh://git@github.com:22/owner/repo.git",
+            "ssh://git@ssh.github.com:443/owner/repo.git",
+            "git://github.com/owner/repo.git",
+            "github.com:owner/repo.git",
+            "git@github.com:/owner/repo.git",
+        ] {
+            assert_eq!(parse_github_url(url), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn rejects_lookalike_hosts_and_deeper_paths() {
+        for url in [
+            "https://github.com.evil.test/owner/repo.git",
+            "https://evil.test/github.com/owner/repo.git",
+            "https://github.com@evil.test/owner/repo.git",
+            "https://github.com/owner/repo/tree/main",
+            "/srv/github.com/owner/repo.git",
+        ] {
+            assert_eq!(parse_github_url(url), None, "{url}");
+        }
     }
 }
