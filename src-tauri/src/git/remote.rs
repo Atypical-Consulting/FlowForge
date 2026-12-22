@@ -458,18 +458,12 @@ pub fn pull_branch(
     }
 
     if analysis.is_normal() {
-        // Normal merge required - attempt it
-        repo.merge(&[&fetch_commit], None, None)?;
-
-        // Check for conflicts
-        let index = repo.index()?;
-        if index.has_conflicts() {
-            // Abort the merge so the repository isn't left stuck in a
-            // MERGING state with a conflicted index. This mirrors the
-            // gitflow merge path and avoids subsequent operations behaving
-            // as if a merge were mid-flight.
-            repo.cleanup_state()?;
-            repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))?;
+        // Normal merge required. Try it in memory first: a conflicting pull is
+        // refused, and undoing one in the working tree would take the user's
+        // uncommitted changes with it.
+        let ours = repo.find_commit(local_oid)?;
+        let theirs = repo.find_commit(fetch_commit.id())?;
+        if repo.merge_commits(&ours, &theirs, None)?.has_conflicts() {
             return Ok(base(
                 false,
                 "Merge conflicts detected. Pull aborted; resolve manually or use a merge tool."
@@ -478,6 +472,8 @@ pub fn pull_branch(
                 false,
             ));
         }
+
+        repo.merge(&[&fetch_commit], None, None)?;
 
         // No conflicts - but we don't auto-commit
         // User should review and commit the merge
@@ -826,5 +822,34 @@ mod tests {
             .map(|s| s.path().unwrap().to_string())
             .collect();
         assert!(dirty.is_empty(), "unexpected status entries: {:?}", dirty);
+    }
+
+    fn work_file(fx: &Fixture, file: &str) -> String {
+        fs::read_to_string(fx.work.workdir().unwrap().join(file)).unwrap()
+    }
+
+    /// `fixture()` whose server gained a commit changing `a.txt`.
+    fn fixture_with_remote_commit() -> Fixture {
+        let fx = fixture();
+        let other = other_clone(&fx);
+        commit_file(&other, "a.txt", "remote");
+        push_branch(&other, "origin", noop_sink()).unwrap();
+        fx
+    }
+
+    #[test]
+    fn conflicting_pull_keeps_uncommitted_changes() {
+        let fx = fixture_with_remote_commit();
+        commit_file(&fx.work, "b.txt", "b");
+        let tip = commit_file(&fx.work, "a.txt", "local");
+        fs::write(fx.work.workdir().unwrap().join("b.txt"), "unsaved work").unwrap();
+
+        let result = pull_branch(&fx.work, "origin", noop_sink()).unwrap();
+
+        assert!(!result.success);
+        assert_eq!(work_file(&fx, "b.txt"), "unsaved work");
+        assert_eq!(work_file(&fx, "a.txt"), "local");
+        assert_eq!(fx.work.head().unwrap().target(), Some(tip));
+        assert_eq!(fx.work.state(), git2::RepositoryState::Clean);
     }
 }
