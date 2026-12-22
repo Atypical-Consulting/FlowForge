@@ -162,12 +162,15 @@ const fullDiff = async (app: App) => {
   await showDiff(app);
   await press(app, "Expand diff to full view");
 };
+const conflictFile = async ({ page }: App, name: RegExp) =>
+  page
+    .getByRole("region", { name: "Resolve Conflicts" })
+    .getByRole("button", { name })
+    .first()
+    .click();
 const openConflict = async (app: App) => {
   await run(app, "Resolve Merge Conflicts");
-  await app.page
-    .getByRole("button", { name: /README\.md/ })
-    .last()
-    .click();
+  await conflictFile(app, /README\.md/);
 };
 const stashAction = (title: string) => async (app: App) => {
   await section(app, "Stashes");
@@ -188,12 +191,12 @@ const finishFlow = (kind: string) => async (app: App) => {
   await dialog(app, /^Finish/);
 };
 const history = async (app: App) => {
-  await press(app, "Topology");
   await press(app, "History");
+  await press(app, "List");
 };
 const browse = async (app: App) => {
   await app.page.setViewportSize({ width: 1700, height: 900 });
-  await press(app, "Browse Repository");
+  await run(app, "Browse Repository Files");
 };
 const settings = async ({ page }: App) => {
   const mac = await page.evaluate(() => /Mac/.test(navigator.userAgent));
@@ -282,7 +285,7 @@ const table: Record<string, Row> = {
       await app.page.getByText("util.ts").first().click();
     },
   },
-  get_commit_graph: { act: (app) => press(app, "Topology") },
+  get_commit_graph: { act: (app) => press(app, "History") },
   get_undo_info: { quiet: "Undo is not offered" },
   undo_last_operation: {
     act: async (app) => {
@@ -378,7 +381,7 @@ const table: Record<string, Row> = {
     },
     act: async (app) => {
       await run(app, "Resolve Merge Conflicts");
-      await app.page.getByRole("button", { name: /logo\.bin/ }).click();
+      await conflictFile(app, /logo\.bin/);
       await press(app, "Use the version of side");
     },
   },

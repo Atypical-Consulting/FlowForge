@@ -50,7 +50,7 @@ for (const [what, value] of broken)
     await expect(page.getByLabel("Branch: main")).toBeVisible();
     await page.getByText("README.md").first().click();
     await expect(page.getByText("# Changed").first()).toBeVisible();
-    for (const id of ["Staging", "Topology"])
+    for (const id of ["Changes", "History"])
       await page.getByRole("button", { name: id, exact: true }).click();
     await expect(page.getByText("fix: second commit").first()).toBeVisible();
 
@@ -58,7 +58,7 @@ for (const [what, value] of broken)
     await page.keyboard.press(mac ? "Meta+," : "Control+,");
     for (const tab of ["Git", "Integrations", "Review", "Toolbar", "General"])
       await page.getByRole("tab", { name: tab }).click();
-    await page.getByRole("button", { name: "History" }).last().click();
+    await page.getByRole("button", { name: "History: list" }).click();
     await expect
       .poll(() => (app.settings.settings as never)?.["general"])
       .toEqual({ defaultTab: "history" });

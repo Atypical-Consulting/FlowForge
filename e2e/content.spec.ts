@@ -141,7 +141,6 @@ test("says so when a copy is refused", async ({ app, page, repo }) => {
       Promise.reject(new Error("not allowed"));
   });
   await app.open(repo);
-  await page.getByRole("button", { name: "Topology", exact: true }).click();
   await page.getByRole("button", { name: "History", exact: true }).click();
   await page.getByText("fix: second commit").first().click();
   await page.getByTitle("Copy full SHA").click();
