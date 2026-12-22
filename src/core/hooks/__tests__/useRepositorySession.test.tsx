@@ -18,7 +18,7 @@ const show = (repoPath: string) =>
 
 function setup() {
   const queryClient = new QueryClient();
-  renderHook(() => useRepositorySession(), {
+  renderHook(() => useRepositorySession(true), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),

@@ -173,3 +173,25 @@ test("navigation survives closing a repository with a commit message in progress
   await page.keyboard.press("ControlOrMeta+,");
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
 });
+
+test("a repository opens in the default view, every time", async ({
+  app,
+  repo,
+  createRepo,
+  page,
+}) => {
+  const other = createRepo("other");
+  other.commit("feat: other", { "a.txt": "a\n" });
+  app.settings.settings = { general: { defaultTab: "history" } };
+  const history = page.getByRole("button", { name: "History", pressed: true });
+
+  await app.open(repo);
+  await expect(history).toBeVisible();
+
+  app.dialogAnswers.push(other.path);
+  await page.keyboard.press("ControlOrMeta+1");
+  await expect(history).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+o");
+  await expect(page.getByLabel("Repository: other")).toBeVisible();
+  await expect(history).toBeVisible();
+});

@@ -1,16 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { resetAllStores } from "@/framework/stores/registry";
 import { refreshRepositoryState } from "../lib/repositoryRefresh";
+import { showTopologyView } from "../lib/topologyNavigation";
 import { useGitOpsStore } from "../stores/domain/git-ops";
+import { usePreferencesStore } from "../stores/domain/preferences";
 
 /**
  * Start afresh whenever another repository is opened, whoever opened it (repo
  * switcher, clone, worktree, welcome page): the blades, the selection and the
  * cached data all describe the previous one.
  */
-export function useRepositorySession() {
+export function useRepositorySession(settingsLoaded: boolean) {
   const queryClient = useQueryClient();
   const repoPath = useGitOpsStore((s) => s.repoStatus?.repoPath);
   const previousPath = useRef<string>(undefined);
@@ -36,4 +39,20 @@ export function useRepositorySession() {
       console.error("Failed to load the repository:", e);
     });
   }, [repoPath, queryClient]);
+
+  // Show the default view once per opened repository, as soon as both the
+  // settings and the Topology extension are loaded.
+  const hasTopology = useBladeRegistry((s) => s.items.has("topology-graph"));
+  const shownFor = useRef<string>(undefined);
+
+  useEffect(() => {
+    if (!repoPath) shownFor.current = undefined;
+    if (!repoPath || !settingsLoaded || !hasTopology) return;
+    if (shownFor.current === repoPath) return;
+    shownFor.current = repoPath;
+    const { defaultTab } = usePreferencesStore.getState().settingsData.general;
+    const { bladeStack } = getNavigationActor().getSnapshot().context;
+    if (defaultTab === "changes" || bladeStack.length > 1) return;
+    showTopologyView(defaultTab === "history" ? "history" : "graph");
+  }, [repoPath, settingsLoaded, hasTopology]);
 }

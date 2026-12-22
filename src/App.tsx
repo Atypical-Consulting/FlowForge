@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { useSelector } from "@xstate/react";
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import "./core/workflows";
 import "./core/commands";
 import "./core/commands/toolbar-actions";
@@ -32,7 +32,6 @@ import {
   invalidateRepositoryQueries,
   refreshRepositoryState,
 } from "./core/lib/repositoryRefresh";
-import { showTopologyView } from "./core/lib/topologyNavigation";
 import { applyWindowDecorations } from "./core/lib/windowDecorations";
 import { getMergeActor } from "./core/machines/merge";
 import {
@@ -216,7 +215,8 @@ function App() {
   const deactivateAll = useExtensionHost((s) => s.deactivateAll);
   const registerBuiltIn = useExtensionHost((s) => s.registerBuiltIn);
 
-  useRepositorySession();
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  useRepositorySession(settingsLoaded);
 
   // Register global keyboard shortcuts
   useKeyboardShortcuts();
@@ -233,16 +233,13 @@ function App() {
     adoptOpenRepository();
     initTheme();
     initSettings().then(() => {
+      setSettingsLoaded(true);
       const { settingsData: settings } = useSettingsStore.getState();
       // Resolve the title bar preference once settings are hydrated: "auto"
       // keeps the Rust detection, "always"/"never" override it.
       applyWindowDecorations(settings.window.decorations).catch((e) => {
         console.error("Failed to apply window decorations:", e);
       });
-      const defaultTab = settings.general.defaultTab;
-      if (defaultTab === "topology" || defaultTab === "history") {
-        showTopologyView(defaultTab === "history" ? "history" : "graph");
-      }
     });
     initNavigation();
     initMetadata();
