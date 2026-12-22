@@ -247,6 +247,13 @@ pub(crate) fn conflicted_paths(index: &git2::Index) -> Result<Vec<String>, GitEr
     Ok(paths)
 }
 
+/// The author of `commit` for a new commit, which is written in UTF-8.
+fn author_in_utf8(commit: &git2::Commit<'_>) -> git2::Signature<'static> {
+    let author = commit.author();
+    let (name, email) = (decode(author.name_bytes()), decode(author.email_bytes()));
+    git2::Signature::new(&name, &email, &author.when()).unwrap_or_else(|_| author.to_owned())
+}
+
 /// Synchronous core of [`create_commit`], operating on an open repository.
 pub(crate) fn create_commit_in_repo(
     repo: &git2::Repository,
@@ -336,7 +343,7 @@ pub(crate) fn create_commit_in_repo(
         PendingOperation::RebaseStep => Some(repo.revparse_single("REBASE_HEAD")?.peel_to_commit()?),
         _ => None,
     };
-    let picked_author = picked.as_ref().map(|commit| commit.author());
+    let picked_author = picked.as_ref().map(author_in_utf8);
 
     let oid = if commit_needs_git(repo) {
         let options: &[&str] = if amend { &["--amend"] } else { &[] };
@@ -344,7 +351,12 @@ pub(crate) fn create_commit_in_repo(
     } else if amend {
         // Like git, amending changes the committer but keeps the author.
         let head = repo.head()?.peel_to_commit()?;
-        patiently(|| head.amend(Some("HEAD"), None, Some(&sig), None, Some(message), Some(&tree)))?
+        // Not in the encoding that the commit had: everything is UTF-8 now.
+        let encoding = head.message_encoding().ok().flatten().map(|_| "UTF-8");
+        let author = author_in_utf8(&head);
+        patiently(|| {
+            head.amend(Some("HEAD"), Some(&author), Some(&sig), encoding, Some(message), Some(&tree))
+        })?
     } else {
         // Normal commit: HEAD is the first parent (if it exists), followed by
         // every MERGE_HEAD when completing a merge.
@@ -795,6 +807,39 @@ mod tests {
         latin1_commit(&repo, b"caf\xe9\n\ncr\xe8me\n");
         let last = last_commit_message(&repo).unwrap();
         assert_eq!((last.subject.as_str(), last.body.as_deref()), ("caf\u{e9}", Some("cr\u{e8}me")));
+    }
+
+    #[test]
+    fn a_commit_in_another_encoding_is_amended_and_picked_legibly() {
+        use crate::gitflow::test_support::git;
+        let (_dir, repo) = init_repo();
+        write_file(&repo, "a.txt", "a\n");
+        stage_file(&repo, "a.txt");
+        let latin1 = latin1_commit(&repo, b"caf\xe9\n");
+        let shown = || git(&repo, &["log", "-1", "--format=%an|%s"]);
+
+        create_commit_in_repo(&repo, "th\u{e9}", true).unwrap();
+        assert_eq!(shown(), "Ren\u{e9}|th\u{e9}");
+
+        // With libgit2, then with git because of a hook.
+        for hook in [false, true] {
+            repo.reset(repo.find_commit(latin1).unwrap().parent(0).unwrap().as_object(), git2::ResetType::Hard, None)
+                .unwrap();
+            git(&repo, &["cherry-pick", "--no-commit", &latin1.to_string()]);
+            std::fs::write(repo.path().join("CHERRY_PICK_HEAD"), format!("{latin1}\n")).unwrap();
+            if hook {
+                let path = repo.path().join("hooks/pre-commit");
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, "#!/bin/sh\n").unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                }
+            }
+            create_commit_in_repo(&repo, "th\u{e9}", false).unwrap();
+            assert_eq!(shown(), "Ren\u{e9}|th\u{e9}", "hook: {hook}");
+        }
     }
 
     #[test]
