@@ -75,11 +75,22 @@ pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchR
     .await
     .map_err(|e| format!("Clone task failed: {}", e))??;
 
+    let manifest_json = read_cloned_manifest(&temp_path).await;
+    if manifest_json.is_err() {
+        tokio::fs::remove_dir_all(&temp_path).await.ok();
+    }
+
+    Ok(ExtensionFetchResult {
+        manifest_json: manifest_json?,
+        temp_path: temp_path.to_string_lossy().into_owned(),
+    })
+}
+
+/// Read and validate the manifest of a freshly cloned extension.
+async fn read_cloned_manifest(temp_path: &std::path::Path) -> Result<String, String> {
     // Check for manifest file
     let manifest_path = temp_path.join("flowforge.extension.json");
     if !manifest_path.exists() {
-        // Clean up temp dir on failure
-        tokio::fs::remove_dir_all(&temp_path).await.ok();
         return Err("No flowforge.extension.json found in repository root".to_string());
     }
 
@@ -96,10 +107,7 @@ pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchR
     // Reject ids that could escape the extensions directory on install.
     validate_ext_id(&manifest.id)?;
 
-    Ok(ExtensionFetchResult {
-        manifest_json,
-        temp_path: temp_path.to_string_lossy().into_owned(),
-    })
+    Ok(manifest_json)
 }
 
 /// Install an extension from a previously fetched temp path.
@@ -243,6 +251,7 @@ async fn copy_dir_recursive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gitflow::test_support::{commit_file, init_repo};
 
     #[test]
     fn accepts_valid_ids() {
@@ -294,5 +303,33 @@ mod tests {
         validate_ext_id(id).unwrap();
         let target = ext_dir.join(id);
         assert_eq!(target.parent(), Some(ext_dir.as_path()));
+    }
+
+    /// A repository that can be "cloned" from its path.
+    fn extension_repo(manifest: &str) -> (tempfile::TempDir, git2::Repository) {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "flowforge.extension.json", manifest, "feat: extension");
+        (dir, repo)
+    }
+
+    fn clones_of(needle: &str) -> usize {
+        std::fs::read_dir(std::env::temp_dir().join("flowforge-ext-install"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                std::fs::read_to_string(e.path().join("flowforge.extension.json"))
+                    .is_ok_and(|text| text.contains(needle))
+            })
+            .count()
+    }
+
+    #[tokio::test]
+    async fn a_refused_manifest_leaves_no_clone_behind() {
+        let marker = "refused-manifest-7f3a";
+        let (dir, _repo) = extension_repo(&format!(r#"{{"id":"{marker}"}}"#));
+        let url = dir.path().to_string_lossy().into_owned();
+        assert!(extension_fetch_manifest(url).await.is_err());
+        assert_eq!(clones_of(marker), 0);
     }
 }
