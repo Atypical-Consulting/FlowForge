@@ -135,7 +135,10 @@ export function DeleteWorktreeDialog({
               />
               <span className={!canDeleteBranch ? "text-ctp-overlay0" : ""}>
                 Also delete branch "{worktree.branch}"
-                {!canDeleteBranch && " (not fully merged)"}
+                {!canDeleteBranch &&
+                  (branchInfo?.isMerged === false
+                    ? " (not fully merged)"
+                    : " (merge state unknown)")}
               </span>
             </label>
           )}

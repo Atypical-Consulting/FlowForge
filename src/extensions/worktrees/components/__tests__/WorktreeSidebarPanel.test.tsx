@@ -88,4 +88,16 @@ describe("WorktreeSidebarPanel", () => {
     type(screen.getByPlaceholderText("new-branch-name"), "ok");
     expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
   });
+
+  it("does not call a branch unmerged when its merge state is unknown", async () => {
+    mockCommands.listBranches.mockResolvedValue(
+      ok([createBranchInfo({ name: "topic", isHead: false, isMerged: null })]),
+    );
+    await act(() => useGitOpsStore.getState().loadBranches());
+    await renderPanel();
+    await click(screen.getByTitle("Delete worktree"));
+    expect(screen.getByText(/Also delete branch/)).toHaveTextContent(
+      "merge state unknown",
+    );
+  });
 });
