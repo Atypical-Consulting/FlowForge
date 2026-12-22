@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::State;
 
+use crate::git::askpass::Question;
 use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
 use crate::git::cli::{git_available, run_git, run_hook};
@@ -51,6 +52,11 @@ pub enum SyncProgress {
     Resolving {
         current: u32,
         total: u32,
+    },
+    /// To be answered with `answer_question`
+    Question {
+        id: u32,
+        prompt: String,
     },
     Finished {
         operation: String,
@@ -461,7 +467,9 @@ fn sync_with_git(
     let run = SYNC_RUN.load(Ordering::SeqCst);
     let cancelled = || SYNC_RUN.load(Ordering::SeqCst) != run;
     let folder = repo.workdir().unwrap_or(repo.path());
-    let done = transport::run(Some(folder), args, sync_progress(progress), cancelled)
+    let ask = progress.clone();
+    let on_question = move |Question { id, prompt }| ask(SyncProgress::Question { id, prompt });
+    let done = transport::run(Some(folder), args, sync_progress(progress), Some(on_question), cancelled)
         .map_err(GitError::OperationFailed)?;
     if !done.0 && cancelled() {
         return Err(GitError::OperationFailed("Cancelled".to_string()));

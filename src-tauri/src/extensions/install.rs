@@ -105,7 +105,7 @@ pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchR
 
     // Clone the repository (blocking)
     tokio::task::spawn_blocking(move || {
-        clone_into(&url_clone, &path_clone, Channel::new(|_| Ok(())), || false)
+        clone_into(&url_clone, &path_clone, Channel::new(|_| Ok(())), false, || false)
             .map_err(|e| e.to_string())
     })
     .await

@@ -10,6 +10,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::git::askpass::{Question, Questions};
 use crate::git::cli::{end, git_command};
 use crate::git::error::GitError;
 use crate::git::remote::{PROGRESS_INTERVAL, at_most_every};
@@ -90,10 +91,13 @@ pub(crate) fn give_up_on_silence(command: &mut std::process::Command, config: &g
 
 /// Run a git command that may talk to a server, in `folder`. Returns whether it
 /// succeeded, what it wrote to its output, and what it said besides its progress.
+/// `on_question` puts a question of git or ssh on screen, for `answer_question`;
+/// without it, nothing is asked and what needs an answer fails.
 pub(crate) fn run(
     folder: Option<&Path>,
     args: &[&str],
     mut on_progress: impl FnMut(Progress) + Send + 'static,
+    on_question: Option<impl Fn(Question)>,
     cancelled: impl Fn() -> bool,
 ) -> Result<(bool, String, String), String> {
     let config = match folder {
@@ -105,6 +109,7 @@ pub(crate) fn run(
     if let Some(folder) = folder {
         command.current_dir(folder);
     }
+    let mut questions = on_question.and_then(|show| Some((Questions::of(&mut command)?, show)));
     let mut child = command
         .args(args)
         .stdin(Stdio::null())
@@ -157,8 +162,12 @@ pub(crate) fn run(
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
         }
+        if let Some((questions, show)) = &mut questions {
+            questions.poll(show);
+        }
         std::thread::sleep(Duration::from_millis(30));
     };
+    drop(questions);
     // Something left running in the background may keep the pipes open.
     let ended = Instant::now();
     while !(reader.is_finished() && output_reader.is_finished()) && ended.elapsed() < Duration::from_secs(1) {

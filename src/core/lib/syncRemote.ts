@@ -8,6 +8,10 @@ import {
   formatSyncException,
   type SyncOperation,
 } from "../../extensions/sync/lib/syncMessages";
+import {
+  closeQuestion,
+  showQuestion,
+} from "../components/ui/QuestionDialogHost";
 import { useGitOpsStore } from "../stores/domain/git-ops";
 import { trackRepository } from "../stores/domain/git-ops/trackRepository";
 import { usePreferencesStore } from "../stores/domain/preferences";
@@ -80,6 +84,10 @@ function progressChannel(): Channel<SyncProgress> {
   const start = Date.now();
   const channel = new Channel<SyncProgress>();
   channel.onmessage = (progress) => {
+    if (progress.event === "question") {
+      if (running) showQuestion({ ...progress.data, cancel: cancelSync });
+      return;
+    }
     const syncProgress = describeProgress(progress);
     if (running && syncProgress && Date.now() - start > PROGRESS_DELAY)
       useGitOpsStore.setState({ syncProgress });
@@ -132,6 +140,7 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     );
     return false;
   } finally {
+    closeQuestion();
     setRunning(null);
   }
 }

@@ -10,6 +10,10 @@ import {
   commands,
 } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
+import {
+  closeQuestion,
+  showQuestion,
+} from "../../../core/components/ui/QuestionDialogHost";
 import { getErrorMessage } from "../../../core/lib/errors";
 import { pickFolder } from "../../../core/lib/pickFolder";
 import { useGitOpsStore as useCloneStore } from "../../../core/stores/domain/git-ops";
@@ -85,7 +89,9 @@ export function CloneForm({ onCancel }: CloneFormProps) {
 
       const channel = new Channel<CloneProgressType>();
       channel.onmessage = (event) => {
-        updateProgress(event);
+        if (event.event === "question")
+          showQuestion({ ...event.data, cancel: handleCancelClone });
+        else updateProgress(event);
       };
 
       const result = await commands.cloneRepository(
@@ -98,6 +104,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
       }
       return result.data;
     },
+    onSettled: closeQuestion,
     onSuccess: async (clonedPath) => {
       finishClone();
       toast.success(`Cloned to ${clonedPath}`);
