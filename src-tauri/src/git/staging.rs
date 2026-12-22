@@ -214,7 +214,7 @@ fn displayed_hunks(
     staged: bool,
     ids: &[String],
 ) -> Result<Vec<u32>, GitError> {
-    let mut opts = file_diff_options(path);
+    let mut opts = file_diff_options(path)?;
     let diff = if staged {
         repo.diff_tree_to_index(head_tree(repo)?.as_ref(), None, Some(&mut opts))?
     } else {
@@ -246,7 +246,7 @@ fn stage_hunks_in_repo(
             "{path} uses a Git filter (such as Git LFS); stage the whole file instead"
         )));
     }
-    let mut diff_opts = file_diff_options(path);
+    let mut diff_opts = file_diff_options(path)?;
     let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
     text_patch(&diff, path, hunk_indices)?;
 
@@ -271,7 +271,7 @@ fn stage_lines_in_repo(
             "{path} uses a Git filter (such as Git LFS); stage the whole file instead"
         )));
     }
-    let mut diff_opts = file_diff_options(path);
+    let mut diff_opts = file_diff_options(path)?;
     let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
     let patch = text_patch(&diff, path, &[hunk_index])?;
 
@@ -298,7 +298,7 @@ fn keep_staged_changes(
     keep: impl Fn(u32, &git2::DiffLine) -> bool,
 ) -> Result<(), GitError> {
     let head_tree = head_tree(repo)?;
-    let mut diff_opts = file_diff_options(path);
+    let mut diff_opts = file_diff_options(path)?;
     let diff = repo.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut diff_opts))?;
     let patch = text_patch(&diff, path, hunks)?;
 
@@ -335,7 +335,7 @@ fn unstage_hunks_in_repo(
     hunk_indices: &[u32],
 ) -> Result<(), GitError> {
     let head_tree = head_tree(repo)?;
-    let mut diff_opts = file_diff_options(path);
+    let mut diff_opts = file_diff_options(path)?;
     let diff = repo.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut diff_opts))?;
     let total = text_patch(&diff, path, hunk_indices)?.num_hunks() as u32;
 
@@ -861,7 +861,7 @@ mod tests {
         initial_commit(&repo, dir.path());
         create_multi_hunk_changes(dir.path());
         let ids = |staged: bool| {
-            let mut opts = file_diff_options("file.txt");
+            let mut opts = file_diff_options("file.txt").unwrap();
             let diff = if staged {
                 let tree = head_tree(&repo).unwrap();
                 repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut opts)).unwrap()
@@ -900,7 +900,7 @@ mod tests {
 
         // Generate diff to see hunks
         let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec("file.txt");
+        diff_opts.pathspec("file.txt").unwrap();
         let diff = repo
             .diff_index_to_workdir(None, Some(&mut diff_opts))
             .unwrap();
@@ -965,7 +965,7 @@ mod tests {
 
         // Generate diff
         let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec("file.txt");
+        diff_opts.pathspec("file.txt").unwrap();
         let diff = repo
             .diff_index_to_workdir(None, Some(&mut diff_opts))
             .unwrap();
@@ -1002,7 +1002,7 @@ mod tests {
         // Now generate diff HEAD -> index to find hunks
         let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
         let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec("file.txt");
+        diff_opts.pathspec("file.txt").unwrap();
         let diff = repo
             .diff_tree_to_index(Some(&head_tree), None, Some(&mut diff_opts))
             .unwrap();
@@ -1053,7 +1053,7 @@ mod tests {
 
         // Generate diff
         let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec("binary.bin");
+        diff_opts.pathspec("binary.bin").unwrap();
         let diff = repo
             .diff_index_to_workdir(None, Some(&mut diff_opts))
             .unwrap();
@@ -1072,7 +1072,7 @@ mod tests {
 
         // Generate diff with line detail
         let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec("file.txt");
+        diff_opts.pathspec("file.txt").unwrap();
         let diff = repo
             .diff_index_to_workdir(None, Some(&mut diff_opts))
             .unwrap();
@@ -1110,7 +1110,7 @@ mod tests {
         create_multi_hunk_changes(dir.path());
 
         let mut diff_opts = git2::DiffOptions::new();
-        diff_opts.pathspec("file.txt");
+        diff_opts.pathspec("file.txt").unwrap();
         let diff = repo
             .diff_index_to_workdir(None, Some(&mut diff_opts))
             .unwrap();

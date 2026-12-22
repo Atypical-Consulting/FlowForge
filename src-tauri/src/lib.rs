@@ -71,6 +71,7 @@ use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 use window::{get_default_window_decorations, set_window_decorations};
 
 fn command_builder<R: tauri::Runtime>() -> Builder<R> {
+    git::error::refuse_untested_formats();
     Builder::<R>::new()
         // The whole frontend consumes `{ status: "ok" | "error" }` results and
         // a single shape per type (no `_Serialize`/`_Deserialize` split).

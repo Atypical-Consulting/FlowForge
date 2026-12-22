@@ -76,7 +76,7 @@ pub(crate) fn branch_name_for_oid(repo: &git2::Repository, oid: git2::Oid) -> Op
         };
         for (branch, _) in branches.flatten() {
             if branch.get().target() == Some(oid)
-                && let Ok(Some(name)) = branch.name()
+                && let Ok(name) = branch.name()
             {
                 return Some(name.to_string());
             }

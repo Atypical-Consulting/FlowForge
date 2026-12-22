@@ -72,7 +72,7 @@ pub async fn git_init(
 
     let repo_path = tokio::task::spawn_blocking(move || {
         let mut opts = git2::RepositoryInitOptions::new();
-        opts.initial_head(&branch_clone);
+        opts.initial_head(&branch_clone)?;
 
         git2::Repository::init_opts(&path_buf, &opts)
             .map_err(|e| GitError::OperationFailed(format!("Failed to initialize repository: {}", e)))?;

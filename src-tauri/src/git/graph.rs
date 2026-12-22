@@ -83,7 +83,7 @@ fn collect_refs(repo: &git2::Repository) -> Result<Vec<GraphRef>, GitError> {
     let remotes: Vec<String> = repo
         .remotes()?
         .iter()
-        .filter_map(|name| name.ok().flatten().map(str::to_string))
+        .filter_map(|name| name.ok().map(str::to_string))
         .collect();
     let mut refs = Vec::new();
     for reference in repo.references()? {

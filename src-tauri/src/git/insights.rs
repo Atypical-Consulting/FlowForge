@@ -252,9 +252,9 @@ pub async fn get_branch_health(
         for branch_result in repo.branches(None)? {
             let (branch, branch_type) = branch_result?;
 
-            let name = match branch.name()? {
-                Some(n) => n.to_string(),
-                None => continue,
+            // Not UTF-8: leave it out, not the whole list.
+            let Ok(name) = branch.name().map(str::to_string) else {
+                continue;
             };
 
             // Skip HEAD references (e.g., "origin/HEAD")

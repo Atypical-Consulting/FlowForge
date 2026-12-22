@@ -189,7 +189,7 @@ fn write_resolved(
             .map_err(GitError::OperationFailed);
     }
     let mut checkout = git2::build::CheckoutBuilder::new();
-    checkout.force().disable_pathspec_match(true).path(path);
+    checkout.force().disable_pathspec_match(true).path(path)?;
     repo.checkout_index(Some(&mut index), Some(&mut checkout))?;
     index.write()?;
     Ok(())
