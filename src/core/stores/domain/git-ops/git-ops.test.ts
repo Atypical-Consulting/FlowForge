@@ -455,6 +455,27 @@ describe("useGitOpsStore", () => {
     });
   });
 
+  it("a refresh keeps the error of an action that followed a failed load", async () => {
+    const failed = err({ type: "OperationFailed", message: "disk" });
+    const refused = err({ type: "OperationFailed", message: "refused" });
+    const store = useGitOpsStore.getState();
+    mockCommands.listStashes.mockResolvedValueOnce(failed);
+    mockCommands.listTags.mockResolvedValueOnce(failed);
+    await Promise.all([store.loadStashes(), store.loadTags()]);
+    mockCommands.stashApply.mockResolvedValueOnce(refused);
+    mockCommands.deleteTag.mockResolvedValueOnce(refused);
+    await store.applyStash("a");
+    await store.deleteTag("v1");
+    mockCommands.listStashes.mockResolvedValueOnce(ok([]));
+    mockCommands.listTags.mockResolvedValueOnce(ok([]));
+    await Promise.all([store.loadStashes(), store.loadTags()]);
+    const { stashError, tagError } = useGitOpsStore.getState();
+    expect([stashError, tagError]).toEqual([
+      expect.stringContaining("refused"),
+      expect.stringContaining("refused"),
+    ]);
+  });
+
   describe("Clone slice", () => {
     it("startClone sets isCloning", () => {
       useGitOpsStore.getState().startClone();

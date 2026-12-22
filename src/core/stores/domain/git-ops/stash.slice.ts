@@ -1,5 +1,5 @@
 import type { StateCreator } from "zustand";
-import type { StashEntry } from "../../../../bindings";
+import type { GitError, StashEntry } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
@@ -34,6 +34,11 @@ export const createStashSlice: StateCreator<
 > = (set, get) => {
   /** Whether the error is that of a load, and not of what the user did. */
   let isLoadError = false;
+
+  const fail = (error: GitError) => {
+    isLoadError = false;
+    set({ stashError: getErrorMessage(error), stashIsLoading: false });
+  };
 
   /** Run a stash command; one that no longer exists leaves the list. */
   const onStash = async (
@@ -103,8 +108,7 @@ export const createStashSlice: StateCreator<
         await reload();
         return true;
       }
-      if (belongsElsewhere(result.error)) return false;
-      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      if (!belongsElsewhere(result.error)) fail(result.error);
       return false;
     },
 
@@ -120,8 +124,7 @@ export const createStashSlice: StateCreator<
         set({ stashIsLoading: false }, undefined, "gitOps:stash/applyOk");
         return true;
       }
-      if (belongsElsewhere(result.error)) return false;
-      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      if (!belongsElsewhere(result.error)) fail(result.error);
       return false;
     },
 
@@ -137,8 +140,7 @@ export const createStashSlice: StateCreator<
         await reload();
         return true;
       }
-      if (belongsElsewhere(result.error)) return false;
-      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      if (!belongsElsewhere(result.error)) fail(result.error);
       return false;
     },
 
@@ -154,8 +156,7 @@ export const createStashSlice: StateCreator<
         await reload();
         return true;
       }
-      if (belongsElsewhere(result.error)) return false;
-      set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
+      if (!belongsElsewhere(result.error)) fail(result.error);
       return false;
     },
 
