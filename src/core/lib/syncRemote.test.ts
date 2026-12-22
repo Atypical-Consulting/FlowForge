@@ -1,0 +1,73 @@
+import { useToastStore } from "@/framework/stores/toast";
+import { gitHookBus } from "../services/gitHookBus";
+import { usePreferencesStore } from "../stores/domain/preferences";
+import { ok } from "../test-utils/mocks/tauri-commands";
+import { getSyncRemote, runSync } from "./syncRemote";
+
+const mocks = vi.hoisted(() => ({
+  getRemotes: vi.fn(),
+  pushToRemote: vi.fn(),
+  pullFromRemote: vi.fn(),
+  fetchFromRemote: vi.fn(),
+}));
+vi.mock("../../bindings", () => ({ commands: mocks }));
+vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
+
+function configure(defaultRemote: string, ...remotes: string[]) {
+  const { settingsData } = usePreferencesStore.getState();
+  usePreferencesStore.setState({
+    settingsData: {
+      ...settingsData,
+      git: { ...settingsData.git, defaultRemote },
+    },
+  });
+  mocks.getRemotes.mockResolvedValue(
+    ok(remotes.map((name) => ({ name, url: "" }))),
+  );
+}
+
+const pushed = {
+  success: true,
+  message: "",
+  branch: "main",
+  remote: "github",
+  commitsTransferred: 1,
+};
+
+it.each([
+  ["fork", ["origin", "fork"], "fork"],
+  ["fork", ["github", "origin"], "origin"],
+  ["origin", ["github"], "github"],
+  ["", ["a", "origin"], "origin"],
+  ["origin", [], "origin"],
+])(
+  "with the setting %j and the remotes %j uses %s",
+  async (setting, remotes, expected) => {
+    configure(setting, ...remotes);
+    expect(await getSyncRemote()).toBe(expected);
+  },
+);
+
+it("runs one sync at a time and tells the panels when it is done", async () => {
+  configure("origin", "github");
+  let finish!: (result: unknown) => void;
+  mocks.pushToRemote.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const onPush = vi.fn();
+  const unsubscribe = gitHookBus.onDid("push", onPush, "test");
+
+  const push = runSync("push");
+  await vi.waitFor(() => expect(mocks.pushToRemote).toHaveBeenCalled());
+  expect(mocks.pushToRemote.mock.calls[0][0]).toBe("github");
+  expect(await runSync("pull")).toBe(false);
+  expect(mocks.pullFromRemote).not.toHaveBeenCalled();
+  expect(useToastStore.getState().toasts.at(-1)?.message).toContain("push");
+
+  finish(ok(pushed));
+  expect(await push).toBe(true);
+  await vi.waitFor(() => expect(onPush).toHaveBeenCalled());
+  unsubscribe();
+});

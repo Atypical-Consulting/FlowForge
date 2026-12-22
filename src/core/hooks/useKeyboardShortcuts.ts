@@ -1,5 +1,4 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Channel } from "@tauri-apps/api/core";
 import { useHotkeys } from "react-hotkeys-hook";
 import { executeCommand } from "@/framework/command-palette/commandRegistry";
 import { usePaletteStore as useCommandPaletteStore } from "@/framework/command-palette/paletteStore";
@@ -7,24 +6,15 @@ import { openBlade } from "@/framework/layout/bladeOpener";
 import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { toast } from "@/framework/stores/toast";
-import { commands, type SyncProgress } from "../../bindings";
-import {
-  describeSyncResult,
-  formatSyncException,
-} from "../../extensions/sync/lib/syncMessages";
+import { commands } from "../../bindings";
 import { getErrorMessage } from "../lib/errors";
+import { runSync } from "../lib/syncRemote";
 import { showTopologyView } from "../lib/topologyNavigation";
 import {
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useTopologyStore,
 } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
-
-/** The "Default remote" setting. */
-export function getDefaultRemote(): string {
-  const { settingsData } = usePreferencesStore.getState();
-  return settingsData.git.defaultRemote.trim() || "origin";
-}
 
 const ASCII = /^[ -~]$/;
 
@@ -63,6 +53,8 @@ function useShortcut(
     // The default delimiter would split "mod+," in two.
     delimiter: "|",
     ignoreEventWhen: (e) =>
+      // Holding a combination down is one request, not many.
+      (hasModifier && e.repeat) ||
       (/^[a-z]$/.test(key) &&
         ASCII.test(e.key) &&
         e.key.toLowerCase() !== key) ||
@@ -117,80 +109,6 @@ export function useKeyboardShortcuts() {
     },
   });
 
-  // Push mutation
-  const pushMutation = useMutation({
-    mutationFn: () => {
-      const channel = new Channel<SyncProgress>();
-      return commands.pushToRemote(getDefaultRemote(), channel);
-    },
-    onSuccess: (result) => {
-      const outcome = describeSyncResult("push", result, getDefaultRemote());
-      if (!outcome.ok) {
-        toast.error(outcome.message);
-        return;
-      }
-      toast.success(outcome.message);
-      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-    },
-    onError: (error) => {
-      toast.error(formatSyncException("push", error), {
-        label: "Retry",
-        onClick: () => pushMutation.mutate(),
-      });
-    },
-  });
-
-  // Pull mutation
-  const pullMutation = useMutation({
-    mutationFn: () => {
-      const channel = new Channel<SyncProgress>();
-      return commands.pullFromRemote(getDefaultRemote(), channel);
-    },
-    onSuccess: (result) => {
-      const outcome = describeSyncResult("pull", result, getDefaultRemote());
-      if (!outcome.ok) {
-        toast.error(outcome.message);
-        return;
-      }
-      toast.success(outcome.message);
-      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
-    },
-    onError: (error) => {
-      toast.error(formatSyncException("pull", error), {
-        label: "Retry",
-        onClick: () => pullMutation.mutate(),
-      });
-    },
-  });
-
-  // Fetch mutation
-  const fetchMutation = useMutation({
-    mutationFn: () => {
-      const channel = new Channel<SyncProgress>();
-      return commands.fetchFromRemote(getDefaultRemote(), channel);
-    },
-    onSuccess: (result) => {
-      const outcome = describeSyncResult("fetch", result, getDefaultRemote());
-      if (!outcome.ok) {
-        toast.error(outcome.message);
-        return;
-      }
-      toast.success(outcome.message);
-      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-    },
-    onError: (error) => {
-      toast.error(formatSyncException("fetch", error), {
-        label: "Retry",
-        onClick: () => fetchMutation.mutate(),
-      });
-    },
-  });
-
-  // One sync at a time: holding the keys down repeats the shortcut.
-  const isSyncing =
-    pushMutation.isPending || pullMutation.isPending || fetchMutation.isPending;
-
   // Open repo shortcut - dispatches custom event
   useShortcut("mod+o", () => {
     document.dispatchEvent(new CustomEvent("open-repository-dialog"));
@@ -216,8 +134,8 @@ export function useKeyboardShortcuts() {
   useShortcut(
     "mod+shift+u",
     () => {
-      if (status && !isSyncing) {
-        pushMutation.mutate();
+      if (status) {
+        void runSync("push");
       }
     },
     { enabled: !!status },
@@ -227,8 +145,8 @@ export function useKeyboardShortcuts() {
   useShortcut(
     "mod+shift+l",
     () => {
-      if (status && !isSyncing) {
-        pullMutation.mutate();
+      if (status) {
+        void runSync("pull");
       }
     },
     { enabled: !!status },
@@ -238,8 +156,8 @@ export function useKeyboardShortcuts() {
   useShortcut(
     "mod+shift+f",
     () => {
-      if (status && !isSyncing) {
-        fetchMutation.mutate();
+      if (status) {
+        void runSync("fetch");
       }
     },
     { enabled: !!status },
@@ -374,14 +292,6 @@ export function useKeyboardShortcuts() {
     },
     { enabled: !!status },
   );
-
-  // Return loading states for UI feedback
-  return {
-    isStaging: stageAllMutation.isPending,
-    isPushing: pushMutation.isPending,
-    isPulling: pullMutation.isPending,
-    isFetching: fetchMutation.isPending,
-  };
 }
 
 // Re-export from framework for backward compatibility
