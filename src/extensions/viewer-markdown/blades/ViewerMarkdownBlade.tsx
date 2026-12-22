@@ -4,13 +4,19 @@ import { BladeContentEmpty } from "../../../core/blades/_shared/BladeContentEmpt
 import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
 import { BladeContentLoading } from "../../../core/blades/_shared/BladeContentLoading";
 import { MarkdownRenderer } from "../../../core/components/markdown/MarkdownRenderer";
+import { scrollToHeading } from "../../../core/components/markdown/scrollToHeading";
 import { useRepoFile } from "../../../core/hooks/useRepoFile";
 
 interface ViewerMarkdownBladeProps {
   filePath: string;
+  /** Heading to show first, from a link such as `guide.md#setup`. */
+  anchor?: string;
 }
 
-export function ViewerMarkdownBlade({ filePath }: ViewerMarkdownBladeProps) {
+export function ViewerMarkdownBlade({
+  filePath,
+  anchor,
+}: ViewerMarkdownBladeProps) {
   const { data, isLoading, error, refetch } = useRepoFile(filePath);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -19,7 +25,8 @@ export function ViewerMarkdownBlade({ filePath }: ViewerMarkdownBladeProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: isLoading is the trigger, the container only exists after it
   useEffect(() => {
     containerRef.current?.focus();
-  }, [isLoading]);
+    if (anchor) scrollToHeading(containerRef.current, anchor);
+  }, [isLoading, filePath, anchor]);
 
   if (isLoading) {
     return <BladeContentLoading />;

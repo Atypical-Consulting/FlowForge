@@ -145,3 +145,17 @@ test("says so when a copy is refused", async ({ app, page, repo }) => {
   await page.getByTitle("Copy full SHA").click();
   await expect(page.getByText(/Could not copy.*not allowed/)).toBeVisible();
 });
+
+test("a link to a heading of another document opens there", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.commit("docs", {
+    "guide.md": `# Guide\n\n${"text\n\n".repeat(200)}## The end\n`,
+    "README.md": "[jump](guide.md#the-end)\n",
+  });
+  await browseTo({ app, page }, repo, "README.md");
+  await page.getByRole("link", { name: "jump" }).click();
+  await expect(page.getByRole("heading", { name: "The end" })).toBeInViewport();
+});
