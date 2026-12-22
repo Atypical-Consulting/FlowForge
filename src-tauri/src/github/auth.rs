@@ -145,17 +145,10 @@ pub async fn github_poll_auth(
     if let Some(access_token) = &data.access_token {
         // Fetch user info to return username/avatar. Before storing the token:
         // a failure is reported as a failed sign-in and must not leave one behind.
-        let user = token::fetch_github_user(&client, access_token).await?;
+        let (user, _) = token::fetch_github_user(&client, access_token).await?;
         token::store_token(access_token).await?;
 
-        // GitHub returns scopes as comma-separated, not space-separated
-        let scopes = data
-            .scope
-            .unwrap_or_default()
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
+        let scopes = token::parse_scopes(&data.scope.unwrap_or_default());
 
         return Ok(AuthResult {
             authenticated: true,
