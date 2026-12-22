@@ -68,6 +68,7 @@ describe("CloneForm", () => {
     [" https://example.test/team/app/ ", "https://example.test/team/app"],
     ["ssh://git@example.test:22/team/app.git", null],
     ["deploy@example.test:team/app.git", null],
+    ["work:team/app.git", null], // a Host of ~/.ssh/config
     ["/srv/git/app.git", null],
   ])("accepts the address %s", async (typed, sent) => {
     mockCommands.cloneRepository.mockReturnValue(new Promise(() => {}));
@@ -87,8 +88,14 @@ describe("CloneForm", () => {
 
   it("rejects what cannot be a repository address", async () => {
     render(<CloneForm />);
-    typeUrl("not/an address");
-    expect(screen.getByRole("button", { name: "Clone" })).toBeDisabled();
+    for (const address of [
+      "not/an address",
+      "ftp://example.test/app",
+      "https:/example.test/app",
+    ]) {
+      typeUrl(address);
+      expect(screen.getByRole("button", { name: "Clone" })).toBeDisabled();
+    }
   });
 
   it("cancels a running clone and goes back to the form", async () => {
