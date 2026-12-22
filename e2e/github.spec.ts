@@ -236,3 +236,19 @@ test("names the remote selector", async ({ app, page: ui, repo }) => {
   await run(app, "Create Pull Request");
   await expect(ui.getByLabel("Base branch")).toBeVisible();
 });
+
+test("notices a GitHub remote added while the repository is open", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
+  repo.git("remote", "add", "mirror", "https://github.com/m/r.git");
+  // Back from the terminal
+  await ui.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await run(app, "View Pull Requests");
+  await expect(ui.getByLabel("Repository", { exact: true })).toContainText(
+    "m/r",
+  );
+});
