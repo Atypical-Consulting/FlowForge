@@ -41,6 +41,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "conflict-resolution",
+    icon: AlertTriangle,
     // Not the file it was opened for: the list switches files in place.
     title: "Resolve Conflicts",
     component: ConflictResolutionBlade,
@@ -54,7 +55,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     label: "Merge Conflicts",
     icon: AlertTriangle,
     group: "git-actions",
-    priority: 40,
+    priority: 100,
+    commandId: "ext:conflict-resolution:open-conflict-resolution",
     when: () => {
       const count = useConflictStore.getState().conflictCount();
       return count > 0;

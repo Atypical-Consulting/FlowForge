@@ -5,6 +5,7 @@ import { usePaletteStore as useCommandPaletteStore } from "@/framework/command-p
 import { openBlade } from "@/framework/layout/bladeOpener";
 import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { focusAdjacentBlade } from "@/framework/layout/useBladeFocus";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
 import { getErrorMessage } from "../lib/errors";
@@ -43,7 +44,7 @@ function useShortcut(
   const hasModifier = keys.startsWith("mod+");
   useHotkeys(keys, handler, {
     enabled,
-    preventDefault: hasModifier,
+    preventDefault: keys.includes("+"),
     // Bare keys belong to the focused field; combinations never type anything.
     // The library also counts a menu item as one: after a menu is closed the
     // focus is back on the menu bar, where only an open menu needs the keys.
@@ -88,6 +89,7 @@ function useShortcut(
  * - Cmd/Ctrl+Shift+N: New branch
  * - Escape: Exit focus mode (if active), else pop blade
  * - Backspace: Pop blade (navigate back)
+ * - Alt+Left / Alt+Right: Move the focus to the previous / next blade
  */
 export function useKeyboardShortcuts() {
   const queryClient = useQueryClient();
@@ -201,6 +203,10 @@ export function useKeyboardShortcuts() {
   useShortcut("backspace", () => {
     getNavigationActor().send({ type: "POP_BLADE" });
   });
+
+  // Move between the blades on screen and their collapsed strips
+  useShortcut("alt+left", () => focusAdjacentBlade(-1));
+  useShortcut("alt+right", () => focusAdjacentBlade(1));
 
   // New Repository shortcut
   useShortcut("mod+n", () => {

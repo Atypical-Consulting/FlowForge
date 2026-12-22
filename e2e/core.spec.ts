@@ -44,7 +44,7 @@ test("the whole overflow menu can be reached in a low window", async ({
   repo,
   page,
 }) => {
-  await page.setViewportSize({ width: 900, height: 600 });
+  await page.setViewportSize({ width: 560, height: 300 });
   await app.open(repo);
   await page.getByRole("button", { name: "More actions" }).click();
   await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 });

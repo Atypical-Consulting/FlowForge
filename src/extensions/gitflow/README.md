@@ -47,9 +47,7 @@ gitflow/
 
 ## Toolbar Actions
 
-| ID | Label | Group | Priority |
-|----|-------|-------|----------|
-| `gitflow-guide` | Gitflow Guide | views | 50 |
+This extension does not contribute any toolbar actions.
 
 ## Sidebar Panels
 

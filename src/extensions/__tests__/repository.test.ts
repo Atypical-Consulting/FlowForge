@@ -1,5 +1,5 @@
+import { getCommandById } from "@/framework/command-palette/commandRegistry";
 import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
-import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { useGitOpsStore } from "../../core/stores/domain/git-ops";
 
@@ -26,16 +26,15 @@ describe("repository extension, with a repository open", () => {
 
   afterEach(() => api.cleanup());
 
-  it("refreshes the status and header from the Refresh All button", async () => {
+  it("refreshes the status and header from the Refresh All command", async () => {
     mockCommands.getRepositoryStatus.mockResolvedValue({
       status: "ok",
       data: { repoPath: "/a", branchName: "moved" },
     });
-    await useToolbarRegistry
-      .getState()
-      .get("ext:repository:refresh-all")
-      ?.execute();
+    getCommandById("ext:repository:refresh-all")?.action();
 
-    expect(useGitOpsStore.getState().repoStatus?.branchName).toBe("moved");
+    await vi.waitFor(() =>
+      expect(useGitOpsStore.getState().repoStatus?.branchName).toBe("moved"),
+    );
   });
 });

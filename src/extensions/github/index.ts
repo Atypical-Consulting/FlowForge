@@ -76,6 +76,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Register blades
   api.registerBlade({
     type: "sign-in",
+    icon: GithubIcon,
     title: "GitHub Sign In",
     component: GitHubAuthBlade!,
     singleton: true,
@@ -85,6 +86,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "account",
+    icon: GithubIcon,
     title: "GitHub Account",
     component: GitHubAccountBlade!,
     singleton: true,
@@ -94,6 +96,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "pull-requests",
+    icon: GitPullRequest,
     title: "Pull Requests",
     component: PullRequestListBlade!,
     singleton: true,
@@ -103,6 +106,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "pull-request",
+    icon: GitPullRequest,
     title: "Pull Request",
     component: PullRequestDetailBlade!,
     singleton: false,
@@ -112,6 +116,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "issues",
+    icon: CircleDot,
     title: "Issues",
     component: IssueListBlade!,
     singleton: true,
@@ -121,6 +126,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "issue",
+    icon: CircleDot,
     title: "Issue",
     component: IssueDetailBlade!,
     singleton: false,
@@ -130,6 +136,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "create-pr",
+    icon: GitPullRequestCreate,
     title: "Create Pull Request",
     component: CreatePullRequestBlade!,
     singleton: true,
@@ -145,6 +152,15 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: GithubIcon,
     action: () => openBlade("ext:github:sign-in", {}),
     enabled: () => !useGitHubStore.getState().isAuthenticated,
+  });
+
+  api.registerCommand({
+    id: "account",
+    title: "GitHub Account",
+    category: "GitHub",
+    icon: GithubIcon,
+    action: () => openBlade("ext:github:account", {}),
+    enabled: () => useGitHubStore.getState().isAuthenticated,
   });
 
   api.registerCommand({
@@ -228,71 +244,6 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     when: () => true,
     renderCustom: (_action, tabIndex) =>
       createElement(GitHubStatusButton!, { tabIndex }),
-  });
-
-  api.contributeToolbar({
-    id: "open-pull-requests",
-    label: "Pull Requests",
-    icon: GitPullRequest,
-    group: "views",
-    priority: 50,
-    when: () => {
-      const { isAuthenticated, detectedRemotes } = useGitHubStore.getState();
-      return isAuthenticated && detectedRemotes.length > 0;
-    },
-    execute: () => {
-      const remote = getSelectedRemote();
-      if (remote)
-        openBlade("ext:github:pull-requests", {
-          owner: remote.owner,
-          repo: remote.repo,
-        });
-    },
-  });
-
-  api.contributeToolbar({
-    id: "open-issues",
-    label: "Issues",
-    icon: CircleDot,
-    group: "views",
-    priority: 45,
-    when: () => {
-      const { isAuthenticated, detectedRemotes } = useGitHubStore.getState();
-      return isAuthenticated && detectedRemotes.length > 0;
-    },
-    execute: () => {
-      const remote = getSelectedRemote();
-      if (remote)
-        openBlade("ext:github:issues", {
-          owner: remote.owner,
-          repo: remote.repo,
-        });
-    },
-  });
-
-  api.contributeToolbar({
-    id: "create-pr",
-    label: "Create Pull Request",
-    icon: GitPullRequestCreate,
-    group: "views",
-    priority: 55,
-    when: () => {
-      const { isAuthenticated, detectedRemotes } = useGitHubStore.getState();
-      const repo = useRepositoryStore.getState();
-      return (
-        isAuthenticated &&
-        detectedRemotes.length > 0 &&
-        !!repo.repoStatus?.branchName
-      );
-    },
-    execute: () => {
-      const remote = getSelectedRemote();
-      if (remote)
-        openBlade("ext:github:create-pr", {
-          owner: remote.owner,
-          repo: remote.repo,
-        });
-    },
   });
 
   // Restore session from keychain on startup

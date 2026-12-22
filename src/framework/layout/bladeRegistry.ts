@@ -1,3 +1,4 @@
+import type { LucideIcon } from "lucide-react";
 import type { ComponentType, LazyExoticComponent, ReactNode } from "react";
 import { createRegistry } from "../stores/createRegistry";
 
@@ -8,6 +9,8 @@ export interface BladeRenderContext {
 export interface BladeRegistration<TProps = Record<string, never>> {
   type: string;
   defaultTitle: string | ((props: TProps) => string);
+  /** Shown in the blade header and on its strip once collapsed. */
+  icon?: LucideIcon;
   component: ComponentType<TProps> | LazyExoticComponent<ComponentType<TProps>>;
   lazy?: boolean;
   wrapInPanel?: boolean;

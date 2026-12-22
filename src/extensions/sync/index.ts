@@ -30,6 +30,30 @@ async function sync(operation: SyncOperation): Promise<void> {
   useToolbarRegistry.getState().refreshVisibility();
 }
 
+const canUndo = () =>
+  isRepositoryOpen() && !!useRepositoryStore.getState().undoInfo?.canUndo;
+
+/** Take back the last Git operation, once confirmed. */
+async function undoLast(): Promise<void> {
+  const { undoInfo, performUndo } = useRepositoryStore.getState();
+  if (!undoInfo?.canUndo) return;
+
+  const confirmed = await confirm({
+    title: "Undo",
+    description: `Are you sure you want to undo?\n\n${undoInfo.description}`,
+    confirmLabel: "Undo",
+  });
+
+  if (confirmed) {
+    const success = await performUndo();
+    if (success) {
+      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
+      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
+      queryClient.invalidateQueries({ queryKey: ["repositoryStatus"] });
+    }
+  }
+}
+
 export async function onActivate(api: ExtensionAPI): Promise<void> {
   // ── Commands ──────────────────────────────────────────────
 
@@ -101,6 +125,16 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     enabled: whenRepoOpen,
   });
 
+  api.registerCommand({
+    id: "undo",
+    title: "Undo Last Git Operation",
+    description: "Take back the last commit, merge, checkout...",
+    category: "Repository",
+    icon: Undo2,
+    action: undoLast,
+    enabled: canUndo,
+  });
+
   // ── Toolbar Actions ───────────────────────────────────────
 
   api.contributeToolbar({
@@ -145,28 +179,10 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: Undo2,
     group: "git-actions",
     priority: 80,
-    when: () =>
-      isRepositoryOpen() && !!useRepositoryStore.getState().undoInfo?.canUndo,
+    commandId: "ext:sync:undo",
+    when: canUndo,
     isLoading: () => useRepositoryStore.getState().undoIsUndoing,
-    execute: async () => {
-      const { undoInfo, performUndo } = useRepositoryStore.getState();
-      if (!undoInfo?.canUndo) return;
-
-      const confirmed = await confirm({
-        title: "Undo",
-        description: `Are you sure you want to undo?\n\n${undoInfo.description}`,
-        confirmLabel: "Undo",
-      });
-
-      if (confirmed) {
-        const success = await performUndo();
-        if (success) {
-          queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-          queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
-          queryClient.invalidateQueries({ queryKey: ["repositoryStatus"] });
-        }
-      }
-    },
+    execute: undoLast,
   });
 }
 

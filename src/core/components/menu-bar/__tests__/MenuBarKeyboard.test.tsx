@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerCommand } from "@/framework/command-palette/commandRegistry";
 import { fireEvent, render, screen, waitFor } from "../../../test-utils";
 import { MenuBar } from "../MenuBar";
@@ -16,6 +16,15 @@ async function expectMenuClosed() {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument(),
   );
 }
+
+beforeEach(() => {
+  registerCommand({
+    id: "open-settings",
+    title: "Open Settings",
+    category: "Settings",
+    action: () => {},
+  });
+});
 
 describe("MenuBar open/close state", () => {
   it("shows the trigger as open while its dropdown is open", () => {

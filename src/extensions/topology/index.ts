@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { History, Network } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { showTopologyView } from "../../core/lib/topologyNavigation";
@@ -14,7 +15,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "topology-graph",
-    title: "Topology",
+    icon: History,
+    title: "History",
     component: TopologyRootBlade,
     singleton: true,
     lazy: true,
@@ -23,7 +25,21 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     coreOverride: true,
   });
 
-  // 2. File watcher: auto-refresh topology when repository files change externally
+  // 2. The graph; the core "Show History" command shows the list
+  api.registerCommand({
+    id: "show-graph",
+    title: "Show Commit Graph",
+    description: "Show the history as a graph of its branches",
+    category: "Navigation",
+    icon: Network,
+    keywords: ["topology", "history", "commits"],
+    action: () => {
+      showTopologyView("graph");
+    },
+    enabled: () => !!useGitOpsStore.getState().repoStatus,
+  });
+
+  // 3. File watcher: auto-refresh topology when repository files change externally
   const unlisten = await listen<{ paths: string[] }>(
     "repository-changed",
     () => {

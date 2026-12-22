@@ -1,11 +1,24 @@
-import { Download, Play, Trash2 } from "lucide-react";
+import { Archive, Download, Play, Trash2 } from "lucide-react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
+import { isRepositoryOpen } from "../../core/stores/domain/git-ops";
 
 export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Stash components are used directly by RepositoryView sidebar.
   // The row supplies its own apply/pop/drop callbacks through
   // `ctx.actions`, so these items reuse the exact handlers (and the drop
   // confirmation) that the hover buttons already go through.
+
+  api.registerCommand({
+    id: "save",
+    title: "Save Stash",
+    description: "Set the uncommitted changes aside",
+    category: "Stash",
+    icon: Archive,
+    action: () => {
+      document.dispatchEvent(new CustomEvent("save-stash-dialog"));
+    },
+    enabled: isRepositoryOpen,
+  });
 
   api.contributeContextMenu({
     id: "apply",

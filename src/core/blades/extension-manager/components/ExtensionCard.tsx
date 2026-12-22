@@ -1,6 +1,7 @@
 import { ChevronRight, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { ExtensionInfo } from "@/framework/extension-system/types";
+import { useOpenChildProps } from "@/framework/layout/bladeContext";
 import { Button } from "../../../components/ui/button";
 import { PermissionBadge } from "../../../components/ui/PermissionBadge";
 import { ToggleSwitch } from "../../../components/ui/ToggleSwitch";
@@ -16,6 +17,8 @@ interface ExtensionCardProps {
 export function ExtensionCard({ extension, onUninstall }: ExtensionCardProps) {
   const [isToggling, setIsToggling] = useState(false);
   const { openBlade } = useBladeNavigation();
+  const isOpen =
+    useOpenChildProps("extension-detail")?.extensionId === extension.id;
 
   const isActive = extension.status === "active";
   const isBuiltIn = extension.builtIn === true;
@@ -47,6 +50,7 @@ export function ExtensionCard({ extension, onUninstall }: ExtensionCardProps) {
     <div
       role="button"
       tabIndex={0}
+      aria-current={isOpen || undefined}
       onClick={handleOpenDetail}
       onKeyDown={(e) => {
         // The switch and the uninstall button inside answer their own keys.
@@ -61,6 +65,7 @@ export function ExtensionCard({ extension, onUninstall }: ExtensionCardProps) {
         isError
           ? "border-ctp-red/30 bg-ctp-red/5 hover:bg-ctp-red/10"
           : "border-ctp-surface1 bg-ctp-surface0 hover:bg-ctp-surface0/80",
+        isOpen && "border-ctp-blue",
       )}
     >
       <div className="flex items-start justify-between gap-3">

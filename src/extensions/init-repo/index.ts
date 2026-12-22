@@ -14,6 +14,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "init-repo",
+    icon: FolderGit2,
     title: "Initialize Repository",
     component: InitRepoBlade,
     singleton: true,

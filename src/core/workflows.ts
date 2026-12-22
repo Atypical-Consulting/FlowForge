@@ -5,7 +5,7 @@ import "./stores/bladeTypes";
 
 registerWorkflow({
   id: "staging",
-  label: "Staging",
+  label: "Changes",
   rootBlade: {
     type: "staging-changes",
     title: "Changes",
@@ -15,10 +15,10 @@ registerWorkflow({
 
 registerWorkflow({
   id: "topology",
-  label: "Topology",
+  label: "History",
   rootBlade: {
     type: "topology-graph",
-    title: "Topology",
+    title: "History",
     props: {} as Record<string, never>,
   },
   fallbackBlade: {

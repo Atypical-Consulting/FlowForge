@@ -20,7 +20,7 @@ registerCommand({
 registerCommand({
   id: "show-changes",
   title: "Show Changes",
-  description: "Switch to the staging (changes) view",
+  description: "See, stage and compare the uncommitted changes",
   category: "Navigation",
   shortcut: "mod+1",
   icon: FileText,
@@ -33,8 +33,7 @@ registerCommand({
 registerCommand({
   id: "show-history",
   title: "Show History",
-  description:
-    "Switch to the topology view on its History tab (Ctrl/Cmd+2; Ctrl/Cmd+1 shows Changes)",
+  description: "Show the commits as a list",
   category: "Navigation",
   shortcut: "mod+2",
   icon: History,

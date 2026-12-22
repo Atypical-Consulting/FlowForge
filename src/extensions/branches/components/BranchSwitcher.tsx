@@ -186,7 +186,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
         onClick={toggleBranchDropdown}
         onKeyDown={handleKeyDown}
         className={cn(
-          "group flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors",
+          "group flex max-w-full items-center gap-2 px-2 py-1.5 rounded-md transition-colors",
           "hover:bg-ctp-surface0",
           isOpen && "bg-ctp-surface0",
         )}
@@ -206,9 +206,8 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
         )}
         <ChevronDown
           className={cn(
-            "w-3.5 h-3.5 shrink-0 text-ctp-overlay0 transition-all",
-            "opacity-0 group-hover:opacity-100",
-            isOpen && "opacity-100 rotate-180",
+            "w-3.5 h-3.5 shrink-0 text-ctp-subtext0 transition-transform",
+            isOpen && "rotate-180",
           )}
         />
       </button>

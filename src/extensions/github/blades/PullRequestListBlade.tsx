@@ -10,6 +10,7 @@
 import { GitPullRequest } from "lucide-react";
 import { useState } from "react";
 import { Virtuoso } from "react-virtuoso";
+import { useOpenChildProps } from "@/framework/layout/bladeContext";
 import { BladeContentEmpty } from "../../../core/blades/_shared/BladeContentEmpty";
 import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
 import { BladeContentLoading } from "../../../core/blades/_shared/BladeContentLoading";
@@ -127,6 +128,7 @@ function PullRequestList({
   state,
   onSelect,
 }: PullRequestListInnerProps) {
+  const openNumber = useOpenChildProps("ext:github:pull-request")?.number;
   const query = usePullRequestList(owner, repo, state);
   const prs = query.data?.pages.flatMap((p) => p.items) ?? [];
 
@@ -168,8 +170,9 @@ function PullRequestList({
       itemContent={(_index, pr) => (
         <button
           type="button"
+          aria-current={openNumber === pr.number || undefined}
           onClick={() => onSelect(pr)}
-          className="w-full text-left px-3 py-2.5 border-b border-ctp-surface0 hover:bg-ctp-surface0/50 transition-colors"
+          className="w-full text-left px-3 py-2.5 border-b border-ctp-surface0 hover:bg-ctp-surface0/50 aria-[current]:bg-ctp-blue/20 transition-colors"
         >
           <div className="flex items-start gap-2">
             <div className="pt-0.5 shrink-0">

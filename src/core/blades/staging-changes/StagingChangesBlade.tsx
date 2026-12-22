@@ -1,5 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FocusEvent, useCallback, useMemo, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useBlade } from "@/framework/layout/bladeContext";
 import { commands } from "../../../bindings";
 import { SplitPaneLayout } from "../../components/layout";
 import { useBladeNavigation } from "../../hooks/useBladeNavigation";
@@ -12,6 +20,7 @@ import { listedFiles } from "./utils/listedFiles";
 
 export function StagingChangesBlade() {
   const { openStagingDiff } = useBladeNavigation();
+  const child = useBlade()?.child;
   const { stageFiles, unstageFiles } = useStagingActions();
   const {
     stagingSelectedFile: selectedFile,
@@ -72,6 +81,15 @@ export function StagingChangesBlade() {
     }
   }, [selectedFile, selectedSection, openStagingDiff]);
 
+  // With a diff open in the next blade, that blade follows the selection.
+  const isDiffOpen =
+    child?.type === "diff" &&
+    (child.props as { source?: { mode?: string } }).source?.mode === "staging";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of selection moves the diff, not a diff opened by other means
+  useEffect(() => {
+    if (isDiffOpen) handleExpand();
+  }, [selectedFile?.path, selectedSection]);
+
   const handleToggleStage = () => {
     if (!selectedFile) return;
     if (selectedSection === "staged") unstageFiles([selectedFile]);
@@ -119,16 +137,19 @@ export function StagingChangesBlade() {
         </div>
       }
       detail={
-        <div role="region" aria-label="Diff preview" className="h-full">
-          <StagingDiffPreview
-            file={selectedFile}
-            section={selectedSection}
-            onExpand={handleExpand}
-            onNavigateFile={handleNavigateFile}
-            hasPrev={hasPrev}
-            hasNext={hasNext}
-          />
-        </div>
+        // The blade opened from this one takes the place of the preview.
+        child ? null : (
+          <div role="region" aria-label="Diff preview" className="h-full">
+            <StagingDiffPreview
+              file={selectedFile}
+              section={selectedSection}
+              onExpand={handleExpand}
+              onNavigateFile={handleNavigateFile}
+              hasPrev={hasPrev}
+              hasNext={hasNext}
+            />
+          </div>
+        )
       }
     />
   );

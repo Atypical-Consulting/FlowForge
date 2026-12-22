@@ -8,7 +8,7 @@ The Branches panel lists local and remote branches, grouped by scope. Toggle bet
 
 ## Creating a Branch
 
-Click **Create Branch** in the toolbar or press **Cmd/Ctrl+Shift+N**, and enter a name. The branch starts from the current commit, and FlowForge checks it out unless you clear that option.
+Click **+** next to **Branches** in the sidebar or press **Cmd/Ctrl+Shift+N**, and enter a name. The branch starts from the current commit, and FlowForge checks it out unless you clear that option.
 
 ## Checking Out
 

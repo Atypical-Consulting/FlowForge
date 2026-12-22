@@ -33,6 +33,8 @@ export type NavigationEvent =
       bladeType: BladeType;
       title: string;
       props: Record<string, unknown>;
+      /** Id of the blade it is opened from (default: the top one). */
+      from?: string;
     }
   | { type: "POP_BLADE" }
   | { type: "POP_TO_INDEX"; index: number }
@@ -41,6 +43,8 @@ export type NavigationEvent =
       bladeType: BladeType;
       title: string;
       props: Record<string, unknown>;
+      /** Id of the blade to replace, and close what follows (default: the top one). */
+      from?: string;
     }
   | { type: "RESET_STACK" }
   | { type: "SWITCH_WORKFLOW"; workflow: WorkflowType }

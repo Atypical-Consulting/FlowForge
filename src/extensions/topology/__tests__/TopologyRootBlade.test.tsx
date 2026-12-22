@@ -58,7 +58,7 @@ vi.mock("@xyflow/react", () => ({
 
 import { TopologyRootBlade } from "../blades/TopologyRootBlade";
 
-function tab(name: "Graph" | "History"): HTMLElement {
+function tab(name: "Graph" | "List"): HTMLElement {
   return screen.getByRole("button", { name });
 }
 
@@ -75,13 +75,13 @@ describe("TopologyRootBlade", () => {
   it("opens on the Graph tab by default", () => {
     render(<TopologyRootBlade />);
     expect(tab("Graph")).toHaveAttribute("aria-pressed", "true");
-    expect(tab("History")).toHaveAttribute("aria-pressed", "false");
+    expect(tab("List")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("keeps the History tab selected across a blade push/pop (blade remount)", () => {
+  it("keeps the List tab selected across a blade push/pop (blade remount)", () => {
     const { unmount } = render(<TopologyRootBlade />);
-    fireEvent.click(tab("History"));
-    expect(tab("History")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(tab("List"));
+    expect(tab("List")).toHaveAttribute("aria-pressed", "true");
     expect(useUIStore.getState().topologyView).toBe("history");
 
     // Opening a commit pushes a blade on top; the root blade unmounts
@@ -101,7 +101,7 @@ describe("TopologyRootBlade", () => {
     });
     render(<TopologyRootBlade />);
 
-    expect(tab("History")).toHaveAttribute("aria-pressed", "true");
+    expect(tab("List")).toHaveAttribute("aria-pressed", "true");
     expect(tab("Graph")).toHaveAttribute("aria-pressed", "false");
   });
 
@@ -128,10 +128,10 @@ describe("showTopologyView", () => {
     expect(useUIStore.getState().topologyView).toBe("graph");
   });
 
-  it("selects the History tab and switches to the topology workflow", () => {
+  it("selects the List tab and switches to the topology workflow", () => {
     registerBlade({
       type: "topology-graph",
-      title: "Topology",
+      title: "History",
       component: TopologyRootBlade,
       singleton: true,
     });
@@ -144,6 +144,6 @@ describe("showTopologyView", () => {
     expect(useUIStore.getState().topologyView).toBe("history");
 
     render(<TopologyRootBlade />);
-    expect(tab("History")).toHaveAttribute("aria-pressed", "true");
+    expect(tab("List")).toHaveAttribute("aria-pressed", "true");
   });
 });
