@@ -260,3 +260,17 @@ test("the header names the local branch, whatever the name of the remote", async
   ).toBeVisible();
   await expect(page.getByLabel("Branch: topic")).toBeVisible();
 });
+
+test("a tooltip at the edge of the window does not make it scroll sideways", async ({
+  app,
+  repo,
+  page,
+}) => {
+  await app.open(repo);
+  await page.getByLabel("Sign in to GitHub").hover();
+  await expect(page.getByText("Sign in to GitHub")).toBeVisible();
+  await page.mouse.move(300, 400);
+  await expect(page.getByText("Sign in to GitHub")).toBeHidden();
+  const root = page.locator("html");
+  expect(await root.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+});
