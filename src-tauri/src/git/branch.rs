@@ -6,7 +6,7 @@ use specta::Type;
 use specta_typescript::Number;
 use tauri::State;
 
-use crate::git::cli::{git_available, run_git};
+use crate::git::cli::{git_available, run_git, run_hook};
 use crate::git::error::GitError;
 use crate::git::history::decode;
 use crate::git::repository::RepositoryState;
@@ -335,6 +335,7 @@ pub(crate) fn switch_to_local_branch(
     }
     let commit = branch.get().peel_to_commit()?;
 
+    let before = repo.head().ok().and_then(|head| head.target()).unwrap_or(git2::Oid::ZERO_SHA1);
     // Working tree and index first; only move HEAD once that succeeded.
     checkout_tree_safe(repo, commit.as_object())?;
 
@@ -352,6 +353,7 @@ pub(crate) fn switch_to_local_branch(
         true,
         &format!("checkout: moving from {} to {}", from, branch_name),
     )?;
+    run_hook(repo, "post-checkout", &[&before.to_string(), &commit.id().to_string(), "1"]);
     Ok(())
 }
 
@@ -1238,5 +1240,29 @@ mod tests {
         switch_to_local_branch(&repo, "before").unwrap();
 
         assert_eq!(read_file(&sub, "work"), "mine\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn switching_and_fast_forwarding_run_their_hooks() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = two_branch_repo();
+        let hooks = dir.path().join(".git/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        for name in ["post-checkout", "post-merge"] {
+            let script = format!("#!/bin/sh\necho {name} $@ >> .git/ran\nexit 1\n");
+            std::fs::write(hooks.join(name), script).unwrap();
+            std::fs::set_permissions(hooks.join(name), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+        }
+        let [feature, main] = ["feature", "main"].map(|name| git(&repo, &["rev-parse", name]));
+
+        switch_to_local_branch(&repo, "main").unwrap();
+        crate::git::merge::merge_branch_in_repo(&repo, "feature").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".git/ran")).unwrap(),
+            format!("post-checkout {feature} {main} 1\npost-merge 0\n")
+        );
     }
 }

@@ -18,7 +18,7 @@ use tauri::State;
 
 use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
-use crate::git::cli::{has_hook, run_git};
+use crate::git::cli::{has_hook, run_git, run_hook};
 use crate::git::error::GitError;
 use crate::git::repository::{lock_index, unhide_racy_edits};
 use crate::git::RepositoryState;
@@ -644,6 +644,7 @@ pub fn pull_branch(
         let mut reference = repo.find_reference(&refname)?;
         reference.set_target(fetch_commit.id(), "pull: fast-forward")?;
         repo.set_head(&refname)?;
+        run_hook(repo, "post-merge", &["0"]);
 
         return Ok(base(
             true,

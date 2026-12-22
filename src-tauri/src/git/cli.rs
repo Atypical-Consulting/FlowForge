@@ -128,6 +128,13 @@ pub(crate) fn has_hook(repo: &git2::Repository, name: &str) -> bool {
     metadata.is_file()
 }
 
+/// Run a hook that git runs once something is done. Its failure changes nothing.
+pub(crate) fn run_hook(repo: &git2::Repository, name: &str, args: &[&str]) {
+    if has_hook(repo, name) {
+        let _ = run_git(repo, &[&["hook", "run", name, "--"], args].concat(), &[], &[]);
+    }
+}
+
 /// Whether commits of this repository are to be signed.
 pub(crate) fn signs_commits(repo: &git2::Repository) -> bool {
     repo.config().and_then(|c| c.get_bool("commit.gpgsign")).unwrap_or(false)

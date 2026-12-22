@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use tauri::State;
 
 use crate::git::branch::{changed_paths, checkout_tree_safe, ensure_no_operation_in_progress};
-use crate::git::cli::{git_available, run_git};
+use crate::git::cli::{git_available, run_git, run_hook};
 use crate::git::commit::conflicted_paths;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
@@ -269,6 +269,7 @@ pub(crate) fn merge_branch_in_repo(
             true,
             &format!("merge {}: fast-forward", source_branch),
         )?;
+        run_hook(repo, "post-merge", &["0"]);
 
         return Ok(MergeResult {
             success: true,
