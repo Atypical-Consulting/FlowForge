@@ -240,7 +240,9 @@ export function GitHubAuthBlade() {
         {authStep === "error" && (
           <div className="flex flex-col items-center justify-center gap-4 py-8">
             <AlertTriangle className="w-12 h-12 text-ctp-red" />
-            <p className="text-sm text-ctp-red text-center">{authError}</p>
+            <p role="alert" className="text-sm text-ctp-red text-center">
+              {authError}
+            </p>
             <div className="flex gap-3">
               <Button variant="outline" size="sm" onClick={cancelAuth}>
                 Try Again

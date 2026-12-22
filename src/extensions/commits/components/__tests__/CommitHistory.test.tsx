@@ -65,6 +65,24 @@ beforeEach(() => {
 });
 
 describe("CommitHistory", () => {
+  it("keeps the commits on screen when the next page fails", async () => {
+    historyOf(Array.from({ length: 80 }, (_, i) => commit(i)));
+    await renderHistory();
+    await screen.findByText("commit 1");
+    mockCommands.getCommitHistory.mockResolvedValueOnce(
+      err({ type: "Internal", message: "disk gone" }),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByText("scroll to end"));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("disk gone");
+    expect(screen.getByText("commit 1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("commit 79")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("filters by the author that was picked", async () => {
     historyOf([commit(1), commit(2, bob)]);
     await renderHistory();

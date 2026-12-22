@@ -69,7 +69,9 @@ export function InitGitflowDialog({
     const result = await initGitflow(config, pushDevelop);
     if (result) {
       // Init may switch to develop: refresh header branch, branch list, queries...
-      await refreshRepositoryState();
+      await refreshRepositoryState().catch((e: Error) =>
+        toast.error(`The view could not be refreshed: ${e.message}`),
+      );
       toast.success(
         result.switchedToDevelop
           ? `Gitflow initialized! Switched to ${config.developBranch} branch.`
@@ -253,7 +255,11 @@ export function InitGitflowDialog({
             Push develop branch to remote
           </label>
 
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="text-ctp-red text-sm">
+              {error}
+            </p>
+          )}
 
           <DialogFooter className="pt-2">
             <Button type="button" variant="ghost" onClick={handleClose}>

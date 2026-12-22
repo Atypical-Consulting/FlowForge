@@ -98,6 +98,7 @@ export const gitflowMachine = setup({
     START: { target: ".executing", actions: "setStart" },
     FINISH: { target: ".executing", actions: "setFinish" },
     ABORT_GITFLOW: { target: ".aborting", actions: "setAbort" },
+    RESET: { target: ".idle", actions: "clearState" },
   },
   states: {
     idle: {},

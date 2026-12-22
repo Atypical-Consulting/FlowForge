@@ -1,4 +1,3 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { Folder } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "../../../core/components/ui/button";
@@ -10,6 +9,7 @@ import {
   DialogTitle,
 } from "../../../core/components/ui/dialog";
 import { Input } from "../../../core/components/ui/input";
+import { pickFolder } from "../../../core/lib/pickFolder";
 import {
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useWorktreeStore,
@@ -71,12 +71,8 @@ export function CreateWorktreeDialog({
   }, [isOpen]);
 
   const handleSelectDirectory = async () => {
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "Select Worktree Location",
-    });
-    if (selected && typeof selected === "string") {
+    const selected = await pickFolder("Select Worktree Location");
+    if (selected) {
       setPath(selected);
       // Auto-fill name from directory name if empty
       if (!name) {

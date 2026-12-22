@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { isString, listOf } from "../stores/persistence/shape";
 import { getStore } from "../stores/persistence/tauri";
 import { toast } from "../stores/toast";
 import { ExtensionAPI } from "./ExtensionAPI";
@@ -108,12 +109,14 @@ function persistDisabled(id: string, disabled: boolean): Promise<void> {
   return pendingWrite;
 }
 
+/** Number of the last discovery: an older one answering late is ignored. */
+let latestDiscovery = 0;
+
 /** Load disabled extension IDs from tauri-plugin-store */
 async function loadDisabledExtensions(): Promise<string[]> {
   try {
     const store = await getStore();
-    const disabledIds = await store.get<string[]>("disabledExtensions");
-    return disabledIds ?? [];
+    return listOf(await store.get("disabledExtensions"), isString);
   } catch {
     return [];
   }
@@ -165,32 +168,30 @@ export const useExtensionHost = create<ExtensionHostState>()(
       // -------------------------------------------------------------------
 
       discoverExtensions: async (repoPath: string) => {
+        const discovery = ++latestDiscovery;
         set({ isDiscovering: true }, false, "extension-host/discover:start");
+        // Those of the previous repository go, whatever the answer
+        const builtIns = () =>
+          new Map([...get().extensions].filter(([, ext]) => ext.builtIn));
+        const fail = (reason: string) => {
+          toast.error(`Extension discovery failed: ${reason}`);
+          set(
+            { extensions: builtIns(), isDiscovering: false },
+            false,
+            "extension-host/discover:error",
+          );
+        };
 
         const extensionsDir = `${repoPath}/.flowforge/extensions`;
 
         try {
           const result = await getHostDeps().discoverExtensions(extensionsDir);
 
-          if (result.status === "error") {
-            console.error("Extension discovery failed:", result.error);
-            toast.error(`Extension discovery failed: ${result.error}`);
-            set(
-              { isDiscovering: false },
-              false,
-              "extension-host/discover:error",
-            );
-            return;
-          }
+          if (discovery !== latestDiscovery) return;
+          if (result.status === "error") return fail(result.error);
 
           const manifests: ExtensionManifest[] = result.data;
-          // Preserve built-in extensions when rebuilding the map
-          const next = new Map<string, ExtensionInfo>();
-          for (const [existingId, existingExt] of get().extensions) {
-            if (existingExt.builtIn) {
-              next.set(existingId, existingExt);
-            }
-          }
+          const next = builtIns();
 
           for (const manifest of manifests) {
             if (next.get(manifest.id)?.builtIn) {
@@ -230,8 +231,8 @@ export const useExtensionHost = create<ExtensionHostState>()(
             "extension-host/discover:done",
           );
         } catch (e) {
-          console.error("Extension discovery threw:", e);
-          set({ isDiscovering: false }, false, "extension-host/discover:error");
+          if (discovery !== latestDiscovery) return;
+          fail(e instanceof Error ? e.message : String(e));
         }
       },
 

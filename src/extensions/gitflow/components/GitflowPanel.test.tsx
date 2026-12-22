@@ -3,6 +3,7 @@ import type { GitflowStatus } from "../../../bindings";
 import { queryClient } from "../../../core/lib/queryClient";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import {
+  act,
   createBranchInfo,
   createRepoStatus,
   fireEvent,
@@ -239,5 +240,44 @@ describe("GitflowPanel", () => {
       expect(mockCommands.abortGitflow).toHaveBeenCalledTimes(1);
       expect(mockToast.toast.error).toHaveBeenCalledWith(DIRTY_TREE_MESSAGE);
     });
+  });
+
+  it("leaves a failure behind with the repository it happened in", async () => {
+    let fail: (reply: unknown) => void = () => {};
+    mockCommands.startFeature.mockReturnValueOnce(
+      new Promise((resolve) => {
+        fail = resolve;
+      }),
+    );
+    render(<GitflowPanel />);
+    const start = () =>
+      getGitflowActor().send({
+        type: "START",
+        operation: "feature",
+        name: "x",
+      });
+    const refused = gitflowErr({ type: "BranchExists", data: "feature/x" });
+    const open = (repoName: string) =>
+      act(() =>
+        useGitOpsStore.setState({
+          repoStatus: createRepoStatus({ repoPath: `/${repoName}`, repoName }),
+        }),
+      );
+
+    open("one");
+    mockCommands.startFeature.mockResolvedValueOnce(refused);
+    // The slow one is taken first
+    act(start);
+    open("two");
+    await act(async () => fail(refused));
+    expect(mockToast.toast.error).toHaveBeenCalledWith(
+      expect.stringMatching(/^one: /),
+    );
+    expect(screen.queryByText(/already exists/)).toBeNull();
+
+    act(start);
+    expect(await screen.findByText(/already exists/)).toBeInTheDocument();
+    open("three");
+    expect(screen.queryByText(/already exists/)).toBeNull();
   });
 });

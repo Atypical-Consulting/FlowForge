@@ -12,6 +12,7 @@ import {
   ResizeHandle,
 } from "@/framework/layout/ResizablePanelLayout";
 import type { ConflictSide } from "../../../bindings";
+import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
 import { useConflictFiles } from "../hooks/useConflictQuery";
 import { useConflictStore } from "../store";
 import type { ConflictFile } from "../types";
@@ -78,6 +79,7 @@ export function ConflictResolutionBlade({
     files,
     activeFilePath,
     loadingPath,
+    listError,
     openConflictFile,
     resolveHunk,
     undoHunkResolution,
@@ -88,7 +90,7 @@ export function ConflictResolutionBlade({
     isFileFullyResolved,
   } = useConflictStore();
 
-  const { isLoading: isLoadingFiles } = useConflictFiles();
+  const { isLoading: isLoadingFiles, refetch } = useConflictFiles();
 
   // Open the file the blade was launched for (staging blade, merge dialog).
   // The store skips the fetch when the file is already loaded, so this can
@@ -171,6 +173,16 @@ export function ConflictResolutionBlade({
       <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
         <Loader2 className="w-5 h-5 animate-spin text-ctp-overlay1" />
       </div>
+    );
+  }
+
+  if (listError && files.size === 0) {
+    return (
+      <BladeContentError
+        message="Could not list the conflicts"
+        detail={listError}
+        onRetry={() => refetch()}
+      />
     );
   }
 

@@ -8,21 +8,26 @@ import {
   type SyncOperation,
 } from "../../extensions/sync/lib/syncMessages";
 import { useGitOpsStore } from "../stores/domain/git-ops";
+import { trackRepository } from "../stores/domain/git-ops/trackRepository";
 import { usePreferencesStore } from "../stores/domain/preferences";
 import { queryClient } from "./queryClient";
 
 /**
- * The remote that push, pull and fetch use: the "Default remote" setting when
- * the repository has it, else `origin`, else the first configured one.
- *
- * ponytail: ignores the upstream of the current branch, which no backend
- * command exposes; put it first once one does.
+ * The remote that push, pull and fetch use: the one Git has for the current
+ * branch, else the "Default remote" setting when the repository has it, else
+ * `origin`, else the first configured one.
  */
-export async function getSyncRemote(): Promise<string> {
+export async function getSyncRemote(
+  operation: SyncOperation = "fetch",
+): Promise<string> {
   const { settingsData } = usePreferencesStore.getState();
   const preferred = settingsData.git.defaultRemote.trim() || "origin";
   const remotes = await commands.getRemotes();
   if (remotes.status === "error") return preferred;
+  const ofBranch = remotes.data.find((r) =>
+    operation === "push" ? r.pushesHere : r.pullsHere,
+  );
+  if (ofBranch) return ofBranch.name;
   const names = remotes.data.map((r) => r.name);
   return (
     [preferred, "origin"].find((name) => names.includes(name)) ??
@@ -52,13 +57,16 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     return false;
   }
   setRunning(operation);
+  const isSameRepository = trackRepository(useGitOpsStore.getState);
   try {
     const run = {
       push: commands.pushToRemote,
       pull: commands.pullFromRemote,
       fetch: commands.fetchFromRemote,
     }[operation];
-    const remote = await getSyncRemote();
+    const remote = await getSyncRemote(operation);
+    // The backend acts on the repository open now, not on the one asked for.
+    if (!isSameRepository()) return false;
     const result = await run(remote, new Channel<SyncProgress>());
     const outcome = describeSyncResult(operation, result, remote);
     if (!outcome.ok) {
@@ -72,10 +80,12 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     gitHookBus.emitDid(operation);
     return true;
   } catch (error) {
-    toast.error(formatSyncException(operation, error), {
-      label: "Retry",
-      onClick: () => void runSync(operation),
-    });
+    toast.error(
+      formatSyncException(operation, error),
+      isSameRepository()
+        ? { label: "Retry", onClick: () => void runSync(operation) }
+        : undefined,
+    );
     return false;
   } finally {
     setRunning(null);

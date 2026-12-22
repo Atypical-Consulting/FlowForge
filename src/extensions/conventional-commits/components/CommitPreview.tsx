@@ -1,5 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { useCallback, useState } from "react";
+import { copyText } from "@/core/lib/copyText";
 import { cn } from "@/framework/lib/utils";
 import {
   COMMIT_TYPE_THEME,
@@ -24,8 +25,8 @@ export function CommitPreview({
 }: CommitPreviewProps) {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(message);
+  const handleCopy = useCallback(async () => {
+    if (!(await copyText(message))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }, [message]);

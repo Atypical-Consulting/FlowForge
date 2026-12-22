@@ -5,7 +5,6 @@ import { expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ getLastCommitMessage: vi.fn() }));
 vi.mock("../../../bindings", () => ({ commands: mocks }));
 
-import { useConventionalStore } from "../store";
 import { useAmendPrefill } from "./useAmendPrefill";
 
 it("prefills the body of a last commit that is not conventional", async () => {
@@ -23,10 +22,7 @@ it("prefills the body of a last commit that is not conventional", async () => {
       ),
     },
   );
-  await act(() =>
-    result.current.prefillConventional(useConventionalStore.getState()),
-  );
-  expect(useConventionalStore.getState()).toMatchObject({
+  expect(await act(() => result.current.loadLastCommitParts())).toMatchObject({
     description: "Tidy up",
     body: "why it matters",
   });

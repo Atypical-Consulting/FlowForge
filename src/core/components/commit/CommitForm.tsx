@@ -15,7 +15,10 @@ import { confirm } from "@/framework/stores/confirm";
 import { commands, type RepoStatus } from "../../../bindings";
 import { useExtensionHost } from "../../../extensions";
 import { ConventionalCommitForm } from "../../../extensions/conventional-commits/components/ConventionalCommitForm";
-import { useAmendPrefill } from "../../../extensions/conventional-commits/hooks/useAmendPrefill";
+import {
+  useAmendPrefill,
+  useHeadKey,
+} from "../../../extensions/conventional-commits/hooks/useAmendPrefill";
 import { useBladeNavigation } from "../../hooks/useBladeNavigation";
 import { useCommitExecution } from "../../hooks/useCommitExecution";
 import { cn } from "../../lib/utils";
@@ -122,14 +125,7 @@ export function CommitForm({ slot }: CommitFormProps) {
       hasContent: message.trim().length > 0,
     });
 
-  // Once HEAD moved, by a checkout here or a commit in a terminal, "the last
-  // commit" is not the one that was loaded.
-  const headOid = useGitOpsStore(
-    (s) => s.branchList.find((b) => b.isHead)?.lastCommitOid,
-  );
-  const headKey =
-    repoStatus &&
-    `${repoStatus.repoPath}\n${repoStatus.branchName}\n${headOid}`;
+  const headKey = useHeadKey();
   // biome-ignore lint/correctness/useExhaustiveDependencies: headKey is the trigger
   useEffect(() => {
     if (amendPrefill.amend) toggleAmend(false);

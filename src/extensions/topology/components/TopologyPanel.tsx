@@ -111,6 +111,13 @@ export function TopologyPanel({ onCommitSelect }: TopologyPanelProps) {
         <div className="text-center">
           <p className="font-medium">Error loading commit graph</p>
           <p className="text-sm text-ctp-subtext0 mt-1">{error}</p>
+          <button
+            type="button"
+            onClick={() => useGitOpsStore.getState().loadGraph()}
+            className="mt-2 text-sm underline"
+          >
+            Retry
+          </button>
         </div>
       </div>
     );

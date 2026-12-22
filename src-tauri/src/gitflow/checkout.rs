@@ -9,6 +9,7 @@ use git2::{Repository, RepositoryState};
 
 use crate::git::branch::switch_to_local_branch;
 use crate::git::error::GitError;
+use crate::git::repository::{Untracked, file_statuses};
 use crate::gitflow::error::GitflowError;
 use crate::gitflow::state::get_current_branch_name;
 
@@ -65,11 +66,7 @@ pub fn ensure_clean_working_tree(repo: &Repository) -> Result<(), GitflowError> 
         ));
     }
 
-    let statuses = repo.statuses(Some(
-        git2::StatusOptions::new()
-            .include_untracked(false)
-            .include_ignored(false),
-    ))?;
+    let statuses = file_statuses(repo, Untracked::No)?;
     if !statuses.is_empty() {
         return Err(GitflowError::DirtyWorkingTree);
     }

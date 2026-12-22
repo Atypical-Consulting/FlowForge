@@ -4,10 +4,11 @@ use std::collections::HashSet;
 use std::path::Path;
 use tauri::State;
 
+use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, Untracked, file_statuses};
 
 /// Status of a file in the working directory or index.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -348,28 +349,19 @@ fn unstage_hunks_in_repo(
 }
 
 pub(crate) fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, GitError> {
-    let mut opts = git2::StatusOptions::new();
-    opts.include_untracked(true)
-        .recurse_untracked_dirs(true)
-        .include_ignored(false);
-
-    let statuses = repo.statuses(Some(&mut opts))?;
+    let statuses = file_statuses(repo, Untracked::Files)?;
     let announced = intent_to_add_paths(&repo.index()?);
 
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
     let mut untracked = Vec::new();
 
-    for entry in statuses.iter() {
-        let status = entry.status();
-        let file_path = entry.path().unwrap_or("").to_string();
-
+    for (file_path, status) in statuses {
         // Check for staged changes (INDEX_*)
         if status.intersects(
             git2::Status::INDEX_NEW
                 | git2::Status::INDEX_MODIFIED
                 | git2::Status::INDEX_DELETED
-                | git2::Status::INDEX_RENAMED
                 | git2::Status::INDEX_TYPECHANGE,
         ) && !announced.iter().any(|p| p == Path::new(&file_path))
         {
@@ -377,12 +369,6 @@ pub(crate) fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, G
                 FileStatus::Added
             } else if status.contains(git2::Status::INDEX_DELETED) {
                 FileStatus::Deleted
-            } else if status.contains(git2::Status::INDEX_RENAMED) {
-                let old_path = entry
-                    .head_to_index()
-                    .and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().to_string()))
-                    .unwrap_or_default();
-                FileStatus::Renamed { old_path }
             } else {
                 FileStatus::Modified
             };
@@ -399,17 +385,10 @@ pub(crate) fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, G
         if status.intersects(
             git2::Status::WT_MODIFIED
                 | git2::Status::WT_DELETED
-                | git2::Status::WT_TYPECHANGE
-                | git2::Status::WT_RENAMED,
+                | git2::Status::WT_TYPECHANGE,
         ) {
             let file_status = if status.contains(git2::Status::WT_DELETED) {
                 FileStatus::Deleted
-            } else if status.contains(git2::Status::WT_RENAMED) {
-                let old_path = entry
-                    .index_to_workdir()
-                    .and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().to_string()))
-                    .unwrap_or_default();
-                FileStatus::Renamed { old_path }
             } else {
                 FileStatus::Modified
             };
@@ -491,7 +470,13 @@ fn stage_path(
     // accepts it without the slash.
     let path = &path.components().collect::<std::path::PathBuf>();
     let on_disk = workdir.join(path);
+    // Git does not look through links: what is behind one is not this file.
+    let behind_link = path
+        .ancestors()
+        .skip(1)
+        .any(|folder| folder != Path::new("") && workdir.join(folder).is_symlink());
     let present = match on_disk.symlink_metadata() {
+        _ if behind_link => false,
         Ok(meta) if meta.is_dir() && on_disk.join(".git").exists() => {
             let nested = git2::Repository::open(&on_disk)?;
             if nested.head().is_err() {
@@ -522,10 +507,14 @@ fn stage_path(
     Ok(())
 }
 
-/// Whether git runs an external program (Git LFS, git-crypt...) on `path`.
-/// libgit2 ignores those filters and would store the raw file.
-fn has_external_filter(repo: &git2::Repository, path: &Path) -> bool {
-    let filter = repo.get_attr(path, "filter", git2::AttrCheckFlags::FILE_THEN_INDEX);
+/// Whether git converts `path` in a way libgit2 ignores, which would store the
+/// raw file: an external program (Git LFS, git-crypt...) or another encoding.
+pub(crate) fn has_external_filter(repo: &git2::Repository, path: &Path) -> bool {
+    let attribute = |name| repo.get_attr(path, name, git2::AttrCheckFlags::FILE_THEN_INDEX);
+    if attribute("working-tree-encoding").is_ok_and(|encoding| encoding.is_some()) {
+        return true;
+    }
+    let filter = attribute("filter");
     let (Ok(Some(name)), Ok(config)) = (filter, repo.config().and_then(|mut c| c.snapshot()))
     else {
         return false;
@@ -545,7 +534,7 @@ fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
         .collect::<Vec<_>>()
         .join("\0");
     let args = ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"];
-    crate::git::cli::run_git(repo, &args, &[], list.as_bytes()).map_err(|e| {
+    run_git(repo, &args, &[], list.as_bytes()).map(drop).map_err(|e| {
         GitError::OperationFailed(format!(
             "Staging files that use a Git filter (such as Git LFS) failed: {e}"
         ))
@@ -553,7 +542,7 @@ fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
 }
 
 /// Stage `paths` with a single write of the index.
-fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
+pub(crate) fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
     let mut index = repo.index()?;
     let mut filtered = Vec::new();
     for path in paths.iter().map(AsRef::as_ref) {
@@ -585,7 +574,7 @@ pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Resu
 ///
 /// Not `reset_default`, which reads its paths as glob patterns: `[id].tsx`
 /// would leave that very file alone and reset `i.tsx` instead.
-fn unstage_paths<P: AsRef<str>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
+pub(crate) fn unstage_paths<P: AsRef<str>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
     let head_tree = head_tree(repo)?;
     let mut index = repo.index()?;
     for path in paths {
@@ -645,20 +634,18 @@ pub async fn unstage_files(
         .await
 }
 
-fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
-    let mut opts = git2::StatusOptions::new();
-    opts.show(git2::StatusShow::Workdir)
-        .include_untracked(true)
-        .recurse_untracked_dirs(true);
-    let statuses = repo.statuses(Some(&mut opts))?;
-    let mut paths = Vec::new();
-    for entry in statuses.iter() {
-        if let Some(delta) = entry.index_to_workdir()
-            && let Some(path) = delta.new_file().path().or(delta.old_file().path())
-        {
-            paths.push(path.to_path_buf());
-        }
-    }
+pub(crate) fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+    use git2::Status;
+    let in_workdir = Status::WT_NEW
+        | Status::WT_MODIFIED
+        | Status::WT_DELETED
+        | Status::WT_TYPECHANGE
+        | Status::CONFLICTED;
+    let paths: Vec<String> = file_statuses(repo, Untracked::Files)?
+        .into_iter()
+        .filter(|(_, status)| status.intersects(in_workdir))
+        .map(|(path, _)| path)
+        .collect();
     stage_paths(repo, &paths)
 }
 
@@ -676,9 +663,19 @@ pub async fn stage_all(state: State<'_, RepositoryState>) -> Result<(), GitError
 
 /// Reset the index to HEAD and touch nothing else. `Repository::reset` would
 /// also drop MERGE_HEAD, turning the merge in progress into an ordinary commit.
-fn unstage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+pub(crate) fn unstage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+    let head_tree = head_tree(repo)?;
+    if let Some(tree) = &head_tree
+        && git_available()
+    {
+        // Unlike libgit2, git remembers what a sparse checkout leaves out.
+        let tree = tree.id().to_string();
+        return run_git(repo, &["read-tree", "--reset", &tree], &[], &[])
+            .map(drop)
+            .map_err(GitError::OperationFailed);
+    }
     let mut index = repo.index()?;
-    match head_tree(repo)? {
+    match head_tree {
         Some(tree) => index.read_tree(&tree)?,
         None => index.clear()?,
     }
@@ -1617,5 +1614,88 @@ mod tests {
                 git_with_input(&repo, &["update-index", "--index-info"], &before).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn files_a_sparse_checkout_leaves_out_are_not_deleted() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo};
+        let (dir, repo) = init_repo();
+        for folder in ["in", "out"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+            commit_file(&repo, &format!("{folder}/a"), "one\n", folder);
+        }
+        git(&repo, &["sparse-checkout", "set", "in"]);
+
+        assert!(staging_status(&repo).unwrap().unstaged.is_empty());
+        stage_all_in_repo(&repo).unwrap();
+
+        assert!(!dir.path().join("out").exists());
+        assert_eq!(git(&repo, &["status", "--short"]), "");
+        unstage_all_in_repo(&repo).unwrap();
+        assert_eq!(git(&repo, &["status", "--short"]), "");
+    }
+
+    #[test]
+    fn a_filtered_file_is_only_modified_when_its_content_is() {
+        use crate::gitflow::test_support::{commit_file, commit_filter, git, init_repo, write_file};
+        let (_dir, repo) = init_repo();
+        commit_filter(&repo);
+        commit_file(&repo, "a.up", "one\n", "add a");
+        fs::remove_file(repo.workdir().unwrap().join("a.up")).unwrap();
+        git(&repo, &["checkout", "a.up"]);
+
+        // Same content, saved later.
+        write_file(&repo, "a.up", "ONE\n");
+        assert!(staging_status(&repo).unwrap().unstaged.is_empty());
+        write_file(&repo, "a.up", "TWO\n");
+        assert_eq!(staging_status(&repo).unwrap().unstaged.len(), 1);
+    }
+
+    #[test]
+    fn a_file_in_another_encoding_is_staged_as_utf8() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo, write_file};
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, ".gitattributes", "*.txt working-tree-encoding=UTF-16LE\n", "utf16");
+        write_file(&repo, "a.txt", "a\0\n\0");
+
+        stage_paths(&repo, &["a.txt"]).unwrap();
+
+        assert_eq!(git(&repo, &["show", ":a.txt"]), "a");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_replaced_by_a_link_is_staged_as_a_link() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo};
+        let (dir, repo) = init_repo();
+        for folder in ["d", "other"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+            commit_file(&repo, &format!("{folder}/f"), &format!("{folder}\n"), folder);
+        }
+        fs::remove_dir_all(dir.path().join("d")).unwrap();
+        std::os::unix::fs::symlink("other", dir.path().join("d")).unwrap();
+
+        stage_all_in_repo(&repo).unwrap();
+
+        assert_eq!(git(&repo, &["status", "--short"]), "A  d\nD  d/f");
+    }
+
+    #[test]
+    fn a_nested_gitignore_can_bring_a_file_back() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo, write_file};
+        let (dir, repo) = init_repo();
+        commit_file(&repo, ".gitignore", "*.log\n", "ignore");
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        commit_file(&repo, "sub/.gitignore", "!keep.log\n", "except");
+        for name in ["root.log", "sub/keep.log", "sub/other.log", "sub/new.txt"] {
+            write_file(&repo, name, "x\n");
+        }
+
+        let mut untracked = staging_status(&repo).unwrap().untracked;
+        untracked.sort_by(|a, b| a.path.cmp(&b.path));
+        let paths: Vec<&str> = untracked.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, ["sub/keep.log", "sub/new.txt"]);
+        stage_all_in_repo(&repo).unwrap();
+        assert_eq!(git(&repo, &["status", "--short"]), "A  sub/keep.log\nA  sub/new.txt");
     }
 }

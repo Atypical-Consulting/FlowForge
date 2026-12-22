@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { withDefaults } from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
@@ -14,12 +15,6 @@ const defaultDiffPreferences: DiffPreferences = {
   collapseUnchanged: true,
   contextLines: 3,
 };
-
-function mergeDiffPreferences(
-  saved: Partial<DiffPreferences>,
-): DiffPreferences {
-  return { ...defaultDiffPreferences, ...saved };
-}
 
 export interface DiffSlice {
   diffPreferences: DiffPreferences;
@@ -58,16 +53,11 @@ export const createDiffSlice: StateCreator<
     initDiffPreferences: async () => {
       try {
         const store = await getStore();
-        const saved =
-          await store.get<Partial<DiffPreferences>>("diff-preferences");
-
-        if (saved) {
-          set(
-            { diffPreferences: mergeDiffPreferences(saved) },
-            false,
-            "preferences:diff/init",
-          );
-        }
+        const saved = await store.get("diff-preferences");
+        const diffPreferences = withDefaults(saved, defaultDiffPreferences);
+        if (diffPreferences.viewMode !== "side-by-side")
+          diffPreferences.viewMode = "inline";
+        set({ diffPreferences }, false, "preferences:diff/init");
       } catch (e) {
         console.error("Failed to initialize diff preferences:", e);
       }

@@ -101,7 +101,6 @@ describe("getErrorMessage", () => {
         { type: "RemoteNotFound", message: "upstream" },
         "Remote 'upstream' not found",
       ],
-      [{ type: "StashNotFound", message: 3 }, "Stash at index 3 not found"],
       [
         { type: "HunkIndexOutOfRange", message: 7 },
         "Hunk index 7 is out of range",

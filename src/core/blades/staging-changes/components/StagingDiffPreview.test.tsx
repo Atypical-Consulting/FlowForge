@@ -135,6 +135,8 @@ it("says so when the diff cannot be loaded", async () => {
   });
   render(preview("broken.txt"));
   expect(await screen.findByText("Failed to load diff")).toBeInTheDocument();
+  expect(screen.getByText("unreadable")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });
 
 it("opens a file that has a viewer in it", () => {
@@ -193,6 +195,7 @@ it("comes back to a file where it was left", async () => {
 
   rerender(preview("a.ts"));
   await screen.findByTitle("a.ts");
+  await screen.findByTestId("mock-diff-editor");
   const again = codeEditor(0);
   mount(again);
   expect(again.setScrollTop).toHaveBeenCalledWith(40);

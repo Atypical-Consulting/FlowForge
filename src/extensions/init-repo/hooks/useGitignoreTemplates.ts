@@ -1,15 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { commands } from "../../../bindings";
+import { orThrow } from "../../../core/lib/orThrow";
 
 export function useGitignoreTemplateList() {
   return useQuery({
     queryKey: ["gitignore-templates"],
-    queryFn: async () => {
-      const result = await commands.listGitignoreTemplates();
-      if (result.status === "error")
-        throw new Error("Failed to load templates");
-      return result.data;
-    },
+    queryFn: () => orThrow(commands.listGitignoreTemplates()),
     staleTime: Infinity,
     retry: 1,
   });

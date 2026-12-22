@@ -5,7 +5,7 @@ import { commands } from "../../../../bindings";
 import type { SyncOperation } from "../../../../extensions/sync/lib/syncMessages";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
-import { trackRepository } from "./trackRepository";
+import { trackFailure, trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 // Merge workflow moved to src/machines/merge/
@@ -56,14 +56,23 @@ export const createBranchSlice: StateCreator<
   [],
   BranchSlice
 > = (set, get) => {
-  const startMutation = (action: string) =>
+  /** Returns the function to call when the mutation fails. */
+  const startMutation = (action: string) => {
     set(
       { branchIsLoading: true, branchError: null, branchMutationError: null },
       undefined,
       action,
     );
+    const belongsElsewhere = trackFailure(get);
+    return (error: GitError) => failMutation(error, belongsElsewhere, action);
+  };
 
-  const failMutation = (action: string, error: GitError) => {
+  const failMutation = (
+    error: GitError,
+    belongsElsewhere: ReturnType<typeof trackFailure>,
+    action: string,
+  ) => {
+    if (belongsElsewhere(error)) return;
     const message = getErrorMessage(error);
     set(
       {
@@ -72,7 +81,7 @@ export const createBranchSlice: StateCreator<
         branchIsLoading: false,
       },
       undefined,
-      action,
+      `${action}Failed`,
     );
   };
 
@@ -91,7 +100,7 @@ export const createBranchSlice: StateCreator<
         undefined,
         "gitOps:branch/load",
       );
-      const isSameRepository = trackRepository(get);
+      const isSameRepository = trackRepository(get, "branches");
       const result = await commands.listBranches();
       if (!isSameRepository()) return;
       if (result.status === "ok") {
@@ -121,7 +130,7 @@ export const createBranchSlice: StateCreator<
         undefined,
         "gitOps:branch/loadAll",
       );
-      const isSameRepository = trackRepository(get);
+      const isSameRepository = trackRepository(get, "allBranches");
       const result = await commands.listAllBranches(includeRemote);
       if (!isSameRepository()) return;
       if (result.status === "ok") {
@@ -143,7 +152,7 @@ export const createBranchSlice: StateCreator<
     },
 
     createBranch: async (name, checkout) => {
-      startMutation("gitOps:branch/create");
+      const fail = startMutation("gitOps:branch/create");
       const result = await commands.createBranch(name, checkout);
       if (result.status === "ok") {
         await Promise.all([
@@ -153,12 +162,12 @@ export const createBranchSlice: StateCreator<
         gitHookBus.emitDid("branch-create", { branchName: name });
         return result.data;
       }
-      failMutation("gitOps:branch/createFailed", result.error);
+      fail(result.error);
       return null;
     },
 
     checkoutBranch: async (name) => {
-      startMutation("gitOps:branch/checkout");
+      const fail = startMutation("gitOps:branch/checkout");
       const result = await commands.checkoutBranch(name);
       if (result.status === "ok") {
         // HEAD moved: refresh both the branch list and the repository status so
@@ -170,12 +179,12 @@ export const createBranchSlice: StateCreator<
         gitHookBus.emitDid("checkout", { branchName: name });
         return true;
       }
-      failMutation("gitOps:branch/checkoutFailed", result.error);
+      fail(result.error);
       return false;
     },
 
     checkoutRemoteBranch: async (remoteBranch: string) => {
-      startMutation("gitOps:branch/checkoutRemote");
+      const fail = startMutation("gitOps:branch/checkoutRemote");
       const result = await commands.checkoutRemoteBranch(remoteBranch);
       if (result.status === "ok") {
         await Promise.all([
@@ -185,19 +194,19 @@ export const createBranchSlice: StateCreator<
         gitHookBus.emitDid("checkout", { branchName: remoteBranch });
         return true;
       }
-      failMutation("gitOps:branch/checkoutRemoteFailed", result.error);
+      fail(result.error);
       return false;
     },
 
     deleteBranch: async (name, force) => {
-      startMutation("gitOps:branch/delete");
+      const fail = startMutation("gitOps:branch/delete");
       const result = await commands.deleteBranch(name, force);
       if (result.status === "ok") {
         await get().reloadBranchLists();
         gitHookBus.emitDid("branch-delete", { branchName: name });
         return true;
       }
-      failMutation("gitOps:branch/deleteFailed", result.error);
+      fail(result.error);
       return false;
     },
 

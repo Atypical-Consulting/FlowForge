@@ -4,6 +4,7 @@ import type { FileChange } from "../../../../bindings";
 import { FileTypeIcon } from "../../../components/icons/FileTypeIcon";
 import { cn } from "../../../lib/utils";
 import { FileItem } from "./FileItem";
+import { chunksOf, LazyRows } from "./LazyRows";
 
 interface FileTreeNode {
   name: string;
@@ -15,12 +16,8 @@ interface FileTreeNode {
 
 /** Recursively collect all leaf FileChange objects under a tree node. */
 function collectAllFiles(node: FileTreeNode): FileChange[] {
-  const files: FileChange[] = [];
-  if (node.file) files.push(node.file);
-  for (const child of node.children.values()) {
-    files.push(...collectAllFiles(child));
-  }
-  return files;
+  if (node.file) return [node.file];
+  return Array.from(node.children.values()).flatMap(collectAllFiles);
 }
 
 interface FileTreeViewProps {
@@ -112,6 +109,7 @@ const GUIDE_COLOR = "var(--catppuccin-color-surface1)";
 
 /** Row height center: py-1 (4px) + ~16px content / 2 = 12px from top */
 const ROW_CENTER = 12;
+const ROW_HEIGHT = 28;
 
 interface TreeNodeProps {
   node: FileTreeNode;
@@ -214,32 +212,44 @@ function TreeNode({
       {/* Children with indent guide */}
       {expanded && childNodes.length > 0 && (
         <div style={{ marginLeft: `${GUIDE_INDENT}px` }}>
-          {childNodes.map(([key, child], index) => {
-            const isLastChild = index === childNodes.length - 1;
-            return (
-              <ConnectorRow key={key} isLast={isLastChild}>
-                {child.isDirectory ? (
-                  <TreeNode
-                    node={child}
-                    section={section}
-                    depth={depth + 1}
-                    onStageFolder={onStageFolder}
-                    partiallyStagedPaths={partiallyStagedPaths}
-                  />
-                ) : child.file ? (
-                  <FileItem
-                    file={child.file}
-                    section={section}
-                    depth={0}
-                    showFilenameOnly
-                    isPartiallyStaged={partiallyStagedPaths?.has(
-                      child.file.path,
-                    )}
-                  />
-                ) : null}
-              </ConnectorRow>
-            );
-          })}
+          {chunksOf(childNodes).map((chunk, i) => (
+            <LazyRows
+              // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the folder
+              key={i}
+              files={chunk.flatMap(([, child]) => collectAllFiles(child))}
+              rowHeight={ROW_HEIGHT}
+            >
+              {() =>
+                chunk.map(([key, child]) => {
+                  const isLastChild =
+                    child === childNodes[childNodes.length - 1][1];
+                  return (
+                    <ConnectorRow key={key} isLast={isLastChild}>
+                      {child.isDirectory ? (
+                        <TreeNode
+                          node={child}
+                          section={section}
+                          depth={depth + 1}
+                          onStageFolder={onStageFolder}
+                          partiallyStagedPaths={partiallyStagedPaths}
+                        />
+                      ) : child.file ? (
+                        <FileItem
+                          file={child.file}
+                          section={section}
+                          depth={0}
+                          showFilenameOnly
+                          isPartiallyStaged={partiallyStagedPaths?.has(
+                            child.file.path,
+                          )}
+                        />
+                      ) : null}
+                    </ConnectorRow>
+                  );
+                })
+              }
+            </LazyRows>
+          ))}
         </div>
       )}
     </div>

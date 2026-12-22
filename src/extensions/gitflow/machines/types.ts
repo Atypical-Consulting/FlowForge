@@ -27,7 +27,9 @@ export type GitflowEvent =
       name?: string;
     }
   | { type: "RETRY_REFRESH" }
-  | { type: "DISMISS_ERROR" };
+  | { type: "DISMISS_ERROR" }
+  /** Another repository: nothing of the previous one applies. */
+  | { type: "RESET" };
 
 export type GitflowState =
   | "idle"

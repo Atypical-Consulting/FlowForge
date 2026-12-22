@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { listOf } from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import { useGitOpsStore } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
@@ -10,6 +11,11 @@ export interface RecentRepo {
   /** Derived from the pins of the preferences store, which the switcher shares. */
   isPinned?: boolean;
 }
+
+export const isRecentRepo = (v: unknown): v is RecentRepo => {
+  const repo = v as RecentRepo | null;
+  return typeof repo?.path === "string" && typeof repo.name === "string";
+};
 
 const MAX_RECENT_REPOS = 10;
 const RECENT_REPOS_KEY = "recent-repositories";
@@ -27,7 +33,7 @@ function changeRecentRepos(
     try {
       const store = await getStore();
       const updated = change(
-        (await store.get<RecentRepo[]>(RECENT_REPOS_KEY)) || [],
+        listOf(await store.get(RECENT_REPOS_KEY), isRecentRepo),
       );
       await store.set(RECENT_REPOS_KEY, updated);
       // Flush to disk: nothing else is guaranteed to save the store before the
@@ -77,8 +83,7 @@ export function useRecentRepos() {
   const loadRecentRepos = useCallback(async () => {
     try {
       const store = await getStore();
-      const repos = await store.get<RecentRepo[]>(RECENT_REPOS_KEY);
-      setRecentRepos(repos || []);
+      setRecentRepos(listOf(await store.get(RECENT_REPOS_KEY), isRecentRepo));
     } catch (e) {
       console.error("Failed to load recent repos:", e);
       setRecentRepos([]);

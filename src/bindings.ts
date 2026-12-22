@@ -375,8 +375,7 @@ export const commands = {
 	/**
 	 * Stop the clone in progress; it then fails with "Clone cancelled".
 	 * 
-	 * ponytail: only while objects are received, the bulk of the time. libgit2
-	 * offers no way to interrupt a connection attempt or the final checkout.
+	 * ponytail: libgit2 offers no way to interrupt a connection attempt.
 	 */
 	cancelClone: (options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("cancel_clone", undefined, options)),
 	/**
@@ -1159,7 +1158,7 @@ export type GitError = { type: "NotFound"; message: string } | { type: "NotARepo
  *  listed paths (comma-separated). The checkout was refused and HEAD,
  *  index and working tree are untouched.
  */
-{ type: "CheckoutWouldOverwrite"; message: string } | { type: "StashNotFound"; message: number } | { type: "NothingToStash" } | { type: "TagAlreadyExists"; message: string } | { type: "TagNotFound"; message: string } | { type: "NoMergeInProgress" } | { type: "FileNotConflicted"; message: string } | { type: "InvalidUrl"; message: string } | { type: "PathExists"; message: string } | { type: "CloneFailed"; message: string } | { type: "InvalidPath"; message: string } | { type: "HunkIndexOutOfRange"; message: number } | { type: "LineRangeInvalid"; message: string } | { type: "BinaryPartialStaging" };
+{ type: "CheckoutWouldOverwrite"; message: string } | { type: "NothingToStash" } | { type: "TagAlreadyExists"; message: string } | { type: "TagNotFound"; message: string } | { type: "NoMergeInProgress" } | { type: "FileNotConflicted"; message: string } | { type: "InvalidUrl"; message: string } | { type: "PathExists"; message: string } | { type: "CloneFailed"; message: string } | { type: "InvalidPath"; message: string } | { type: "HunkIndexOutOfRange"; message: number } | { type: "LineRangeInvalid"; message: string } | { type: "BinaryPartialStaging" };
 
 /**  Snapshot of relevant global git configuration values. */
 export type GitGlobalConfig = {
@@ -1606,6 +1605,10 @@ export type RecentCheckout = {
 export type RemoteInfo = {
 	name: string,
 	url: string,
+	/**  The current branch pulls from this remote. */
+	pullsHere: boolean,
+	/**  Git would push the current branch to this remote. */
+	pushesHere: boolean,
 };
 
 /**  File content read from the repository at HEAD. */

@@ -6,6 +6,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
+import { getErrorMessage } from "../../../core/lib/errors";
 import { DiffContent } from "./components/DiffContent";
 import { DiffMarkdownPreview } from "./components/DiffMarkdownPreview";
 import { DiffToolbar } from "./components/DiffToolbar";
@@ -41,13 +43,14 @@ export function DiffBlade({ source, pane }: DiffBladeProps) {
   const isMarkdown = /\.mdx?$/i.test(source.filePath);
   const isPreviewShown = showPreview && isMarkdown;
 
-  const { data: result, isLoading, error } = useDiffQuery(source);
+  const { data: result, isLoading, error, refetch } = useDiffQuery(source);
 
   const isStagingMode = source.mode === "staging";
   const staged = isStagingMode && source.staged;
 
   const {
     hunks,
+    hunksError,
     toggleHunk,
     isOperationPending: isHunkStagingPending,
   } = useHunkStaging({
@@ -82,9 +85,15 @@ export function DiffBlade({ source, pane }: DiffBladeProps) {
     );
   } else if (!diff) {
     content = (
-      <Message>
-        <p className="text-ctp-red text-sm">Failed to load diff</p>
-      </Message>
+      <BladeContentError
+        message="Failed to load diff"
+        detail={
+          result?.status === "error"
+            ? getErrorMessage(result.error)
+            : error?.message
+        }
+        onRetry={() => refetch()}
+      />
     );
   } else if (diff.isBinary) {
     content = (
@@ -155,6 +164,14 @@ export function DiffBlade({ source, pane }: DiffBladeProps) {
               : undefined
           }
         />
+      )}
+      {hunksError && isText && (
+        <p
+          role="alert"
+          className="px-3 py-1.5 text-xs text-ctp-red bg-ctp-red/10"
+        >
+          Hunks and lines cannot be staged: {hunksError}
+        </p>
       )}
       {content}
     </div>

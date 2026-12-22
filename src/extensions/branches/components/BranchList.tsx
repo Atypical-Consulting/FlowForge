@@ -13,6 +13,7 @@ import {
   getProtectedBranches,
 } from "../../../core/lib/bulkBranchOps";
 import {
+  selectCurrentBranchName,
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useGitflowStore,
 } from "../../../core/stores/domain/git-ops";
@@ -135,10 +136,11 @@ export function BranchList({
     const success = isRemote
       ? await checkoutRemoteBranch(name)
       : await checkoutBranch(name);
-    // Switching to `origin/x` checks out the local branch `x`.
-    const branchName = isRemote ? name.replace(/^[^/]+\//, "") : name;
     if (success) {
       if (repoPath) {
+        // Switching to `origin/x` checks out the local branch `x`, but the
+        // name of a remote may contain slashes too: ask where HEAD is now.
+        const branchName = selectCurrentBranchName(useBranchStore.getState());
         await useBranchMetadataStore
           .getState()
           .recordBranchVisit(repoPath, branchName);
@@ -173,7 +175,14 @@ export function BranchList({
     }
   };
 
-  const handleDelete = async (name: string, isMerged?: boolean | null) => {
+  const handleDelete = async (name: string) => {
+    // The list may date from before the merge that was just made.
+    const find = () =>
+      useBranchStore
+        .getState()
+        .branchAllList.find((b) => b.name === name && !b.isRemote);
+    if (!find()?.isMerged) await reloadBranchLists();
+    const isMerged = find()?.isMerged;
     if (!isMerged) {
       const confirmed = await confirm({
         title: "Force delete branch",
@@ -291,7 +300,7 @@ export function BranchList({
                   key={`pin-${branch.name}`}
                   branch={branch}
                   onCheckout={() => handleCheckout(branch)}
-                  onDelete={() => handleDelete(branch.name, branch.isMerged)}
+                  onDelete={() => handleDelete(branch.name)}
                   onMerge={() => handleMerge(branch.name)}
                   onTogglePin={() => handleTogglePin(branch.name)}
                   disabled={isLoading}
@@ -327,7 +336,7 @@ export function BranchList({
               <BranchItem
                 branch={branch}
                 onCheckout={() => handleCheckout(branch)}
-                onDelete={() => handleDelete(branch.name, branch.isMerged)}
+                onDelete={() => handleDelete(branch.name)}
                 onMerge={() => handleMerge(branch.name)}
                 onTogglePin={() => handleTogglePin(branch.name)}
                 disabled={isLoading}

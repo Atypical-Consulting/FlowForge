@@ -141,7 +141,10 @@ test("stash: save, apply, drop and pop", async ({ app, page, repo }) => {
   await stashes.getByText("both files").hover();
   await stashes.getByTitle("Apply (keep stash)").click();
   await expect.poll(() => repo.read("README.md")).toBe("# Changed\n");
-  expect(repo.read("new.txt")).toBe("untracked\n");
+  // git restores the untracked files last.
+  await expect(() => {
+    expect(repo.read("new.txt")).toBe("untracked\n");
+  }).toPass({ timeout: 10_000 });
   expect(repo.git("stash", "list")).toContain("both files");
 
   await stashes.getByText("both files").hover();
@@ -502,7 +505,7 @@ test("gitflow: a feature that conflicts is finished from the UI", async ({
   expect(repo.git("branch", "--list", "feature/x")).toBe("");
 });
 
-test("a conventional message in progress is not left by accident", async ({
+test("a conventional message survives leaving its form, and is not lost with the repository", async ({
   app,
   page,
   repo,
@@ -515,7 +518,12 @@ test("a conventional message in progress is not left by accident", async ({
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Description *")).toBeVisible();
   await run(page, "Show Changes");
+  await expect(page.getByLabel("Description *")).toBeHidden();
+
+  await run(page, "Close Repository");
   await page.getByRole("button", { name: "Stay" }).click();
+  await expect(page.getByRole("alertdialog")).toBeHidden();
+  await run(page, "Open Conventional Commit Composer");
   await expect(page.getByLabel("Description *")).toHaveValue(
     "work in progress",
   );

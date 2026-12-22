@@ -4,6 +4,14 @@ import {
   getPresetById,
   type PresetId,
 } from "@/framework/layout/layoutPresets";
+import {
+  isBoolean,
+  isNumber,
+  isString,
+  listOf,
+  recordOf,
+  withDefaults,
+} from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
@@ -30,12 +38,16 @@ const defaultLayoutState: LayoutState = {
 
 function mergeLayoutState(saved: Partial<LayoutState>): LayoutState {
   return {
-    ...defaultLayoutState,
-    ...saved,
+    ...withDefaults(saved, defaultLayoutState),
+    panelSizes: {
+      ...defaultLayoutState.panelSizes,
+      ...recordOf(saved.panelSizes, isNumber),
+    },
+    hiddenPanels: listOf(saved.hiddenPanels, isString),
     // Focus mode is a momentary state, not a layout to restart in.
     focusedPanel: null,
-    sidebarSections: { ...(saved.sidebarSections ?? {}) },
-    bladeWidths: { ...(saved.bladeWidths ?? {}) },
+    sidebarSections: recordOf(saved.sidebarSections, isBoolean),
+    bladeWidths: recordOf(saved.bladeWidths, isNumber),
   };
 }
 
@@ -116,10 +128,15 @@ export const createLayoutSlice: StateCreator<
 
   togglePanel: async (panelId) => {
     const current = get().layoutState;
+    // An expanded blade hides the other panels without listing them.
+    const isHidden =
+      current.hiddenPanels.includes(panelId) ||
+      (current.focusedPanel !== null && current.focusedPanel !== panelId);
     const newState: LayoutState = {
       ...current,
       activePreset: "custom",
-      hiddenPanels: current.hiddenPanels.includes(panelId)
+      focusedPanel: null,
+      hiddenPanels: isHidden
         ? current.hiddenPanels.filter((p) => p !== panelId)
         : [...current.hiddenPanels, panelId],
     };

@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { orThrow } from "@/core/lib/orThrow";
+import { INDEX_SCOPE } from "@/core/lib/queryClient";
 import { toast } from "@/framework/stores/toast";
 import type { DiffHunkDetail } from "../../../../bindings";
 import { commands } from "../../../../bindings";
@@ -56,6 +57,7 @@ export function useLineStaging({
   useEffect(clearSelection, [hunks]);
 
   const { mutate, isPending: isLineStagingPending } = useMutation({
+    scope: INDEX_SCOPE,
     mutationKey,
     mutationFn: async () => {
       const run = staged ? commands.unstageLines : commands.stageLines;

@@ -1,8 +1,10 @@
+import { useSelector } from "@xstate/react";
 import { Archive, GitBranch, Tag } from "lucide-react";
 import type { ErrorInfo, ReactNode } from "react";
 import { Component, useCallback, useEffect, useMemo, useState } from "react";
 import type { Layout } from "react-resizable-panels";
 import { useGroupRef } from "react-resizable-panels";
+import { useNavigationActorRef } from "@/framework/layout/navigation/context";
 import {
   getVisiblePanels,
   type SidebarPanelConfig,
@@ -125,6 +127,15 @@ export function RepositoryView() {
       sidebarHidden ? { sidebar: 0, blades: 100 } : panelSizes,
     );
   }, [panelSizes, sidebarHidden, groupRef]);
+
+  // Expanding is for the blade that was open: over once back at the root blade,
+  // or in another repository.
+  const rootOnlyId = useSelector(useNavigationActorRef(), (s) =>
+    s.context.bladeStack.length === 1 ? s.context.bladeStack[0].id : null,
+  );
+  useEffect(() => {
+    if (rootOnlyId) usePreferencesStore.getState().exitFocusMode();
+  }, [rootOnlyId]);
 
   // Remember a resize only when it comes from the user. The library also calls
   // back on mount and after setLayout().

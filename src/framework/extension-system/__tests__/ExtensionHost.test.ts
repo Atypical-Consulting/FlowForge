@@ -94,6 +94,40 @@ describe("extensions found in a repository", () => {
     expect(useToastStore.getState().toasts).toEqual([]);
   });
 
+  it("forgets those of the previous repository, even when it answers late", async () => {
+    const answers: ((id: string) => void)[] = [];
+    configureExtensionHost({
+      discoverExtensions: () =>
+        new Promise((resolve) => {
+          answers.push((id) =>
+            resolve({
+              status: "ok",
+              data: [
+                { id, name: id, version: "1", apiVersion: "1", main: "a.js" },
+              ] as ExtensionManifest[],
+            }),
+          );
+        }),
+    });
+    const first = host().discoverExtensions("/one");
+    const second = host().discoverExtensions("/two");
+    answers[1]("two");
+    await second;
+    answers[0]("one");
+    await first;
+    expect(status("two")).toBeDefined();
+    expect(status("one")).toBeUndefined();
+
+    configureExtensionHost({
+      discoverExtensions: () => Promise.reject(new Error("no access")),
+    });
+    useToastStore.setState({ toasts: [] });
+    await host().discoverExtensions("/three");
+    expect(status("two")).toBeUndefined();
+    expect(useToastStore.getState().toasts[0]?.message).toContain("no access");
+    expect(host().isDiscovering).toBe(false);
+  });
+
   it("does not let one take the place of a built-in extension", async () => {
     await host().registerBuiltIn(builtIn("tags"));
     found("tags");
