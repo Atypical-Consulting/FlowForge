@@ -7,7 +7,7 @@ import { useBladeFormGuard } from "../../../core/hooks/useBladeFormGuard";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
 import { ToggleSwitch } from "../components/ToggleSwitch";
-import { toGitHubError } from "../githubStore";
+import { toGitHubError, useGitHubStore } from "../githubStore";
 import { useCreatePullRequest } from "../hooks/useGitHubMutation";
 
 interface CreatePullRequestBladeProps {
@@ -33,7 +33,8 @@ export function CreatePullRequestBlade({
     (s) => s.repoStatus?.branchName ?? "",
   );
 
-  const { replaceBlade } = useBladeNavigation();
+  const { openBlade, replaceBlade } = useBladeNavigation();
+  const isAuthenticated = useGitHubStore((s) => s.isAuthenticated);
   const { markDirty, markClean } = useBladeFormGuard(
     useBlade()?.blade.id ?? "create-pr",
   );
@@ -98,6 +99,7 @@ export function CreatePullRequestBlade({
     base.trim().length > 0 &&
     !isSameBranch &&
     !isDetached &&
+    isAuthenticated &&
     !mutation.isPending;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -153,6 +155,23 @@ export function CreatePullRequestBlade({
             placeholder="main"
           />
         </div>
+
+        {!isAuthenticated && (
+          <div className="flex items-center gap-3 text-xs text-ctp-yellow">
+            <p className="flex-1">
+              You are signed out of GitHub. What you typed stays here.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              // From this blade: it opens next to the form, not in its place
+              onClick={() => openBlade("ext:github:sign-in", {})}
+            >
+              Sign In
+            </Button>
+          </div>
+        )}
 
         {isDetached && (
           <p className="text-xs text-ctp-yellow">

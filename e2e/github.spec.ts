@@ -394,3 +394,24 @@ test("keeps the pull request and the merge message when offline", async ({
   await expect(ui.getByText("Failed to load pull request")).toHaveCount(0);
   await expect(ui.getByLabel(/Commit message/)).toHaveValue("Add login");
 });
+
+test("signs in again without losing the pull request being written", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  repo.git("checkout", "-q", "-b", "feature/x");
+  await signedIn(app, repo);
+  app.stubs.set("github_create_pull_request", () => ({
+    err: { type: "NotAuthenticated" },
+  }));
+  await run(app, "Create Pull Request");
+  await ui.getByLabel("Title").fill("Add the login page");
+  await ui
+    .getByRole("main")
+    .getByRole("button", { name: "Create Pull Request" })
+    .click();
+  await ui.getByRole("button", { name: "Sign In", exact: true }).click();
+  await expect(ui.getByText("Choose permissions")).toBeVisible();
+  await expect(ui.getByLabel("Title")).toHaveValue("Add the login page");
+});
