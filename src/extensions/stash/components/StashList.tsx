@@ -18,7 +18,6 @@ export function StashList({
 }: StashListProps) {
   const {
     stashList: stashes,
-    stashIsLoading: isLoading,
     stashError: error,
     loadStashes,
     applyStash,
@@ -69,7 +68,6 @@ export function StashList({
               onApply={() => applyStash(stash.oid)}
               onPop={() => popStash(stash.oid)}
               onDrop={() => handleDrop(stash.oid)}
-              disabled={isLoading}
             />
           ))
         )}
