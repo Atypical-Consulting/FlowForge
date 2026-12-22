@@ -220,7 +220,9 @@ pub(crate) fn clone_into(
         };
         let _ = progress.send(event);
     };
-    let args = ["clone", "--progress", "--", url, &*folder];
+    // The app cannot open the other format, which git may prefer (as git 3 does).
+    let files = "init.defaultRefFormat=files";
+    let args = ["-c", files, "clone", "--progress", "--", url, &*folder];
     let (cloned, _, said) = transport::run(None, &args, on_progress, may_ask.then_some(on_question), &cancelled)
         .map_err(GitError::CloneFailed)?;
     if cancelled() {
