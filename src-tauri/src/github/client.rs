@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::error::GitHubError;
@@ -70,6 +71,29 @@ pub async fn github_get_with_params(
         .map_err(|e| GitHubError::NetworkError(e.to_string()))?;
 
     check_response_status(resp).await
+}
+
+/// Fetch every page of a list endpoint.
+pub async fn github_get_all<T: DeserializeOwned>(path: &str) -> Result<Vec<T>, GitHubError> {
+    let mut all = Vec::new();
+    let mut page = Some(1);
+    while let Some(number) = page {
+        let number = number.to_string();
+        let params = [("per_page", "100"), ("page", number.as_str())];
+        let resp = github_get_with_params(path, &params).await?;
+        page = next_page(&resp);
+        let items: Vec<T> = resp
+            .json()
+            .await
+            .map_err(|e| GitHubError::ApiError(format!("Failed to parse {path}: {e}")))?;
+        all.extend(items);
+    }
+    Ok(all)
+}
+
+/// Number of the page following this response, from its `Link` header.
+fn next_page(resp: &reqwest::Response) -> Option<u32> {
+    parse_next_page(resp.headers().get("link")?.to_str().ok()?)
 }
 
 /// Make an authenticated POST request to the GitHub REST API.
@@ -316,5 +340,12 @@ mod tests {
             failure(403, &remaining, "{}").await,
             GitHubError::Forbidden(_)
         ));
+    }
+
+    #[test]
+    fn next_page_is_not_confused_with_per_page() {
+        let link = r#"<https://api.github.com/x?per_page=100&page=1>; rel="prev", <https://api.github.com/x?per_page=100&page=3>; rel="next""#;
+        assert_eq!(parse_next_page(link), Some(3));
+        assert_eq!(parse_next_page(r#"<https://api.github.com/x?page=1>; rel="prev""#), None);
     }
 }
