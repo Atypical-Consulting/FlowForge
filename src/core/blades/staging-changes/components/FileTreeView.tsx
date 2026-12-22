@@ -208,7 +208,7 @@ function TreeNode({
               }}
               className={cn(
                 "p-0.5 rounded transition-all shrink-0",
-                "text-ctp-overlay0 opacity-0 group-hover:opacity-100",
+                "text-ctp-overlay0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                 section === "staged"
                   ? "hover:bg-ctp-red/20 hover:text-ctp-red"
                   : "hover:bg-ctp-green/20 hover:text-ctp-green",

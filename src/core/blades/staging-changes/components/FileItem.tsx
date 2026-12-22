@@ -151,12 +151,13 @@ export function FileItem({
         type="button"
         onClick={handleAction}
         className={cn(
-          "opacity-0 group-hover:opacity-100 p-1 rounded transition-opacity",
+          "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded transition-opacity",
           section === "staged"
             ? "hover:bg-ctp-red/20 text-ctp-red"
             : "hover:bg-ctp-green/20 text-ctp-green",
         )}
         title={section === "staged" ? "Unstage" : "Stage"}
+        aria-label={`${section === "staged" ? "Unstage" : "Stage"} ${file.path}`}
       >
         {section === "staged" ? (
           <X className="w-3 h-3" />
