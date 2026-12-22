@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { savePreference } from "@/framework/stores/persistence/save";
 import { listOf } from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import { useGitOpsStore } from "../stores/domain/git-ops";
@@ -25,25 +26,21 @@ const pinnedPaths = () => usePreferencesStore.getState().navPinnedRepoPaths;
 /** Each change reads the saved list first: run them one after another. */
 let queue: Promise<unknown> = Promise.resolve();
 
-/** Resolves to the new list, or null when it could not be saved. */
+/** Resolves to the new list, or null when the saved one could not be read. */
 function changeRecentRepos(
   change: (existing: RecentRepo[]) => RecentRepo[],
 ): Promise<RecentRepo[] | null> {
   const run = queue.then(async () => {
+    let updated: RecentRepo[];
     try {
       const store = await getStore();
-      const updated = change(
-        listOf(await store.get(RECENT_REPOS_KEY), isRecentRepo),
-      );
-      await store.set(RECENT_REPOS_KEY, updated);
-      // Flush to disk: nothing else is guaranteed to save the store before the
-      // app closes, and a lost timestamp reorders the welcome-screen list.
-      await store.save();
-      return updated;
+      updated = change(listOf(await store.get(RECENT_REPOS_KEY), isRecentRepo));
     } catch (e) {
-      console.error("Failed to save the recent repositories:", e);
+      console.error("Failed to read the recent repositories:", e);
       return null;
     }
+    await savePreference(RECENT_REPOS_KEY, updated);
+    return updated;
   });
   queue = run;
   return run;
@@ -51,7 +48,7 @@ function changeRecentRepos(
 
 /**
  * Put a repository at the front of the persisted recent list. Usable outside
- * React; returns the new list, or null when it could not be saved.
+ * React; returns the new list, or null when the saved one could not be read.
  */
 export function recordRecentRepo(
   path: string,

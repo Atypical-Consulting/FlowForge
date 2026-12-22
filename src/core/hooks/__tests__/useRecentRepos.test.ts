@@ -17,6 +17,7 @@ vi.mock("@/framework/stores/persistence/tauri", () => ({
   getStore: async () => fakeStore,
 }));
 
+import { useToastStore } from "@/framework/stores/toast";
 import { usePreferencesStore } from "../../stores/domain/preferences";
 import { recordRecentRepo, useRecentRepos } from "../useRecentRepos";
 
@@ -122,5 +123,23 @@ describe("useRecentRepos persistence", () => {
       ]);
     });
     expect(result.current.recentRepos.map((r) => r.path)).toEqual(["/c"]);
+  });
+
+  it("removes an entry and says so when the list cannot be saved", async () => {
+    recents("/a", "/b");
+    const { result } = renderHook(() => useRecentRepos());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fakeStore.save.mockRejectedValue(new Error("disk full"));
+
+    await act(() => result.current.removeRecentRepo("/a"));
+
+    expect(result.current.recentRepos.map((r) => r.path)).toEqual(["/b"]);
+    expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({
+        type: "error",
+        message: expect.stringContaining("cannot be saved"),
+      }),
+    ]);
   });
 });

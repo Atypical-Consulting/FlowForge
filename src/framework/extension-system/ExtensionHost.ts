@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { savePreference } from "../stores/persistence/save";
 import { isString, listOf } from "../stores/persistence/shape";
 import { getStore } from "../stores/persistence/tauri";
 import { toast } from "../stores/toast";
@@ -93,18 +94,12 @@ let pendingWrite: Promise<void> = Promise.resolve();
 /** Remember whether the user disabled an extension. */
 function persistDisabled(id: string, disabled: boolean): Promise<void> {
   pendingWrite = pendingWrite.then(async () => {
-    try {
-      // Edit the saved list rather than rebuilding it from the loaded
-      // extensions: it also covers those of other repositories.
-      const ids = new Set(await loadDisabledExtensions());
-      if (disabled) ids.add(id);
-      else ids.delete(id);
-      const store = await getStore();
-      await store.set("disabledExtensions", Array.from(ids));
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist extension state:", e);
-    }
+    // Edit the saved list rather than rebuilding it from the loaded
+    // extensions: it also covers those of other repositories.
+    const ids = new Set(await loadDisabledExtensions());
+    if (disabled) ids.add(id);
+    else ids.delete(id);
+    await savePreference("disabledExtensions", Array.from(ids));
   });
   return pendingWrite;
 }
