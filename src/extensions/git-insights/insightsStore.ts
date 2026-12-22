@@ -11,6 +11,7 @@ interface InsightsState {
   // Data
   insights: RepoInsights | null;
   branchHealth: BranchHealthInfo[];
+  branchHealthError: string | null;
   isLoading: boolean;
   error: string | null;
 
@@ -36,6 +37,7 @@ export const useInsightsStore = create<InsightsState>()(
     (set, get) => ({
       insights: null,
       branchHealth: [],
+      branchHealthError: null,
       isLoading: false,
       error: null,
       timeRange: 30,
@@ -83,14 +85,21 @@ export const useInsightsStore = create<InsightsState>()(
         const isSameRepository = trackRepository(useGitOpsStore.getState);
         try {
           const result = await commands.getBranchHealth(STALE_DAYS);
-          if (result.status === "error" || !isSameRepository()) return;
+          if (!isSameRepository()) return;
+          if (result.status === "error") {
+            set({ branchHealthError: getErrorMessage(result.error) });
+            return;
+          }
           set(
-            { branchHealth: result.data },
+            { branchHealth: result.data, branchHealthError: null },
             false,
             "insights/branch-health-loaded",
           );
-        } catch {
-          // Silent fail -- branch health is supplementary
+        } catch (e) {
+          if (isSameRepository())
+            set({
+              branchHealthError: e instanceof Error ? e.message : String(e),
+            });
         }
       },
 
@@ -116,6 +125,7 @@ export const useInsightsStore = create<InsightsState>()(
           {
             insights: null,
             branchHealth: [],
+            branchHealthError: null,
             isLoading: false,
             error: null,
             timeRange: 30,
