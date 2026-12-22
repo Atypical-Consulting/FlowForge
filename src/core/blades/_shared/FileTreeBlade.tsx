@@ -43,19 +43,19 @@ function buildTree(files: FileChanged[]): TreeNode {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const isFile = i === parts.length - 1;
+      // A commit may replace the file `a` by the folder `a`: keep both.
+      const key = isFile ? part : `${part}/`;
 
-      if (!current.children.has(part)) {
-        current.children.set(part, {
+      if (!current.children.has(key)) {
+        current.children.set(key, {
           name: part,
           path: parts.slice(0, i + 1).join("/"),
           children: new Map(),
           file: isFile ? file : undefined,
         });
-      } else if (isFile) {
-        current.children.get(part)!.file = file;
       }
 
-      current = current.children.get(part)!;
+      current = current.children.get(key)!;
     }
   }
 
