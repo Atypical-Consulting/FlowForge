@@ -350,3 +350,19 @@ test("a file dropped on the welcome page is refused, not initialized", async ({
   await expect(page.getByText("Set Up Repository")).toBeHidden();
   app.problems = []; // the refusal is logged too
 });
+
+test("the reason a repository could not be created is announced", async ({
+  app,
+  page,
+  repo,
+  tmp,
+}) => {
+  const dir = join(tmp, "new");
+  mkdirSync(dir);
+  await app.open(repo);
+  app.dialogAnswers.push(dir);
+  await page.keyboard.press(`${await mod(page)}+n`);
+  await page.locator("#default-branch").fill("not a name");
+  await page.getByRole("button", { name: "Initialize Repository" }).click();
+  await expect(page.getByRole("alert")).toContainText("not a name");
+});

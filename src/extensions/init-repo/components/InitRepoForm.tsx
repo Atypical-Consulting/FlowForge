@@ -391,7 +391,10 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
 
       {/* Error display */}
       {store.initError && (
-        <div className="flex items-center gap-2 text-sm text-ctp-red px-6 py-2">
+        <div
+          role="alert"
+          className="flex items-center gap-2 text-sm text-ctp-red px-6 py-2"
+        >
           <span className="shrink-0">Error:</span>
           {store.initError}
         </div>
