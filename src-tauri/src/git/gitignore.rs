@@ -264,7 +264,7 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
             ("pyproject.toml", "Python", vec!["Python"]),
             ("setup.py", "Python", vec!["Python"]),
             ("pubspec.yaml", "Flutter", vec!["Flutter"]),
-            ("composer.json", "PHP", vec!["PHP"]),
+            ("composer.json", "PHP", vec!["Composer"]),
         ];
 
         for (marker, project_type, templates) in markers {
@@ -428,5 +428,25 @@ mod tests {
         assert_eq!(read("README.md"), "mine");
         assert_eq!(read(".gitignore"), "secret.key\ngenerated\n");
         assert_eq!(read("NEW.md"), "generated\n");
+    }
+
+    #[tokio::test]
+    async fn recommended_templates_exist_offline() {
+        let dir = tempfile::TempDir::new().unwrap();
+        for marker in [
+            "package.json", "Cargo.toml", "go.mod", "pom.xml", "setup.py", "pubspec.yaml",
+            "composer.json", "build.gradle", "App.sln",
+        ] {
+            std::fs::write(dir.path().join(marker), "").unwrap();
+        }
+        std::fs::create_dir(dir.path().join(".idea")).unwrap();
+        std::fs::create_dir(dir.path().join(".vscode")).unwrap();
+
+        let detected = detect_project_type(dir.path().display().to_string()).await.unwrap();
+
+        let bundled = load_bundled_templates().templates;
+        for name in detected.detected_types.iter().flat_map(|d| &d.recommended_templates) {
+            assert!(bundled.iter().any(|t| &t.name == name), "no template {name}");
+        }
     }
 }
