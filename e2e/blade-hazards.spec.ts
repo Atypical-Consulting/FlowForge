@@ -136,3 +136,28 @@ test("the sidebar shortcut brings it back while a blade is expanded", async ({
   await page.keyboard.press(`${mod()}+\\`);
   await expect(page.getByTitle(sidebar)).toBeInViewport();
 });
+
+test("a resize interrupted by closing the blade is forgotten", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await page.setViewportSize({ width: 1700, height: 900 });
+  await app.open(repo);
+  await page.keyboard.press(`${mod()}+2`);
+  const open = () => page.getByText("fix: second commit").first().click();
+  const resizer = page.getByRole("separator", { name: "Resize History" });
+  await open();
+  const before = await resizer.getAttribute("aria-valuenow");
+  const box = await resizer.boundingBox();
+  if (!box) throw new Error("no resizer");
+  await page.mouse.move(box.x + 1, 400);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 100, 400, { steps: 3 });
+  await expect(resizer).not.toHaveAttribute("aria-valuenow", before ?? "");
+  await page.keyboard.press("Escape");
+  await expect(resizer).toHaveCount(0);
+  await page.mouse.up();
+  await open();
+  await expect(resizer).toHaveAttribute("aria-valuenow", before ?? "");
+});
