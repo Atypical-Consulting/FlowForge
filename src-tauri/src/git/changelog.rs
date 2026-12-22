@@ -260,8 +260,14 @@ fn get_commits_in_range(
         let commit = repo.find_commit(oid)?;
         let message = decode(commit.message_bytes());
 
+        // The parser rejects a message without a blank line after its subject,
+        // which git allows; the subject alone is what matters here.
+        let subject = decode(commit.summary_bytes().unwrap_or_default());
+
         // Try to parse as conventional commit
-        if let Ok(conv) = git_conventional::Commit::parse(&message) {
+        if let Ok(conv) = git_conventional::Commit::parse(&message)
+            .or_else(|_| git_conventional::Commit::parse(&subject))
+        {
             let author = commit.author();
 
             let parsed = ParsedCommitInfo {
@@ -680,5 +686,17 @@ mod tests {
         }
 
         assert_eq!(get_commits_in_range(&repo, None, None).unwrap().len(), 510);
+    }
+
+    #[test]
+    fn commit_without_blank_line_after_the_subject_is_included() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        commit_to(&repo, "feat: wrapped\nsubject", &[], Some("HEAD"));
+
+        let commits = get_commits_in_range(&repo, None, None).unwrap();
+
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].commit.description, "wrapped subject");
     }
 }
