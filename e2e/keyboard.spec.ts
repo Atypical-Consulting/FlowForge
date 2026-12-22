@@ -139,3 +139,27 @@ test("a push is started, then cancelled, from the keyboard", async ({
     page.getByRole("toolbar").getByRole("button", { name: "Fetch" }),
   ).toBeFocused();
 });
+
+test("a push is cancelled from the menu of a narrow window", async ({
+  app,
+  page,
+  repo,
+  createRepo,
+}) => {
+  const server = createRepo("server", { bare: true });
+  repo.git("remote", "add", "origin", server.path);
+  repo.git("push", "-qu", "origin", "main");
+  repo.commit("ahead");
+  const hook = join(repo.path, ".git/hooks/pre-push");
+  writeFileSync(hook, "#!/bin/sh\nexec sleep 20\n");
+  chmodSync(hook, 0o755);
+  await page.setViewportSize({ width: 560, height: 600 });
+  await app.open(repo);
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Push 1" }).click();
+  const more = page.getByRole("button", { name: "More actions" });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Cancel" }).click();
+  await expect(page.getByText("Cancelled the push").first()).toBeVisible();
+  await expect(more).toBeFocused();
+});

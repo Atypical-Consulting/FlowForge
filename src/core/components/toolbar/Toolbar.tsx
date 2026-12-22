@@ -134,9 +134,7 @@ export function Toolbar() {
         );
       })}
 
-      {overflowedActions.length > 0 && (
-        <ToolbarOverflowMenu actions={overflowedActions} />
-      )}
+      <ToolbarOverflowMenu actions={overflowedActions} />
     </div>
   );
 }

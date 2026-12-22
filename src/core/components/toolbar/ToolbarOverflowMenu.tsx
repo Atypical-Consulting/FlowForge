@@ -77,11 +77,19 @@ function OverflowMenuItem({ action, onSelect }: OverflowMenuItemProps) {
  * apart from real actions.
  */
 export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
-  actions,
+  actions: overflowed,
 }: ToolbarOverflowMenuProps) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // Nothing overflows while the toolbar is measured, at each step of a push:
+  // that must not take away the menu, or the focus, from under the user.
+  const lastRef = useRef(overflowed);
+  if (overflowed.length > 0) lastRef.current = overflowed;
+  const isInUse =
+    open ||
+    (!!triggerRef.current && triggerRef.current === document.activeElement);
+  const actions = isInUse ? lastRef.current : overflowed;
 
   const toggle = useCallback(() => setOpen((prev) => !prev), []);
   const close = useCallback(() => setOpen(false), []);
@@ -136,6 +144,8 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
     e.stopPropagation();
   };
 
+  if (actions.length === 0) return null;
+
   return (
     <div className="relative" onKeyDown={handleKeyDown}>
       <Button
@@ -164,7 +174,10 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
             <OverflowMenuItem
               key={action.id}
               action={action}
-              onSelect={close}
+              onSelect={() => {
+                close();
+                triggerRef.current?.focus();
+              }}
             />
           ))}
         </div>
