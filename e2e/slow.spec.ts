@@ -123,3 +123,26 @@ test("creates a worktree once when the list is refreshed meanwhile", async ({
   await expect(dialog).toHaveCount(0);
   expect(count("create_worktree")).toBe(1);
 });
+
+test("shows changes while files keep changing on a slow disk", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await app.open(repo);
+  await expect(page.getByText("All clear!")).toBeVisible();
+  for (const cmd of ["get_staging_status", "get_repository_status"])
+    app.stubs.set(cmd, async (args) => {
+      const reply = await app.backend.call(cmd, args);
+      await new Promise((r) => setTimeout(r, 1500));
+      return reply;
+    });
+  // A build or a test runner in watch mode
+  let n = 0;
+  const build = setInterval(() => repo.write("out.log", `${n++}\n`), 300);
+  try {
+    await expect(page.getByText("out.log").first()).toBeVisible();
+  } finally {
+    clearInterval(build);
+  }
+});

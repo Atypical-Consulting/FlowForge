@@ -28,17 +28,10 @@ import { useKeyboardShortcuts } from "./core/hooks/useKeyboardShortcuts";
 import { useRepositorySession } from "./core/hooks/useRepositorySession";
 import { installNativeContextMenuGuard } from "./core/lib/nativeContextMenu";
 import { modKeyLabel } from "./core/lib/platform";
-import {
-  containsGitDirPath,
-  invalidateRepositoryQueries,
-  refreshRepositoryState,
-} from "./core/lib/repositoryRefresh";
+import { refreshAfterChange } from "./core/lib/repositoryRefresh";
 import { applyWindowDecorations } from "./core/lib/windowDecorations";
 import { getMergeActor } from "./core/machines/merge";
-import {
-  useGitOpsStore as useRepositoryStore,
-  useGitOpsStore as useUndoStore,
-} from "./core/stores/domain/git-ops";
+import { useGitOpsStore as useRepositoryStore } from "./core/stores/domain/git-ops";
 import {
   usePreferencesStore as useBranchMetadataStore,
   usePreferencesStore as useNavigationStore,
@@ -210,7 +203,6 @@ function App() {
   const initDiffPreferences = useSettingsStore((s) => s.initDiffPreferences);
   const initLayout = useSettingsStore((s) => s.initLayout);
   const adoptOpenRepository = useRepositoryStore((s) => s.adoptOpenRepository);
-  const loadUndoInfo = useUndoStore((s) => s.loadUndoInfo);
   const discoverExtensions = useExtensionHost((s) => s.discoverExtensions);
   const activateAll = useExtensionHost((s) => s.activateAll);
   const deactivateAll = useExtensionHost((s) => s.deactivateAll);
@@ -485,28 +477,14 @@ function App() {
         // let the merge machine re-check the repository's real state.
         getMergeActor().send({ type: "REPOSITORY_CHANGED" });
 
-        if (containsGitDirPath(paths)) {
-          // HEAD or a ref moved (branch switch/create/delete, fetch, tag...),
-          // possibly from outside the app: refresh the store-backed state too
-          // (header branch, branch list, gitflow status), not just the queries.
-          refreshRepositoryState(queryClient).catch((e) => {
-            console.error("Failed to refresh repository state:", e);
-          });
-          return;
-        }
-
-        // Working-tree change: invalidate relevant queries to trigger refresh
-        invalidateRepositoryQueries(queryClient);
-
-        // Also refresh undo info
-        loadUndoInfo();
+        refreshAfterChange(paths, queryClient);
       },
     );
 
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [repoPath, queryClient, loadUndoInfo]);
+  }, [repoPath, queryClient]);
 
   return (
     <NavigationProvider>
