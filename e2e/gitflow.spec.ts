@@ -240,4 +240,28 @@ test.describe("gitflow init", () => {
     expect(reply.err).toBeDefined();
     expect(repo.git("branch", "--list", "develop")).toBe("");
   });
+
+  test("reports a develop push that failed", async ({ app, repo, tmp }) => {
+    repo.git("remote", "add", "origin", `${tmp}/missing.git`);
+    await call(app, "open_repository", { path: repo.path });
+    const reply = await call(app, "init_gitflow", {
+      config: CONFIG,
+      pushDevelop: true,
+    });
+    expect((reply.ok as { pushError: string | null }).pushError).toBeTruthy();
+  });
+
+  test("pushes develop and tracks it", async ({ app, repo, createRepo }) => {
+    const origin = createRepo("origin.git", { bare: true });
+    repo.git("remote", "add", "origin", origin.path);
+    repo.git("branch", "develop");
+    await call(app, "open_repository", { path: repo.path });
+    await call(app, "init_gitflow", { config: CONFIG, pushDevelop: true });
+    expect(origin.git("rev-parse", "develop")).toBe(
+      repo.git("rev-parse", "develop"),
+    );
+    expect(repo.git("rev-parse", "--abbrev-ref", "develop@{u}")).toBe(
+      "origin/develop",
+    );
+  });
 });

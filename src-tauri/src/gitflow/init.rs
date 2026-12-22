@@ -6,11 +6,14 @@
 //! - Validates branch names before storing
 //! - Switches to develop with a *safe* checkout (local changes are never discarded)
 
+use std::sync::Arc;
+
 use git2::{Branch, Repository};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
+use crate::git::remote::push_branch;
 use crate::git::repository::RepositoryState;
 use crate::gitflow::checkout::checkout_branch_safe;
 use crate::gitflow::error::GitflowError;
@@ -52,6 +55,10 @@ pub struct GitflowInitResult {
     /// Whether HEAD was moved to the develop branch (false if it was already
     /// checked out, in which case the working tree was not touched)
     pub switched_to_develop: bool,
+    /// Why pushing develop to origin failed, if it was requested and did
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub push_error: Option<String>,
 }
 
 /// Read existing Gitflow configuration from repository.
@@ -235,7 +242,7 @@ fn store_gitflow_config(repo: &Repository, config: &GitflowConfig) -> Result<(),
 ///    [`GitflowError::CheckoutWouldOverwriteChanges`]. Local work is never
 ///    discarded.
 /// 5. Stores configuration in .git/config for git-flow CLI compatibility
-/// 6. Optionally pushes a newly-created develop to origin (best-effort)
+/// 6. Optionally pushes develop to origin; a failure is reported in the result
 pub fn init_gitflow_in_repo(
     repo: &Repository,
     config: &GitflowConfig,
@@ -304,23 +311,20 @@ pub fn init_gitflow_in_repo(
     // 4. Store config in .git/config
     store_gitflow_config(repo, config)?;
 
-    // 5. Optionally push develop to origin (fail silently if no remote)
-    if push_develop && develop_created {
-        // Try to push, but don't fail if it doesn't work
-        // This is best-effort - user can push manually if needed
-        if let Ok(mut remote) = repo.find_remote("origin") {
-            let refspec = format!(
-                "refs/heads/{}:refs/heads/{}",
-                config.develop_branch, config.develop_branch
-            );
-            // Ignore push errors - remote might not exist or be accessible
-            let _ = remote.push(&[&refspec], None);
-        }
-    }
+    // 5. Optionally push develop (checked out by now) to origin. Gitflow is
+    //    initialized either way, so a failure is reported, not returned.
+    let push_error = if push_develop && repo.find_remote("origin").is_ok() {
+        push_branch(repo, "origin", Arc::new(|_| {}))
+            .err()
+            .map(|e| e.to_string())
+    } else {
+        None
+    };
 
     Ok(GitflowInitResult {
         develop_created,
         switched_to_develop,
+        push_error,
     })
 }
 

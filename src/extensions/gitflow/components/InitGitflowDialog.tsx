@@ -72,6 +72,11 @@ export function InitGitflowDialog({
           ? `Gitflow initialized! Switched to ${config.developBranch} branch.`
           : `Gitflow initialized! Already on ${config.developBranch} branch.`,
       );
+      if (result.pushError) {
+        toast.error(
+          `${config.developBranch} was not pushed: ${result.pushError}`,
+        );
+      }
       handleClose();
     }
   };

@@ -1247,6 +1247,8 @@ export type GitflowInitResult = {
 	 *  checked out, in which case the working tree was not touched)
 	 */
 	switchedToDevelop: boolean,
+	/**  Why pushing develop to origin failed, if it was requested and did */
+	pushError?: string | null,
 };
 
 /**  The current state of the Gitflow workflow. */
