@@ -509,6 +509,9 @@ fn stage_path(
 /// raw file: an external program (Git LFS, git-crypt...) or another encoding.
 pub(crate) fn has_external_filter(repo: &git2::Repository, path: &Path) -> bool {
     let attribute = |name| repo.get_attr(path, name, git2::AttrCheckFlags::FILE_THEN_INDEX);
+    if attribute("working-tree-encoding").is_ok_and(|encoding| encoding.is_some()) {
+        return true;
+    }
     let filter = attribute("filter");
     let (Ok(Some(name)), Ok(config)) = (filter, repo.config().and_then(|mut c| c.snapshot()))
     else {
@@ -1627,5 +1630,17 @@ mod tests {
         assert!(staging_status(&repo).unwrap().unstaged.is_empty());
         write_file(&repo, "a.up", "TWO\n");
         assert_eq!(staging_status(&repo).unwrap().unstaged.len(), 1);
+    }
+
+    #[test]
+    fn a_file_in_another_encoding_is_staged_as_utf8() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo, write_file};
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, ".gitattributes", "*.txt working-tree-encoding=UTF-16LE\n", "utf16");
+        write_file(&repo, "a.txt", "a\0\n\0");
+
+        stage_paths(&repo, &["a.txt"]).unwrap();
+
+        assert_eq!(git(&repo, &["show", ":a.txt"]), "a");
     }
 }
