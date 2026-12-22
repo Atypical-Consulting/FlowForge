@@ -264,7 +264,7 @@ export function InstallExtensionDialog({
               <Button variant="ghost" onClick={handleClose}>
                 Cancel
               </Button>
-              <Button onClick={reset}>Try Again</Button>
+              <Button onClick={() => setStep("input")}>Try Again</Button>
             </DialogFooter>
           </div>
         )}

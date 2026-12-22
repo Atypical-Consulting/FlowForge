@@ -68,3 +68,16 @@ it("forgets an extension whose download was abandoned", async () => {
   fireEvent.click(screen.getByText("reopen"));
   expect(screen.getByLabelText("Git Repository URL")).toHaveValue("");
 });
+
+it("keeps the address to correct after a failure", async () => {
+  vi.spyOn(commands, "extensionFetchManifest").mockResolvedValue({
+    status: "error",
+    error: "not found",
+  });
+  render(<Harness />);
+  fetchManifest();
+  fireEvent.click(await screen.findByRole("button", { name: "Try Again" }));
+  expect(screen.getByLabelText("Git Repository URL")).toHaveValue(
+    "https://example.com/demo",
+  );
+});
