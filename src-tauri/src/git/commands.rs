@@ -93,6 +93,10 @@ pub async fn is_git_repository(path: String) -> Result<bool, GitError> {
     if !path.exists() {
         return Ok(false);
     }
+    // Neither a repository nor a place for `git init`
+    if !path.is_dir() {
+        return Err(GitError::InvalidPath(format!("Not a folder: {}", path.display())));
+    }
 
     tokio::task::spawn_blocking(move || match repository_root(&path) {
         Ok(root) => Ok(root.is_some()),
@@ -386,6 +390,15 @@ mod tests {
             .await
             .unwrap();
         assert!(!result, "a plain folder is not a repository");
+    }
+
+    #[tokio::test]
+    async fn is_git_repository_refuses_a_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, "x").unwrap();
+        let result = is_git_repository(file.display().to_string()).await;
+        assert!(matches!(result, Err(GitError::InvalidPath(_))));
     }
 
     #[tokio::test]

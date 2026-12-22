@@ -111,32 +111,29 @@ impl From<tera::Error> for ChangelogError {
     }
 }
 
-/// Default changelog template.
+/// Default changelog template. `-%}` drops the line break after a tag, which
+/// would otherwise be one more blank line for each commit.
 const DEFAULT_TEMPLATE: &str = r#"# Changelog
-
 {% for group in groups %}
 ## {{ group.emoji }} {{ group.title }}
 
-{% for commit in group.commits %}
+{% for commit in group.commits -%}
 - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.description }}{% if commit.breaking %} **BREAKING**{% endif %} ([{{ commit.hash }}])
-{% endfor %}
-
-{% endfor %}
+{% endfor -%}
+{% endfor -%}
 "#;
 
 /// Versioned changelog template with optional version header.
 const VERSIONED_TEMPLATE: &str = r#"# Changelog
 
 ## {% if version %}{{ version }}{% else %}Unreleased{% endif %}{% if date %} ({{ date }}){% endif %}
-
 {% for group in groups %}
 ### {{ group.emoji }} {{ group.title }}
 
-{% for commit in group.commits %}
+{% for commit in group.commits -%}
 - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.description }}{% if commit.breaking %} **BREAKING**{% endif %}
-{% endfor %}
-
-{% endfor %}
+{% endfor -%}
+{% endfor -%}
 "#;
 
 /// Order of commit types in the changelog (first = most important).
@@ -686,6 +683,40 @@ mod tests {
         assert!(result.contains("Bug Fixes"));
         assert!(result.contains("\u{1F41B}")); // bug emoji
         assert!(result.contains("**BREAKING**"));
+    }
+
+    #[test]
+    fn only_titles_and_lists_are_set_apart_by_a_blank_line() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let mut parent = vec![];
+        for message in ["fix: one", "feat(ui)!: two", "feat: three"] {
+            parent = vec![commit_to(&repo, message, &parent, Some("HEAD"))];
+        }
+        let render = |version: Option<&str>| {
+            let options = ChangelogOptions {
+                version: version.map(str::to_string),
+                ..Default::default()
+            };
+            let changelog = generate_changelog(&repo, options).unwrap().markdown;
+            changelog.lines().map(|l| l.split(" ([").next().unwrap().to_string()).collect::<Vec<_>>().join("\n")
+        };
+
+        let mut features = ["- three", "- **ui:** two **BREAKING**"];
+        if !render(None).contains(&features.join("\n")) {
+            features.reverse(); // made in the same second
+        }
+        let features = features.join("\n");
+        assert_eq!(
+            render(None),
+            format!("# Changelog\n\n## \u{2728} Features\n\n{features}\n\n## \u{1F41B} Bug Fixes\n\n- one")
+        );
+        assert_eq!(
+            render(Some("1.0")),
+            format!(
+                "# Changelog\n\n## 1.0\n\n### \u{2728} Features\n\n{features}\n\n### \u{1F41B} Bug Fixes\n\n- one"
+            )
+        );
     }
 
     #[test]

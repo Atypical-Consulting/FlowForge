@@ -325,3 +325,44 @@ test("a new repository starts on the default branch of the settings", async ({
   await expect(page.locator("#default-branch")).toHaveValue("trunk");
   expect(saved()).toBe("trunk");
 });
+
+test("a file dropped on the welcome page is refused, not initialized", async ({
+  app,
+  page,
+  tmp,
+}) => {
+  const path = join(tmp, "notes.txt");
+  writeFileSync(path, "x");
+  await app.launch();
+  await expect(async () => {
+    // The page may not be listening yet
+    await page.evaluate((path) => {
+      const { __e2eEmit } = window as unknown as {
+        __e2eEmit: (event: string, payload: unknown) => void;
+      };
+      const position = { x: 1, y: 1 };
+      __e2eEmit("tauri://drag-drop", { paths: [path], position });
+    }, path);
+    await expect(page.getByText("Failed to open repository")).toBeVisible({
+      timeout: 500,
+    });
+  }).toPass({ timeout: 10_000 });
+  await expect(page.getByText("Set Up Repository")).toBeHidden();
+  app.problems = []; // the refusal is logged too
+});
+
+test("the reason a repository could not be created is announced", async ({
+  app,
+  page,
+  repo,
+  tmp,
+}) => {
+  const dir = join(tmp, "new");
+  mkdirSync(dir);
+  await app.open(repo);
+  app.dialogAnswers.push(dir);
+  await page.keyboard.press(`${await mod(page)}+n`);
+  await page.locator("#default-branch").fill("not a name");
+  await page.getByRole("button", { name: "Initialize Repository" }).click();
+  await expect(page.getByRole("alert")).toContainText("not a name");
+});

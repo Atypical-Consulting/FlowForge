@@ -112,3 +112,18 @@ it("offers to retry a crashed push only in the repository it was for", async () 
   await runSync("push");
   expect(useToastStore.getState().toasts.at(-1)?.action).toBeUndefined();
 });
+
+it("a new attempt takes away the failure of the last one, not of the others", async () => {
+  configure("origin", "origin");
+  useToastStore.getState().clearAll();
+  mocks.fetchFromRemote.mockRejectedValue(new Error("fetch down"));
+  mocks.pushToRemote.mockRejectedValueOnce(new Error("push down"));
+  await runSync("fetch");
+  await runSync("push");
+  mocks.pushToRemote.mockResolvedValue(ok(pushed));
+  await runSync("push");
+
+  const messages = useToastStore.getState().toasts.map((t) => t.type);
+  expect(messages).toEqual(["error", "success"]);
+  expect(useToastStore.getState().toasts[0].message).toMatch(/fetch/i);
+});

@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowLeft, RotateCcw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button } from "@/core/components/ui/button";
+import { queryClient } from "@/core/lib/queryClient";
 
 interface BladeErrorBoundaryProps {
   children: ReactNode;
@@ -32,6 +33,9 @@ export class BladeErrorBoundary extends Component<
   }
 
   handleRetry = () => {
+    // What the blade crashed on may be in the cache: read it again. Nothing on
+    // screen uses it, the blade is gone.
+    queryClient.removeQueries({ type: "inactive" });
     this.setState({ hasError: false, error: null });
   };
 

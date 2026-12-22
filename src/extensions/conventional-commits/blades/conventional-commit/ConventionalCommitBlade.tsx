@@ -189,8 +189,7 @@ export function ConventionalCommitBlade({
     if (isAmend) {
       const confirmed = await confirm({
         title: "Amend commit",
-        description:
-          "Amend will rewrite the last commit. This cannot be undone. Continue?",
+        description: "Amend will rewrite the last commit. Continue?",
         confirmLabel: "Amend",
       });
       if (!confirmed) return;

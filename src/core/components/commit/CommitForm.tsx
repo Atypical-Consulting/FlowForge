@@ -435,8 +435,7 @@ export function CommitForm({ slot }: CommitFormProps) {
               if (amend) {
                 const confirmed = await confirm({
                   title: "Amend commit",
-                  description:
-                    "Amend will rewrite the last commit. This cannot be undone. Continue?",
+                  description: "Amend will rewrite the last commit. Continue?",
                   confirmLabel: "Amend",
                 });
                 if (!confirmed) return;
