@@ -64,6 +64,66 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
         .unwrap_or_else(|_| bytes.iter().map(|&b| char::from(b)).collect())
 }
 
+/// Text of a field of `commit`, in the encoding that the commit declares.
+pub(crate) fn commit_text(commit: &git2::Commit<'_>, bytes: &[u8]) -> String {
+    let Some(encoding) = commit.message_encoding().ok().flatten() else {
+        return decode(bytes);
+    };
+    // libgit2 drops the escape that a name in ISO-2022-JP starts with.
+    let escaped = [b"\x1b", bytes].concat();
+    let cut = !bytes.is_empty()
+        && commit.raw_header_bytes().windows(escaped.len()).any(|part| part == escaped);
+    to_utf8(if cut { &escaped } else { bytes }, encoding).unwrap_or_else(|| decode(bytes))
+}
+
+/// `bytes` converted by the iconv of the system, as git does. None when it does
+/// not know the encoding or the bytes are something else.
+#[cfg(unix)]
+fn to_utf8(bytes: &[u8], encoding: &str) -> Option<String> {
+    use std::ffi::{CString, c_char, c_int, c_void};
+    #[cfg_attr(target_os = "macos", link(name = "iconv"))]
+    unsafe extern "C" {
+        fn iconv_open(to: *const c_char, from: *const c_char) -> *mut c_void;
+        fn iconv(
+            cd: *mut c_void,
+            from: *mut *mut c_char,
+            from_left: *mut usize,
+            to: *mut *mut c_char,
+            to_left: *mut usize,
+        ) -> usize;
+        fn iconv_close(cd: *mut c_void) -> c_int;
+    }
+
+    if ["utf-8", "utf8"].contains(&encoding.to_lowercase().as_str()) {
+        return None;
+    }
+    let from = CString::new(encoding).ok()?;
+    // No character of another encoding takes more than four bytes per byte.
+    let mut text = vec![0u8; bytes.len() * 4 + 16];
+    let (mut input, mut input_left) = (bytes.as_ptr().cast_mut().cast::<c_char>(), bytes.len());
+    let (mut output, mut output_left) = (text.as_mut_ptr().cast::<c_char>(), text.len());
+    // SAFETY: both strings end with a zero, iconv writes at most `output_left`
+    // bytes to `text`, only reads its input, and the descriptor is closed once.
+    let converted = unsafe {
+        let cd = iconv_open(c"UTF-8".as_ptr(), from.as_ptr());
+        if cd as isize == -1 {
+            return None;
+        }
+        let result = iconv(cd, &mut input, &mut input_left, &mut output, &mut output_left);
+        iconv_close(cd);
+        result != usize::MAX && input_left == 0
+    };
+    text.truncate(text.len() - output_left);
+    converted.then(|| String::from_utf8(text).ok()).flatten()
+}
+
+// ponytail: Windows has no iconv; MultiByteToWideChar and a table of code pages
+// would do it.
+#[cfg(not(unix))]
+fn to_utf8(_bytes: &[u8], _encoding: &str) -> Option<String> {
+    None
+}
+
 /// Calendar day (YYYY-MM-DD) of `time` where it was recorded, like
 /// `git log --date=short`.
 pub(crate) fn commit_day(time: git2::Time) -> String {
@@ -96,9 +156,9 @@ pub(crate) fn commit_summary(commit: &git2::Commit<'_>) -> CommitSummary {
         oid: commit.id().to_string(),
         short_oid: format!("{:.7}", commit.id()),
         parent_oids: commit.parent_ids().map(|id| id.to_string()).collect(),
-        message_subject: decode(commit.summary_bytes().unwrap_or_default()),
-        author_name: decode(author.name_bytes()),
-        author_email: decode(author.email_bytes()),
+        message_subject: commit_text(commit, commit.summary_bytes().unwrap_or_default()),
+        author_name: commit_text(commit, author.name_bytes()),
+        author_email: commit_text(commit, author.email_bytes()),
         timestamp_ms: (author.when().seconds() as f64) * 1000.0,
     }
 }
@@ -202,12 +262,12 @@ pub(crate) fn commit_details(repo: &git2::Repository, oid: &str) -> Result<Commi
     Ok(CommitDetails {
         oid: commit_oid.to_string(),
         short_oid: format!("{:.7}", commit_oid),
-        message: decode(commit.message_bytes()),
-        author_name: decode(author.name_bytes()),
-        author_email: decode(author.email_bytes()),
+        message: commit_text(&commit, commit.message_bytes()),
+        author_name: commit_text(&commit, author.name_bytes()),
+        author_email: commit_text(&commit, author.email_bytes()),
         author_timestamp_ms: (author.when().seconds() as f64) * 1000.0,
-        committer_name: decode(committer.name_bytes()),
-        committer_email: decode(committer.email_bytes()),
+        committer_name: commit_text(&commit, committer.name_bytes()),
+        committer_email: commit_text(&commit, committer.email_bytes()),
         committer_timestamp_ms: (committer.when().seconds() as f64) * 1000.0,
         parent_oids,
         files_changed: files,
@@ -277,6 +337,39 @@ mod tests {
         let files: Vec<_> =
             files.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.additions, f.deletions)).collect();
         assert_eq!(files, [("f.txt", "modified", 1, 2)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commits_in_a_declared_encoding_read_as_in_git() {
+        let (_dir, repo) = init_repo();
+        let tree = repo.head().unwrap().peel_to_tree().unwrap().id();
+        let commits: [(&str, &[u8], &str); 4] = [
+            ("Shift_JIS", b"\x93\xfa\x96\x7b", "\u{65e5}\u{672c}"),
+            ("ISO-2022-JP", b"\x1b$BF|K\\\x1b(B", "\u{65e5}\u{672c}"),
+            ("CP1252", b"5 \x80", "5 \u{20ac}"),
+            // Unknown to iconv: as without a declaration.
+            ("nonsense", b"caf\xe9", "caf\u{e9}"),
+        ];
+        for (encoding, text, expected) in commits {
+            let mut raw = format!("tree {tree}\n").into_bytes();
+            for role in ["author", "committer"] {
+                raw.extend([role.as_bytes(), b" ", text, b" <a@x> 1700000000 +0100\n"].concat());
+            }
+            raw.extend([b"encoding ", encoding.as_bytes(), b"\n\n", text, b"\n"].concat());
+            let oid = repo.odb().unwrap().write(git2::ObjectType::Commit, &raw).unwrap();
+            repo.reference("refs/heads/main", oid, true, "").unwrap();
+
+            let details = commit_details(&repo, &oid.to_string()).unwrap();
+            let shown = format!("{}|{}", details.author_name, details.message.trim_end());
+            assert_eq!(shown, format!("{expected}|{expected}"), "{encoding}");
+            let summary = commit_summary(&repo.find_commit(oid).unwrap());
+            assert_eq!(summary.message_subject, expected);
+            if encoding != "nonsense" {
+                let log = crate::gitflow::test_support::git(&repo, &["log", "-1", "--format=%an|%s"]);
+                assert_eq!(shown, log);
+            }
+        }
     }
 
     #[test]

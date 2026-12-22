@@ -12,7 +12,7 @@ use tauri::State;
 
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::history::{commit_summary, decode, shown_commit, CommitSummary};
+use crate::git::history::{commit_summary, commit_text, decode, shown_commit, CommitSummary};
 use crate::git::repository::RepositoryState;
 
 /// Most commits returned per call.
@@ -299,15 +299,15 @@ fn find_commits(
         let commit = snapshot.commit(repo, *oid)?;
         if let Some(author) = author {
             let signature = commit.author();
-            let email = decode(signature.email_bytes());
+            let email = commit_text(&commit, signature.email_bytes());
             if author != email
-                && author != format!("{} <{}>", decode(signature.name_bytes()), email)
+                && author != format!("{} <{}>", commit_text(&commit, signature.name_bytes()), email)
             {
                 continue;
             }
         }
         if (is_sha && oid.to_string().starts_with(&query))
-            || decode(commit.message_bytes()).to_lowercase().contains(&query)
+            || commit_text(&commit, commit.message_bytes()).to_lowercase().contains(&query)
         {
             found.push(graph_commit(repo, &snapshot, *oid)?);
         }

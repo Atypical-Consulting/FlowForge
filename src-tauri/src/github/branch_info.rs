@@ -7,6 +7,7 @@
 use super::error::GitHubError;
 use super::types::BranchInfoForPr;
 use crate::git::RepositoryState;
+use crate::git::history::commit_text;
 use tauri::State;
 
 /// Get branch information for pre-filling the Create PR form.
@@ -137,8 +138,8 @@ fn collect_commits_ahead(
     for oid_result in revwalk {
         let oid = oid_result?;
         if let Ok(commit) = repo.find_commit(oid)
-            && let Ok(Some(summary)) = commit.summary() {
-                messages.push(summary.to_string());
+            && let Some(summary) = commit.summary_bytes() {
+                messages.push(commit_text(&commit, summary));
             }
     }
 

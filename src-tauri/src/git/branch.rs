@@ -8,7 +8,7 @@ use tauri::State;
 
 use crate::git::cli::{git_available, run_git, run_hook};
 use crate::git::error::GitError;
-use crate::git::history::decode;
+use crate::git::history::commit_text;
 use crate::git::repository::{RepositoryState, patiently};
 
 /// How many commits a local branch is ahead/behind its upstream.
@@ -124,7 +124,7 @@ pub fn list_local_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, GitError
 
         let is_head = branch.is_head();
         let last_commit_oid = format!("{:.7}", commit.id());
-        let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
+        let last_commit_message = commit_text(&commit, commit.summary_bytes().unwrap_or_default());
 
         let is_merged = (!is_head).then(|| !unmerged.contains(&commit.id()));
 
@@ -441,7 +441,7 @@ pub async fn create_branch(
                 name: name.clone(),
                 is_head: checkout,
                 last_commit_oid: format!("{:.7}", commit.id()),
-                last_commit_message: decode(commit.summary_bytes().unwrap_or_default()),
+                last_commit_message: commit_text(&commit, commit.summary_bytes().unwrap_or_default()),
                 is_merged: if checkout {
                     None
                 } else {
@@ -588,7 +588,7 @@ pub async fn list_all_branches(
                     Err(_) => continue,
                 };
                 let last_commit_oid = format!("{:.7}", commit.id());
-                let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
+                let last_commit_message = commit_text(&commit, commit.summary_bytes().unwrap_or_default());
 
                 let is_merged = Some(!unmerged.contains(&commit.id()));
 

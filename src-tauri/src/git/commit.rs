@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::git::cli::{commit_needs_git, commit_with_git};
 use crate::git::error::GitError;
-use crate::git::history::decode;
+use crate::git::history::commit_text;
 use crate::git::repository::{RepositoryState, patiently};
 
 /// Information about a created commit.
@@ -58,7 +58,7 @@ pub async fn get_last_commit_message(
 fn last_commit_message(repo: &git2::Repository) -> Result<LastCommitMessage, GitError> {
     let head = repo.head().map_err(|_| GitError::EmptyRepository)?;
     let commit = head.peel_to_commit().map_err(|_| GitError::EmptyRepository)?;
-    let full_message = decode(commit.message_bytes());
+    let full_message = commit_text(&commit, commit.message_bytes());
     let (subject, body) = parse_commit_message(&full_message);
     Ok(LastCommitMessage { subject, body, full_message })
 }
@@ -250,7 +250,7 @@ pub(crate) fn conflicted_paths(index: &git2::Index) -> Result<Vec<String>, GitEr
 /// The author of `commit` for a new commit, which is written in UTF-8.
 fn author_in_utf8(commit: &git2::Commit<'_>) -> git2::Signature<'static> {
     let author = commit.author();
-    let (name, email) = (decode(author.name_bytes()), decode(author.email_bytes()));
+    let (name, email) = (commit_text(commit, author.name_bytes()), commit_text(commit, author.email_bytes()));
     git2::Signature::new(&name, &email, &author.when()).unwrap_or_else(|_| author.to_owned())
 }
 
