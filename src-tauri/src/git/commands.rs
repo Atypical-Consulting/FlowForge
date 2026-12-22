@@ -288,11 +288,8 @@ pub async fn open_in_terminal(path: String, terminal: String) -> Result<(), GitE
                 }
                 "powershell" => {
                     std::process::Command::new("powershell")
-                        .args([
-                            "-NoExit",
-                            "-Command",
-                            &format!("Set-Location '{}'", path_str),
-                        ])
+                        .arg("-NoExit")
+                        .current_dir(&path_str)
                         .spawn()
                         .map_err(|e| {
                             GitError::OperationFailed(format!(
@@ -303,7 +300,8 @@ pub async fn open_in_terminal(path: String, terminal: String) -> Result<(), GitE
                 }
                 "cmd" => {
                     std::process::Command::new("cmd")
-                        .args(["/k", &format!("cd /d {}", path_str)])
+                        .arg("/k")
+                        .current_dir(&path_str)
                         .spawn()
                         .map_err(|e| {
                             GitError::OperationFailed(format!("Failed to open cmd: {}", e))
