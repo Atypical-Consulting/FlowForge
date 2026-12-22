@@ -11,17 +11,17 @@ export interface ParsedStashMessage {
 }
 
 export function parseStashMessage(message: string): ParsedStashMessage {
-  const match = message.match(/^(?:WIP )?[Oo]n\s+(.+?):\s*(.*)$/);
+  const match = message.match(/^(WIP )?[Oo]n\s+(.+?):\s*(.*)$/);
 
   if (!match) {
     return { branch: null, description: message || "Stashed changes" };
   }
 
-  const branch = match[1];
-  let description = match[2].trim();
+  const branch = match[2];
+  let description = match[3].trim();
 
   // Default WIP messages look like "abc1234 commit msg" — extract after hash
-  const wipMatch = description.match(/^[0-9a-f]{7,40}\s+(.+)$/);
+  const wipMatch = match[1] && description.match(/^[0-9a-f]{7,40}\s+(.+)$/);
   if (wipMatch) {
     description = wipMatch[1];
   }
