@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use tauri::State;
 
-use crate::git::diff::{apply_changes, file_patch};
+use crate::git::diff::{apply_changes, file_diff_options, file_patch};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -156,6 +156,27 @@ fn text_patch<'d>(
     patch.ok_or(GitError::HunkIndexOutOfRange(0))
 }
 
+/// Index entry whose content does not come from the file on disk.
+///
+/// The timestamps are zero on purpose: with the working file's own stat data,
+/// git would report the file as unmodified without comparing its content.
+fn index_entry(path: &str, id: git2::Oid, mode: u32) -> git2::IndexEntry {
+    git2::IndexEntry {
+        ctime: git2::IndexTime::new(0, 0),
+        mtime: git2::IndexTime::new(0, 0),
+        dev: 0,
+        ino: 0,
+        mode,
+        uid: 0,
+        gid: 0,
+        file_size: 0,
+        id,
+        flags: 0,
+        flags_extended: 0,
+        path: path.as_bytes().to_vec(),
+    }
+}
+
 /// Replace the staged content of `path`. `head_mode` is the file mode used when
 /// the file is not in the index (its deletion was staged).
 fn write_staged_content(
@@ -169,23 +190,7 @@ fn write_staged_content(
         Some(entry) => entry.mode,
         None => head_mode.unwrap_or(0o100644) as u32,
     };
-    // The timestamps stay zero: the entry no longer describes the file on disk,
-    // and keeping its stat data would make git report the file as unmodified.
-    let entry = git2::IndexEntry {
-        ctime: git2::IndexTime::new(0, 0),
-        mtime: git2::IndexTime::new(0, 0),
-        dev: 0,
-        ino: 0,
-        mode,
-        uid: 0,
-        gid: 0,
-        file_size: 0,
-        id: git2::Oid::ZERO_SHA1,
-        flags: 0,
-        flags_extended: 0,
-        path: path.as_bytes().to_vec(),
-    };
-    index.add_frombuffer(&entry, content)?;
+    index.add_frombuffer(&index_entry(path, git2::Oid::ZERO_SHA1, mode), content)?;
     index.write()?;
     Ok(())
 }
@@ -204,8 +209,7 @@ fn stage_hunks_in_repo(
     path: &str,
     hunk_indices: &[u32],
 ) -> Result<(), GitError> {
-    let mut diff_opts = git2::DiffOptions::new();
-    diff_opts.pathspec(path);
+    let mut diff_opts = file_diff_options(path);
     let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
     text_patch(&diff, path, hunk_indices)?;
 
@@ -225,8 +229,7 @@ fn stage_lines_in_repo(
     hunk_index: u32,
     line_ranges: &[LineRange],
 ) -> Result<(), GitError> {
-    let mut diff_opts = git2::DiffOptions::new();
-    diff_opts.pathspec(path);
+    let mut diff_opts = file_diff_options(path);
     let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
     let patch = text_patch(&diff, path, &[hunk_index])?;
 
@@ -253,8 +256,7 @@ fn keep_staged_changes(
     keep: impl Fn(u32, &git2::DiffLine) -> bool,
 ) -> Result<(), GitError> {
     let head_tree = head_tree(repo)?;
-    let mut diff_opts = git2::DiffOptions::new();
-    diff_opts.pathspec(path);
+    let mut diff_opts = file_diff_options(path);
     let diff = repo.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut diff_opts))?;
     let patch = text_patch(&diff, path, hunks)?;
 
@@ -291,14 +293,13 @@ fn unstage_hunks_in_repo(
     hunk_indices: &[u32],
 ) -> Result<(), GitError> {
     let head_tree = head_tree(repo)?;
-    let mut diff_opts = git2::DiffOptions::new();
-    diff_opts.pathspec(path);
+    let mut diff_opts = file_diff_options(path);
     let diff = repo.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut diff_opts))?;
     let total = text_patch(&diff, path, hunk_indices)?.num_hunks() as u32;
 
     // Every hunk: put the whole file back, mode included.
     if (0..total).all(|hunk| hunk_indices.contains(&hunk)) {
-        return unstage_file_in_repo(repo, path);
+        return unstage_paths(repo, &[path]);
     }
     keep_staged_changes(repo, path, hunk_indices, |hunk, _| {
         !hunk_indices.contains(&hunk)
@@ -482,21 +483,25 @@ pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Resu
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
-/// Put the index entry of `path` back to its HEAD state.
-fn unstage_file_in_repo(repo: &git2::Repository, path: &str) -> Result<(), GitError> {
-    match repo.head() {
-        Ok(head_ref) => {
-            let head_commit = head_ref.peel_to_commit()?;
-            repo.reset_default(Some(&head_commit.into_object()), [Path::new(path)])?;
+/// Put the index entries of `paths` back to their HEAD state.
+///
+/// Not `reset_default`, which reads its paths as glob patterns: `[id].tsx`
+/// would leave that very file alone and reset `i.tsx` instead.
+fn unstage_paths<P: AsRef<str>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
+    let head_tree = head_tree(repo)?;
+    let mut index = repo.index()?;
+    for path in paths {
+        let path = path.as_ref();
+        let in_head = head_tree
+            .as_ref()
+            .and_then(|tree| tree.get_path(Path::new(path)).ok())
+            .filter(|entry| entry.kind() != Some(git2::ObjectType::Tree));
+        index.remove_path(Path::new(path))?;
+        if let Some(head) = in_head {
+            index.add(&index_entry(path, head.id(), head.filemode() as u32))?;
         }
-        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
-            // Fresh repo with no commits - just remove from index
-            let mut index = repo.index()?;
-            index.remove_path(Path::new(path))?;
-            index.write()?;
-        }
-        Err(e) => return Err(GitError::from(e)),
     }
+    index.write()?;
     Ok(())
 }
 
@@ -513,7 +518,7 @@ pub async fn unstage_file(path: String, state: State<'_, RepositoryState>) -> Re
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        unstage_file_in_repo(&repo, &path)
+        unstage_paths(&repo, &[path])
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -537,14 +542,9 @@ pub async fn stage_files(
         let repo = git2::Repository::open(&repo_path)?;
         let mut index = repo.index()?;
 
-        let pathspecs: Vec<&str> = paths.iter().map(|s| s.as_str()).collect();
-
-        // add_all handles new and modified files
-        index.add_all(pathspecs.iter(), git2::IndexAddOption::DEFAULT, None)?;
-
-        // update_all handles deleted files
-        index.update_all(pathspecs.iter(), None)?;
-
+        for path in &paths {
+            stage_path(&repo, &mut index, Path::new(path))?;
+        }
         index.write()?;
         Ok(())
     })
@@ -568,25 +568,7 @@ pub async fn unstage_files(
 
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
-
-        match repo.head() {
-            Ok(head_ref) => {
-                let head_commit = head_ref.peel_to_commit()?;
-                let paths_iter = paths.iter().map(|s| Path::new(s.as_str()));
-                repo.reset_default(Some(&head_commit.into_object()), paths_iter)?;
-            }
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
-                // Fresh repo with no commits — just remove from index
-                let mut index = repo.index()?;
-                for path in &paths {
-                    index.remove_path(Path::new(path))?;
-                }
-                index.write()?;
-            }
-            Err(e) => return Err(GitError::from(e)),
-        }
-
-        Ok(())
+        unstage_paths(&repo, &paths)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -1300,6 +1282,35 @@ mod tests {
             git(&repo, &["status", "--porcelain"]),
             b"M  back\nD  conflict\nD  dir\n?? dir/\n"
         );
+    }
+
+    #[test]
+    fn a_path_is_never_read_as_a_glob_pattern() {
+        let (dir, repo) = repo_with("[id].tsx", b"one\n");
+        let write = |name: &str, content| fs::write(dir.path().join(name), content).unwrap();
+        write("i.tsx", b"one\n");
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "more"]);
+        write("i.tsx", b"two\n");
+        write("[id].tsx", b"two\n");
+        let status = || git(&repo, &["status", "--porcelain"]);
+
+        stage_hunks_in_repo(&repo, "[id].tsx", &[0]).unwrap();
+        assert_eq!(status(), b"M  [id].tsx\n M i.tsx\n");
+        git(&repo, &["add", "-A"]);
+        // Commands open the repository afresh; so must a test after a git call.
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        unstage_paths(&repo, &["[id].tsx"]).unwrap();
+        assert_eq!(status(), b" M [id].tsx\nM  i.tsx\n");
+    }
+
+    #[test]
+    fn unstaging_on_an_unborn_branch_removes_the_file_from_the_index() {
+        let (dir, repo) = setup_repo();
+        fs::write(dir.path().join("f"), b"one\n").unwrap();
+        stage(&repo, "f");
+        unstage_paths(&repo, &["f"]).unwrap();
+        assert_eq!(git(&repo, &["status", "--porcelain"]), b"?? f\n");
     }
 
     /// Split `git diff` output into its file header and its hunks.
