@@ -186,8 +186,8 @@ export function StagingChangesBlade() {
             tabIndex={-1}
             onKeyDown={(e) => {
               // For the editor, whose keys the global shortcuts leave alone.
-              if (e.key !== "Escape" || e.defaultPrevented || !isExpanded)
-                return;
+              // It stops the ones it uses, but prevents the default of all.
+              if (e.key !== "Escape" || !isExpanded) return;
               e.stopPropagation();
               setExpanded(false);
             }}

@@ -234,6 +234,13 @@ test("the keyboard expands the diff and comes back to the list", async ({
   await expect(page.locator(".view-line", { hasText: "bb" })).toBeVisible();
   // From within the editor too, whose own Escape only unticks lines.
   await page.locator(".modified .view-line", { hasText: "bb" }).click();
+  await page.locator(".line-stage-checkbox").first().click();
+  await expect(page.locator(".line-stage-checkbox-checked")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".line-stage-checkbox-checked")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Restore diff" }),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Expand diff" })).toBeVisible();
   await page.getByText("b.txt", { exact: true }).first().click();

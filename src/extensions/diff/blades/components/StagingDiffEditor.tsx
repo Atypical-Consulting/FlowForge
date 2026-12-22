@@ -106,17 +106,19 @@ export function StagingDiffEditor({
     [inline, forceSideBySide, collapseUnchanged, contextLines],
   );
 
+  // The set and not `lineSelection`, which is new on every render: rebuilding
+  // the zones between the press and the release of a click loses that click.
+  const selectedLines = lineSelection?.selectedLines;
+
   // Count selected lines in a specific hunk
   const selectedLinesInHunk = useCallback(
     (hunkIndex: number): number => {
-      if (!lineSelection || lineSelection.selectedLines.size === 0) return 0;
+      if (!selectedLines || selectedLines.size === 0) return 0;
       const hunk = hunks[hunkIndex];
       if (!hunk) return 0;
-      return changedLineIds(hunk).filter((id) =>
-        lineSelection.selectedLines.has(id),
-      ).length;
+      return changedLineIds(hunk).filter((id) => selectedLines.has(id)).length;
     },
-    [lineSelection, hunks],
+    [selectedLines, hunks],
   );
 
   // Build ViewZone DOM nodes and glyph margin decorations
@@ -293,7 +295,7 @@ export function StagingDiffEditor({
   // A deleted file is shown alone, in the main editor.
   const oldSideEditor = kind === "deleted" ? modifiedEditor : originalEditor;
   useEffect(() => {
-    if (!lineSelection) return;
+    if (!selectedLines) return;
     const collections = (["addition", "deletion"] as const).map((origin) => {
       const target = origin === "addition" ? modifiedEditor : oldSideEditor;
       const decorations = hunks
@@ -302,7 +304,7 @@ export function StagingDiffEditor({
         .map((line) => {
           const id = lineId(line) as LineId;
           const lineNumber = Number(id.slice(1));
-          const isSelected = lineSelection.selectedLines.has(id);
+          const isSelected = selectedLines.has(id);
           return {
             range: {
               startLineNumber: lineNumber,
@@ -329,7 +331,7 @@ export function StagingDiffEditor({
     return () => {
       for (const collection of collections) collection?.clear();
     };
-  }, [modifiedEditor, oldSideEditor, hunks, lineSelection]);
+  }, [modifiedEditor, oldSideEditor, hunks, selectedLines]);
 
   // The inline view turns the old side's glyph margin off; it is where the
   // checkboxes of deleted lines go.
