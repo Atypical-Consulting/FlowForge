@@ -140,3 +140,74 @@ jobs:
           # A library from Homebrew would keep the app from starting elsewhere.
           otool -L target/debug/bundle/macos/FlowForge.app/Contents/MacOS/flowforge | tail -n +2 | tee libs.txt
           ! grep -vE '^\s+(/usr/lib/|/System/)' libs.txt
+
+  # The app as it is shipped, in its own window: the other jobs replace the
+  # window, or only run on macOS.
+  packaged-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # A release build, but not one that takes ten minutes to optimise.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      # Also keeps tauri-driver.
+      - name: Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: . -> target
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf webkitgtk-webdriver xvfb
+
+      - name: Install tauri-driver
+        if: runner.os == 'Linux'
+        run: cargo install tauri-driver --version 2.2.0 --locked
+
+      - name: Build the app
+        run: |
+          npm ci
+          npx tauri build --no-bundle
+
+      - name: Use the app (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x900x24" node e2e/packaged.ts target/release/flowforge screenshots
+
+      - name: Use the app (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          # The port that the driver joins, and the driver of this very WebView2.
+          $policy = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $policy -Force | Out-Null
+          New-ItemProperty $policy -Name flowforge.exe -Value '--remote-debugging-port=9222' | Out-Null
+          $version = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile driver.zip
+          Expand-Archive driver.zip driver
+          $env:EDGEWEBDRIVER = "$PWD\driver"
+          node e2e/packaged.ts target/release/flowforge.exe screenshots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: packaged-app-${{ runner.os }}
+          path: screenshots
