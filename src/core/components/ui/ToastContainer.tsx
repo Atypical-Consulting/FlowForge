@@ -55,7 +55,10 @@ export function ToastContainer() {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col-reverse gap-2">
+    <div
+      role="status"
+      className="fixed bottom-4 right-4 z-50 flex flex-col-reverse gap-2"
+    >
       <AnimatePresence mode="popLayout">
         {visibleToasts.map((toast) => (
           <Toast
