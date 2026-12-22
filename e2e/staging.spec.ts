@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { expect, type Repo, test } from "./fixtures";
 
+// Stop the UI's polling before the fixture stops the backend it polls.
+test.afterEach(({ page }) => page.close());
+
 test("leaves the diff views without an editor error", async ({
   app,
   page,

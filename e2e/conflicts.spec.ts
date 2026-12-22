@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { type App, expect, type Repo, test } from "./fixtures";
 
+// Stop the UI's polling before the fixture stops the backend it polls.
+test.afterEach(({ page }) => page.close());
+
 const base = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
 const text = (edits: Record<number, string>) =>
   `${base.map((l, i) => edits[i + 1] ?? l).join("\n")}\n`;
@@ -50,4 +53,46 @@ test("accepting one side keeps what the other merged cleanly", async ({
     .poll(() => repo.git("log", "-1", "--format=%P").split(" ").length)
     .toBe(2);
   expect(repo.git("status", "--porcelain")).toBe("");
+});
+
+test("edits each result on its own", async ({
+  app,
+  page,
+  createRepo,
+  browserName,
+}) => {
+  // Desktop Chrome is emulated as Windows, where Monaco listens to Ctrl.
+  const mod = browserName === "chromium" ? "Control" : "ControlOrMeta";
+  const repo = createRepo();
+  conflict(
+    repo,
+    { "a.txt": "a\n", "b.txt": "b\n" },
+    { "a.txt": "a ours\n", "b.txt": "b ours\n" },
+    { "a.txt": "a theirs\n", "b.txt": "b theirs\n" },
+  );
+  await openResolver(app, page, repo);
+  const result = page.locator(".monaco-editor").last();
+  await expect(result).toContainText("a ours");
+  await result.locator(".view-line").first().click();
+  await page.keyboard.press(`${mod}+a`);
+  await page.keyboard.type("mergedx");
+  await page.keyboard.press("Backspace"); // must not navigate back
+  await expect(result).toContainText("merged");
+  await expect(
+    page.getByRole("button", { name: "Mark file as resolved" }),
+  ).toBeEnabled();
+
+  await page.getByRole("button", { name: /b\.txt.*resolved/ }).click();
+  await expect(result).toContainText("b ours");
+  await page.getByRole("button", { name: /a\.txt.*resolved/ }).click();
+  await expect(result).toContainText("merged");
+  // Undo must not bring the text of b.txt into a.txt.
+  await result.locator(".view-line").first().click();
+  await page.keyboard.press(`${mod}+z`);
+  await page.keyboard.press(`${mod}+z`);
+  await page.keyboard.type("!"); // proves the undo has been handled
+  await expect(result).toContainText("!");
+  await expect(result).toContainText("merged");
+  await page.getByRole("button", { name: "Mark file as resolved" }).click();
+  await expect.poll(() => repo.read("a.txt")).toContain("merged");
 });

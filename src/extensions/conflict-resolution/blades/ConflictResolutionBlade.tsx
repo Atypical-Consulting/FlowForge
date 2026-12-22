@@ -251,6 +251,8 @@ export function ConflictResolutionBlade({
 
                   {/* Result editor */}
                   <ConflictResultEditor
+                    // One undo history per file.
+                    key={activeFile.path}
                     content={activeFile.resultContent}
                     language={language}
                     onChange={handleResultChange}
