@@ -124,11 +124,35 @@ pub(crate) fn resolve_main_branch(repo: &Repository) -> String {
     {
         return config.main_branch;
     }
-    if repo.find_branch("main", git2::BranchType::Local).is_ok() {
-        "main".to_string()
-    } else {
-        "master".to_string()
+    let exists = |name| repo.find_branch(name, git2::BranchType::Local).is_ok();
+    // Neither is there in the clone of a repository whose default is develop.
+    let on_remote = |name| remote_branch(repo, name).is_some();
+    let main = exists("main") || !exists("master") && on_remote("main");
+    if main { "main" } else { "master" }.to_string()
+}
+
+/// The branch `name` as a remote has it: origin first.
+fn remote_branch<'r>(repo: &'r Repository, name: &str) -> Option<Branch<'r>> {
+    let remotes = repo.remotes().ok()?;
+    let mut remotes: Vec<&str> = remotes.iter().filter_map(Result::ok).collect();
+    remotes.sort_by_key(|remote| *remote != "origin");
+    remotes.iter().find_map(|remote| {
+        repo.find_branch(&format!("{remote}/{name}"), git2::BranchType::Remote).ok()
+    })
+}
+
+/// Make sure of a local branch `name` when a remote has it, like `git switch`.
+/// Returns whether it was missing here.
+fn take_from_remote(repo: &Repository, name: &str) -> Result<bool, GitflowError> {
+    if repo.find_branch(name, git2::BranchType::Local).is_ok() {
+        return Ok(false);
     }
+    let Some(remote) = remote_branch(repo, name) else { return Ok(false) };
+    let tip = remote.get().peel_to_commit()?;
+    let mut branch = patiently(|| repo.branch(name, &tip, false))?;
+    // Without it, the first push tracks it.
+    let _ = patiently(|| branch.set_upstream(remote.name().ok()));
+    Ok(true)
 }
 
 const DEFAULT_VERSION_TAG_PREFIX: &str = "v";
@@ -234,8 +258,8 @@ fn store_gitflow_config(repo: &Repository, config: &GitflowConfig) -> Result<(),
 /// unit-tested against a temporary repository without Tauri state.
 ///
 /// 1. Validates branch names and prefixes
-/// 2. Verifies the main branch exists
-/// 3. Creates the develop branch from main if it doesn't exist
+/// 2. Verifies the main branch exists, here or on a remote
+/// 3. Creates the develop branch from the remote one or, without any, from main
 /// 4. Switches to the develop branch with a *safe* checkout: if develop is
 ///    already checked out nothing is touched, and if switching would overwrite
 ///    uncommitted changes the switch is refused with
@@ -264,6 +288,10 @@ pub fn init_gitflow_in_repo(
     let lock = crate::git::repository::lock_index();
 
     // 1. Verify main branch exists
+    let mut created = Vec::new();
+    if take_from_remote(repo, &config.main_branch)? {
+        created.push(&config.main_branch);
+    }
     if repo
         .find_branch(&config.main_branch, git2::BranchType::Local)
         .is_err()
@@ -286,11 +314,16 @@ pub fn init_gitflow_in_repo(
             }
             false // Branch exists, not created
         }
+        Err(_) if take_from_remote(repo, &config.develop_branch)? => {
+            created.push(&config.develop_branch);
+            false
+        }
         Err(_) => {
             // Develop doesn't exist - create it from main branch HEAD
             let main_branch = repo.find_branch(&config.main_branch, git2::BranchType::Local)?;
             let main_commit = main_branch.get().peel_to_commit()?;
             patiently(|| repo.branch(&config.develop_branch, &main_commit, false))?;
+            created.push(&config.develop_branch);
             true // Branch was created
         }
     };
@@ -303,11 +336,10 @@ pub fn init_gitflow_in_repo(
     //    and never forces the working tree.
     let switched_to_develop =
         checkout_branch_safe(repo, &config.develop_branch).inspect_err(|_| {
-            if develop_created
-                && let Ok(mut branch) =
-                    repo.find_branch(&config.develop_branch, git2::BranchType::Local)
-            {
-                let _ = branch.delete();
+            for name in created {
+                if let Ok(mut branch) = repo.find_branch(name, git2::BranchType::Local) {
+                    let _ = branch.delete();
+                }
             }
         })?;
 
@@ -468,6 +500,37 @@ mod tests {
         assert_eq!(read_file(&repo, "a.txt"), "a\nlocal\n");
         assert!(modification_state(&repo, "a.txt").0, "staged change lost");
         assert_eq!(read_file(&repo, "b.txt"), "untracked\n");
+    }
+
+    /// A clone only has the default branch; the others are on the remote.
+    #[test]
+    fn init_in_a_clone_uses_the_branches_of_the_remote() {
+        for default in ["main", "develop"] {
+            let (_dir, repo) = init_repo();
+            let main = repo.head().unwrap().target().unwrap();
+            create_and_checkout(&repo, "develop");
+            let develop = commit_file(&repo, "d.txt", "d\n", "on develop");
+            repo.remote("origin", "https://example.test/r.git").unwrap();
+            repo.reference("refs/remotes/origin/main", main, true, "").unwrap();
+            repo.reference("refs/remotes/origin/develop", develop, true, "").unwrap();
+            checkout(&repo, default);
+            let other = if default == "main" { "develop" } else { "main" };
+            repo.find_branch(other, git2::BranchType::Local).unwrap().delete().unwrap();
+            assert_eq!(effective_config(&repo).main_branch, "main");
+
+            let result = init_gitflow_in_repo(&repo, &GitflowConfig::default(), false).unwrap();
+
+            assert!(!result.develop_created);
+            for (name, tip) in [("main", main), ("develop", develop)] {
+                let branch = repo.find_branch(name, git2::BranchType::Local).unwrap();
+                assert_eq!(branch.get().target(), Some(tip), "{name} in a clone of {default}");
+                if name == other {
+                    let upstream = branch.upstream().unwrap().name().unwrap().to_string();
+                    assert_eq!(upstream, format!("origin/{name}"));
+                }
+            }
+            assert_eq!(read_file(&repo, "d.txt"), "d\n");
+        }
     }
 
     /// On `main` with a local change that conflicts with an existing, diverged

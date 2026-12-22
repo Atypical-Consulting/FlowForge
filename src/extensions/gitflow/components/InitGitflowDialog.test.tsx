@@ -33,3 +33,18 @@ it("closes once initialised, even when the refresh fails", async () => {
     expect.stringContaining("Gitflow initialized!"),
   );
 });
+
+it("does not suggest develop as the main branch of a clone that starts on it", () => {
+  useGitOpsStore.setState({
+    gitflowStatus: {
+      currentBranch: "develop",
+      context: {
+        hasMain: false,
+        hasDevelop: true,
+        config: { mainBranch: "main", developBranch: "develop" },
+      },
+    },
+  } as never);
+  render(<InitGitflowDialog open onOpenChange={() => {}} />);
+  expect(screen.getByLabelText("Main branch")).toHaveValue("main");
+});
