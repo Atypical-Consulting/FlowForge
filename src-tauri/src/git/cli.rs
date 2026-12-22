@@ -3,9 +3,10 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use crate::git::error::GitError;
+use crate::git::transport::give_up_on_silence;
 
 /// Hooks `git commit` runs.
 const COMMIT_HOOKS: [&str; 4] = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
@@ -21,7 +22,20 @@ pub(crate) fn git_command() -> Command {
     #[cfg(test)]
     command.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
     #[cfg(target_os = "macos")]
-    command.env("PATH", search_path());
+    command.envs(shell_environment().iter().map(|(name, value)| (name, value)));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // ssh asks for passphrases on the terminal the app was started from,
+        // where nobody looks. Without one it fails, and says why.
+        // SAFETY: setsid is allowed between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                setsid();
+                Ok(())
+            });
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -31,33 +45,75 @@ pub(crate) fn git_command() -> Command {
     command
 }
 
-/// An app started from the Finder does not get the shell's PATH, where hooks
-/// expect to find node, gpg or git-lfs. Ask the login shell for it, once.
+#[cfg(unix)]
+unsafe extern "C" {
+    fn setsid() -> i32;
+    fn killpg(group: i32, signal: i32) -> i32;
+}
+
+/// End a `git_command` and the programs it started: ssh, hooks, filters.
+pub(crate) fn end(child: &mut Child) {
+    #[cfg(unix)]
+    // SAFETY: a plain system call. The child leads its own group, see above, and
+    // its number is not given to another process before `wait`.
+    unsafe {
+        const SIGKILL: i32 = 9;
+        killpg(child.id() as i32, SIGKILL);
+    }
+    #[cfg(windows)]
+    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
+    let _ = child.kill();
+}
+
+/// An app started from the Finder does not get what the shell sets: the PATH,
+/// where hooks expect to find node, gpg or git-lfs, the proxy of the network
+/// and the agent that holds the SSH keys. Ask the login shell for it, once.
 #[cfg(target_os = "macos")]
-fn search_path() -> &'static str {
-    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    PATH.get_or_init(|| {
+fn shell_environment() -> &'static [(String, String)] {
+    static ENVIRONMENT: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    ENVIRONMENT.get_or_init(|| {
         let path = std::env::var("PATH").unwrap_or_default();
         if path.split(':').any(|dir| dir.starts_with("/opt/") || dir == "/usr/local/bin") {
-            return path; // started from a shell
+            return Vec::new(); // started from a shell
         }
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
             let output = Command::new(shell)
-                .args(["-ilc", "printf '\\n%s' \"$PATH\""])
+                .args(["-ilc", "printf '\\0'; /usr/bin/env -0"])
                 .stdin(Stdio::null())
                 .output();
             let _ = send.send(output);
         });
         // A profile that waits for something must not block the app.
         let from_shell = receive.recv_timeout(std::time::Duration::from_secs(5));
-        let from_shell = from_shell.ok().and_then(Result::ok).and_then(|output| {
-            let text = String::from_utf8(output.stdout).ok()?;
-            text.lines().last().filter(|line| line.contains("/bin")).map(str::to_string)
-        });
-        from_shell.unwrap_or_else(|| format!("{path}:/opt/homebrew/bin:/usr/local/bin"))
+        let output = from_shell.ok().and_then(Result::ok).map(|output| output.stdout);
+        let mut environment = parse_environment(&output.unwrap_or_default());
+        if !environment.iter().any(|(name, value)| name == "PATH" && value.contains("/bin")) {
+            environment.push(("PATH".to_string(), format!("{path}:/opt/homebrew/bin:/usr/local/bin")));
+        }
+        environment
     })
+}
+
+/// The variables that matter to git, after whatever the profile printed.
+#[cfg(target_os = "macos")]
+fn parse_environment(output: &[u8]) -> Vec<(String, String)> {
+    let output = String::from_utf8_lossy(output);
+    let variables = output.split('\0').skip(1).filter_map(|line| line.split_once('='));
+    variables
+        .filter(|(name, _)| {
+            let proxy = ["http_proxy", "https_proxy", "all_proxy", "no_proxy"];
+            matches!(*name, "PATH" | "SSH_AUTH_SOCK") || proxy.contains(&&*name.to_lowercase())
+        })
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn search_path() -> String {
+    let from_shell = shell_environment().iter().find(|(name, _)| name == "PATH");
+    from_shell.map_or_else(|| std::env::var("PATH").unwrap_or_default(), |(_, path)| path.clone())
 }
 
 /// Whether there is a git to call. It writes working trees the way the user's
@@ -84,7 +140,12 @@ pub(crate) fn run_git(
     envs: &[(&str, String)],
     input: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let mut child = git_command()
+    let mut command = git_command();
+    // In a partial clone, any command may have to download files.
+    if let Ok(config) = repo.config() {
+        give_up_on_silence(&mut command, &config);
+    }
+    let mut child = command
         .args(args)
         .envs(envs.iter().map(|(name, value)| (name, value)))
         .current_dir(repo.workdir().unwrap_or(repo.path()))
@@ -197,4 +258,21 @@ pub(crate) fn commit_with_git(
         })
     })?;
     Ok(repo.head()?.peel_to_commit()?.id())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_proxy_and_the_ssh_agent_of_the_shell_are_used() {
+        let printed = b"Welcome!\nA=b\0PATH=/usr/bin:/opt/x/bin\0EDITOR=vi\0https_proxy=http://p:1\0\
+            SSH_AUTH_SOCK=/tmp/agent\0MULTI=a\nPATH=no\0";
+        let expected = [
+            ("PATH", "/usr/bin:/opt/x/bin"),
+            ("https_proxy", "http://p:1"),
+            ("SSH_AUTH_SOCK", "/tmp/agent"),
+        ];
+        assert_eq!(parse_environment(printed), expected.map(|(n, v)| (n.to_string(), v.to_string())));
+    }
 }

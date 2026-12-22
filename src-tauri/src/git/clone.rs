@@ -6,17 +6,15 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use specta_typescript::Number;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
 use tauri::ipc::Channel;
 
-use crate::git::cli::{git_available, git_command};
+use crate::git::cli::git_available;
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
 use crate::git::remote::{PROGRESS_INTERVAL, at_most_every, transport_message};
+use crate::git::transport::{self, Progress};
 
 /// Progress events for clone operations.
 ///
@@ -180,14 +178,63 @@ static CLONE_RUN: AtomicU32 = AtomicU32::new(0);
 
 /// Stop the clone in progress; it then fails with "Clone cancelled".
 ///
-/// ponytail: libgit2 offers no way to interrupt a connection attempt.
+/// ponytail: without git, a connection attempt cannot be interrupted.
 #[tauri::command]
 pub async fn cancel_clone() -> Result<(), GitError> {
     CLONE_RUN.fetch_add(1, Ordering::SeqCst);
     Ok(())
 }
 
-fn clone_into(
+fn cancelled_error() -> GitError {
+    GitError::OperationFailed("Clone cancelled".to_string())
+}
+
+/// Clone with git, for its settings of all kinds and its filters (Git LFS...).
+pub(crate) fn clone_into(
+    url: &str,
+    destination: &Path,
+    progress: Channel<CloneProgress>,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), GitError> {
+    if !git_available() {
+        return clone_with_libgit2(url, destination, progress, cancelled);
+    }
+    let folder = destination.to_string_lossy();
+    let on_progress = move |Progress { phase, current, total, bytes }: Progress| {
+        let event = match phase {
+            "Receiving objects" => CloneProgress::Receiving { received: current, total, bytes },
+            "Resolving deltas" => CloneProgress::Resolving { current, total },
+            "Updating files" | "Filtering content" => {
+                CloneProgress::Checkout { current, total, path: String::new() }
+            }
+            _ => return,
+        };
+        let _ = progress.send(event);
+    };
+    let args = ["clone", "--progress", "--", url, &*folder];
+    let (cloned, _, said) = transport::run(None, &args, on_progress, &cancelled)
+        .map_err(GitError::CloneFailed)?;
+    if cancelled() {
+        let _ = std::fs::remove_dir_all(destination);
+        return Err(cancelled_error());
+    }
+    if cloned {
+        return Ok(());
+    }
+    // Everything was received: keep it, as git does.
+    if said.contains("Clone succeeded, but checkout failed") {
+        return Err(GitError::CloneFailed(format!(
+            "The repository was cloned to {folder}, but its files could not all be written: {said}"
+        )));
+    }
+    Err(GitError::CloneFailed(match transport::error(&said) {
+        GitError::NetworkError(m) | GitError::AuthenticationFailed(m) | GitError::OperationFailed(m) => m,
+        e => e.to_string(),
+    }))
+}
+
+/// Without git, see `git_available`.
+fn clone_with_libgit2(
     url: &str,
     destination: &Path,
     progress_channel: Channel<CloneProgress>,
@@ -235,98 +282,24 @@ fn clone_into(
     // Build and execute clone
     let mut builder = git2::build::RepoBuilder::new();
     builder.fetch_options(fetch_options);
-    let with_git = git_available();
     let mut checkout = git2::build::CheckoutBuilder::new();
-    if with_git {
-        checkout.dry_run(); // not here, see below
-    } else {
-        let mut due = at_most_every(PROGRESS_INTERVAL);
-        let progress = progress_channel.clone();
-        checkout.progress(move |_, current, total| {
-            if due() {
-                let _ = progress.send(CloneProgress::Checkout {
-                    current: current as u32,
-                    total: total as u32,
-                    path: String::new(),
-                });
-            }
-        });
-    }
+    let mut due = at_most_every(PROGRESS_INTERVAL);
+    checkout.progress(move |_, current, total| {
+        if due() {
+            let _ = progress_channel.send(CloneProgress::Checkout {
+                current: current as u32,
+                total: total as u32,
+                path: String::new(),
+            });
+        }
+    });
     builder.with_checkout(checkout);
 
-    let cancelled_error = || GitError::OperationFailed("Clone cancelled".to_string());
-    let repo = builder.clone(url, destination).map_err(|e| {
-        if cancelled() {
-            cancelled_error()
-        } else {
-            GitError::CloneFailed(transport_message(&e))
-        }
-    })?;
-    // An empty repository has nothing to write.
-    if !with_git || repo.head().is_err() {
-        return Ok(());
+    match builder.clone(url, destination) {
+        Ok(_) => Ok(()),
+        Err(_) if cancelled() => Err(cancelled_error()),
+        Err(e) => Err(GitError::CloneFailed(transport_message(&e))),
     }
-    let written = checkout_with_git(destination, progress_channel, &cancelled);
-    if cancelled() {
-        drop(repo);
-        let _ = std::fs::remove_dir_all(destination);
-        return Err(cancelled_error());
-    }
-    // Everything was received: keep it, as git does.
-    written.map_err(|e| {
-        GitError::CloneFailed(format!(
-            "The repository was cloned to {}, but its files could not all be written: {e}",
-            destination.display()
-        ))
-    })
-}
-
-/// Write the files of a new clone. Git does it for its filters (Git LFS...).
-fn checkout_with_git(
-    destination: &Path,
-    progress: Channel<CloneProgress>,
-    cancelled: impl Fn() -> bool,
-) -> Result<(), String> {
-    let mut child = git_command()
-        .args(["checkout", "--force", "--progress"])
-        .current_dir(destination)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let stderr = child.stderr.take();
-    // "Updating files:  45% (450/1000)", each over the previous one.
-    let reader = std::thread::spawn(move || {
-        let mut printed = Vec::new();
-        for part in stderr.into_iter().flat_map(|e| BufReader::new(e).split(b'\r')).flatten() {
-            for line in String::from_utf8_lossy(&part).lines() {
-                let counts = line.rsplit_once('(').and_then(|(_, rest)| rest.split_once(')'));
-                let counts = counts.and_then(|(counts, _)| counts.split_once('/'));
-                match counts.map(|(current, total)| (current.parse(), total.parse())) {
-                    Some((Ok(current), Ok(total))) => {
-                        let path = String::new();
-                        let _ = progress.send(CloneProgress::Checkout { current, total, path });
-                    }
-                    _ => printed.push(line.to_string()),
-                }
-            }
-        }
-        printed.join("\n")
-    });
-    let status = loop {
-        if cancelled() {
-            let _ = child.kill();
-        }
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status;
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    };
-    if status.success() || cancelled() {
-        return Ok(());
-    }
-    Err(reader.join().unwrap_or_default().trim().to_string())
 }
 
 #[cfg(test)]
@@ -407,8 +380,22 @@ mod tests {
         std::fs::remove_dir_all(&destination).unwrap();
 
         // Cancelled once everything is received, while the files are written.
-        let received = || destination.join(".git/refs/remotes/origin/main").exists();
+        let received = || destination.join(".git/packed-refs").exists();
         clone_into(&url, &destination, Channel::new(|_| Ok(())), received).unwrap_err();
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn a_clone_from_a_silent_server_can_be_cancelled() {
+        // Accepts connections, never says a word.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x.git", server.local_addr().unwrap());
+        let parent = tempfile::tempdir().unwrap();
+        let destination = parent.path().join("clone");
+        let start = std::time::Instant::now();
+        let cancelled = || start.elapsed() > std::time::Duration::from_millis(300);
+        let err = clone_into(&url, &destination, Channel::new(|_| Ok(())), cancelled).unwrap_err();
+        assert!(err.to_string().contains("Clone cancelled"), "{err}");
         assert!(!destination.exists());
     }
 

@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useToastStore } from "@/framework/stores/toast";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -68,6 +69,7 @@ describe("CloneForm", () => {
     [" https://example.test/team/app/ ", "https://example.test/team/app"],
     ["ssh://git@example.test:22/team/app.git", null],
     ["deploy@example.test:team/app.git", null],
+    ["work:team/app.git", null], // a Host of ~/.ssh/config
     ["/srv/git/app.git", null],
   ])("accepts the address %s", async (typed, sent) => {
     mockCommands.cloneRepository.mockReturnValue(new Promise(() => {}));
@@ -87,8 +89,14 @@ describe("CloneForm", () => {
 
   it("rejects what cannot be a repository address", async () => {
     render(<CloneForm />);
-    typeUrl("not/an address");
-    expect(screen.getByRole("button", { name: "Clone" })).toBeDisabled();
+    for (const address of [
+      "not/an address",
+      "ftp://example.test/app",
+      "https:/example.test/app",
+    ]) {
+      typeUrl(address);
+      expect(screen.getByRole("button", { name: "Clone" })).toBeDisabled();
+    }
   });
 
   it("cancels a running clone and goes back to the form", async () => {
@@ -108,7 +116,15 @@ describe("CloneForm", () => {
     typeUrl("https://example.test/team/app.git");
     await screen.findByDisplayValue("/home/me/repo/app");
     fireEvent.click(screen.getByRole("button", { name: "Clone" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await screen.findByRole("button", { name: "Cancel" });
+    // Even while the files are written, which can take long with Git LFS.
+    act(() =>
+      useGitOpsStore.getState().updateCloneProgress({
+        event: "checkout",
+        data: { current: 1, total: 9, path: "" },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(await screen.findByLabelText("Repository URL")).toHaveValue(
       "https://example.test/team/app.git",

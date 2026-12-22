@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use specta_typescript::Number;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,10 +19,11 @@ use tauri::State;
 
 use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
-use crate::git::cli::{has_hook, run_git, run_hook};
+use crate::git::cli::{git_available, run_hook};
 use crate::git::error::GitError;
 use crate::git::repository::{lock_index, unhide_racy_edits};
 use crate::git::RepositoryState;
+use crate::git::transport::{self, Progress, UNKNOWN_HOST_KEY};
 
 /// Progress events for remote sync operations.
 /// Uses tagged enum serialization for frontend type safety.
@@ -150,9 +152,6 @@ async fn get_repo_path(state: &State<'_, RepositoryState>) -> Result<PathBuf, Gi
         .await
         .ok_or_else(|| GitError::NotFound("No repository open".to_string()))
 }
-
-const UNKNOWN_HOST_KEY: &str = "the server's SSH key is unknown or has changed. Connect once \
-    with ssh in a terminal to check and accept it";
 
 /// What libgit2 reports, in words when it is only "invalid ssh hostkey".
 pub(crate) fn transport_message(e: &git2::Error) -> String {
@@ -297,12 +296,21 @@ pub fn push_branch(
         )?,
     };
 
+    let refspec = format!("refs/heads/{branch_name}:refs/heads/{target}");
     // The tracking ref may be stale: a branch deleted on the server (typically
     // after its pull request was merged) has to be pushed again.
-    if !set_upstream
+    let nothing_to_push = if git_available() {
+        push_with_git(repo, remote_name, &refspec, &tracking_name, progress)? && !set_upstream
+    } else if !set_upstream
         && remote_oid == Some(local_oid)
         && remote_has_branch(&mut remote_obj, &target)?
     {
+        true
+    } else {
+        push_with_libgit2(&mut remote_obj, &refspec, &tracking_name, progress)?;
+        false
+    };
+    if nothing_to_push {
         return Ok(SyncResult {
             success: true,
             message: format!(
@@ -316,14 +324,6 @@ pub fn push_branch(
             up_to_date: true,
             upstream_set: false,
         });
-    }
-
-    let refspec = format!("refs/heads/{branch_name}:refs/heads/{target}");
-    if has_hook(repo, "pre-push") {
-        // libgit2 runs no hooks. Git LFS uploads its files in this one.
-        push_with_git(repo, remote_name, &refspec, &tracking_name)?;
-    } else {
-        push_with_libgit2(&mut remote_obj, &refspec, &tracking_name, progress)?;
     }
 
     let mut branch = repo.find_branch(&branch_name, git2::BranchType::Local)?;
@@ -372,19 +372,49 @@ fn not_up_to_date(tracking_name: &str) -> GitError {
     GitError::PushRejected(format!("{tracking_name} has commits you do not have"))
 }
 
+/// Progress of a git command, as sync events.
+fn sync_progress(sink: ProgressSink) -> impl FnMut(transport::Progress) {
+    move |Progress { phase, current, total, bytes }| {
+        sink(match phase {
+            "Counting objects" => SyncProgress::Counting { current, total },
+            "Compressing objects" => SyncProgress::Compressing { current, total },
+            "Resolving deltas" => SyncProgress::Resolving { current, total },
+            _ => SyncProgress::Transferring { current, total, bytes },
+        });
+    }
+}
+
+/// Push with git. Returns whether the server had everything already.
 fn push_with_git(
     repo: &git2::Repository,
     remote_name: &str,
     refspec: &str,
     tracking_name: &str,
-) -> Result<(), GitError> {
-    run_git(repo, &["push", "--quiet", remote_name, refspec], &[], &[]).map(drop).map_err(|printed| {
-        if printed.contains("(fetch first)") || printed.contains("(non-fast-forward)") {
-            not_up_to_date(tracking_name)
-        } else {
-            GitError::OperationFailed(printed)
+    progress: ProgressSink,
+) -> Result<bool, GitError> {
+    let folder = repo.workdir().unwrap_or(repo.path());
+    let args = ["push", "--porcelain", "--progress", "--", remote_name, refspec];
+    let (pushed, output, said) =
+        transport::run(Some(folder), &args, sync_progress(progress), || false)
+            .map_err(GitError::OperationFailed)?;
+    // One "<flag>\t<from>:<to>\t<summary>" for each address of the remote.
+    let refs: Vec<_> = output.lines().filter_map(|line| line.split_once('\t')).collect();
+    if pushed {
+        return Ok(!refs.is_empty() && refs.iter().all(|(flag, _)| *flag == "="));
+    }
+    let refused = refs.iter().find(|(flag, _)| *flag == "!").and_then(|(_, rest)| rest.split_once('\t'));
+    match refused {
+        Some((_, why)) if why.contains("(fetch first)") || why.contains("(non-fast-forward)") => {
+            Err(not_up_to_date(tracking_name))
         }
-    })
+        // A server hook or a protected branch: pulling would not help.
+        Some((_, why)) => {
+            let said = if said.is_empty() { why } else { &format!("{said}\n{why}") };
+            Err(GitError::OperationFailed(format!("{tracking_name} was refused: {said}")))
+        }
+        // The pre-push hook may write to both.
+        None => Err(transport::error(format!("{said}\n{output}").trim())),
+    }
 }
 
 fn push_with_libgit2(
@@ -444,44 +474,31 @@ fn push_with_libgit2(
     }
 }
 
-/// Fetch every branch from `remote_name` without merging.
-///
-/// Reports how many remote-tracking refs changed and how many commits were
-/// new to this repository.
-pub fn fetch_remote(
+/// Every ref and what it points at, symbolic ones excepted.
+fn all_refs(repo: &git2::Repository) -> Result<HashMap<Vec<u8>, git2::Oid>, GitError> {
+    let refs = repo.references()?.flatten();
+    Ok(refs.filter_map(|r| Some((r.name_bytes().to_vec(), r.target()?))).collect())
+}
+
+fn fetch_with_libgit2(
     repo: &git2::Repository,
     remote_name: &str,
     progress: ProgressSink,
-) -> Result<SyncResult, GitError> {
+) -> Result<(), GitError> {
     // Its own handle: it is the one that forgets, see below.
     let fetching = git2::Repository::open(repo.path())?;
-    let mut remote_obj = fetching
-        .find_remote(remote_name)
-        .map_err(|_| GitError::RemoteNotFound(remote_name.to_string()))?;
-
-    let tips_before = remote_tracking_tips(repo, remote_name);
-    let updates: Arc<Mutex<Vec<(String, git2::Oid, git2::Oid)>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut remote_obj = fetching.find_remote(remote_name)?;
 
     let mut callbacks = git2::RemoteCallbacks::new();
 
-    let progress_transfer = progress.clone();
     let mut due = at_most_every(PROGRESS_INTERVAL);
     callbacks.transfer_progress(move |stats| {
-        if !due() {
-            return true;
-        }
-        progress_transfer(SyncProgress::Transferring {
-            current: stats.received_objects() as u32,
-            total: stats.total_objects() as u32,
-            bytes: stats.received_bytes() as u64,
-        });
-        true
-    });
-
-    let updates_sink = updates.clone();
-    callbacks.update_tips(move |refname, old, new| {
-        if let Ok(mut list) = updates_sink.lock() {
-            list.push((refname.to_string(), old, new));
+        if due() {
+            progress(SyncProgress::Transferring {
+                current: stats.received_objects() as u32,
+                total: stats.total_objects() as u32,
+                bytes: stats.received_bytes() as u64,
+            });
         }
         true
     });
@@ -501,15 +518,46 @@ pub fn fetch_remote(
         std::fs::write(&shallow, boundary)
             .map_err(|e| GitError::OperationFailed(format!("Cannot write .git/shallow: {e}")))?;
     }
-    fetched.map_err(map_transport_error)?;
+    fetched.map_err(map_transport_error)
+}
 
-    let updates = updates.lock().map(|u| u.clone()).unwrap_or_default();
+/// Fetch every branch from `remote_name` without merging.
+///
+/// Reports how many remote-tracking refs changed and how many commits were
+/// new to this repository.
+pub fn fetch_remote(
+    repo: &git2::Repository,
+    remote_name: &str,
+    progress: ProgressSink,
+) -> Result<SyncResult, GitError> {
+    repo.find_remote(remote_name)
+        .map_err(|_| GitError::RemoteNotFound(remote_name.to_string()))?;
+
+    let tips_before = remote_tracking_tips(repo, remote_name);
+    let refs_before = all_refs(repo)?;
+
+    if git_available() {
+        let folder = repo.workdir().unwrap_or(repo.path());
+        let args = ["fetch", "--progress", "--", remote_name];
+        let (fetched, _, said) =
+            transport::run(Some(folder), &args, sync_progress(progress), || false)
+                .map_err(GitError::OperationFailed)?;
+        if !fetched {
+            return Err(transport::error(&said));
+        }
+    } else {
+        fetch_with_libgit2(repo, remote_name, progress)?;
+    }
+
+    let refs = all_refs(repo)?;
     // New tags and pruned branches are changes too, just not updated branches.
-    let up_to_date = updates.is_empty();
-    let new_tips: Vec<git2::Oid> = updates
+    let up_to_date = refs == refs_before;
+    let new_tips: Vec<git2::Oid> = refs
         .iter()
-        .filter(|(name, _, new)| name.starts_with("refs/remotes/") && !new.is_zero())
-        .map(|(_, _, new)| *new)
+        .filter(|(name, tip)| {
+            name.starts_with(b"refs/remotes/") && refs_before.get(*name) != Some(tip)
+        })
+        .map(|(_, tip)| *tip)
         .collect();
     let updated_refs = new_tips.len() as u32;
     let new_commits = count_new_commits(repo, &new_tips, &tips_before)?;
@@ -1051,6 +1099,22 @@ mod tests {
         assert!(fx.work.workdir().unwrap().join("hook-ran").exists());
         assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
         assert_eq!(fx.work.refname_to_id("refs/remotes/origin/main").unwrap(), oid);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_push_shows_what_the_server_says() {
+        use std::os::unix::fs::PermissionsExt;
+        let fx = fixture();
+        let hook = fx.bare.join("hooks/pre-receive");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, "#!/bin/sh\necho 'Use a pull request.'; exit 1\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        commit_file(&fx.work, "b.txt", "b");
+
+        let err = push_branch(&fx.work, "origin", noop_sink()).unwrap_err();
+
+        assert!(matches!(&err, GitError::OperationFailed(m) if m.contains("Use a pull request.")), "{err:?}");
     }
 
     #[test]

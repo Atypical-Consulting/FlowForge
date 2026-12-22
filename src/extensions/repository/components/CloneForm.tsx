@@ -16,9 +16,9 @@ import { useGitOpsStore as useCloneStore } from "../../../core/stores/domain/git
 import { switchRepository } from "../lib/switchRepository";
 import { CloneProgress } from "./CloneProgress";
 
-/** Addresses Git can clone from: a URL, user@host:path, or a local path */
+/** Addresses Git can clone from: a URL, [user@]host:path, or a local path */
 const REPO_ADDRESS =
-  /^((https?|ssh|git|file):\/\/|[^\s/:@]+@[^\s/:]+:|\/|[a-z]:[/\\]).+/i;
+  /^((https?|ssh|git|file):\/\/|\/|[a-z]:[/\\]|([^\s/:@]+@)?(?!https?:)[^\s/:@]+:(?!\/\/)).+/i;
 
 /** Name of the folder to clone into: the last segment, without ".git" */
 function extractRepoName(url: string): string | null {
@@ -157,8 +157,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
         <Button
           variant="outline"
           onClick={handleCancelClone}
-          // The backend cannot stop writing the files, the last short step.
-          disabled={isCancelling || progress?.event === "checkout"}
+          disabled={isCancelling}
           className="w-full"
         >
           {isCancelling ? "Cancelling..." : "Cancel"}

@@ -1698,4 +1698,18 @@ mod tests {
         stage_all_in_repo(&repo).unwrap();
         assert_eq!(git(&repo, &["status", "--short"]), "A  sub/keep.log\nA  sub/new.txt");
     }
+
+    #[test]
+    fn a_new_nested_gitignore_can_bring_a_file_back() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo, write_file};
+        let (dir, repo) = init_repo();
+        commit_file(&repo, ".gitignore", "*.log\n", "ignore");
+        fs::create_dir(dir.path().join("new")).unwrap();
+        write_file(&repo, "new/.gitignore", "!keep.log\n");
+        write_file(&repo, "new/keep.log", "x\n");
+
+        stage_all_in_repo(&repo).unwrap();
+
+        assert_eq!(git(&repo, &["status", "--short"]), "A  new/.gitignore\nA  new/keep.log");
+    }
 }
