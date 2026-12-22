@@ -203,12 +203,15 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
     // biome-ignore lint/correctness/useExhaustiveDependencies: children is the trigger
     React.useEffect(() => {
       if (!open) return;
-      setHasDescription(Boolean(document.getElementById(descriptionId)));
+      // Only a change: a state set after each keystroke adds up to React's limit
+      // of nested updates when they come fast, and a letter is then lost.
+      const isDescribed = document.getElementById(descriptionId) !== null;
+      if (isDescribed !== hasDescription) setHasDescription(isDescribed);
       const node = contentRef.current;
       if (isTopMost(node) && document.activeElement === document.body) {
         getInitialFocusTarget(node as HTMLElement).focus();
       }
-    }, [open, descriptionId, children]);
+    }, [open, descriptionId, hasDescription, children]);
 
     // Escape closes (capture phase so global hotkeys such as "pop blade"
     // do not also fire while a modal is open).
