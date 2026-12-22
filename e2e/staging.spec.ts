@@ -144,7 +144,11 @@ test("steps past a partially staged file", async ({ app, page, repo }) => {
 
   await page.getByRole("button", { name: "Expand diff to full view" }).click();
   await expect(page.getByText("3 / 3")).toBeVisible();
-  await page.getByRole("button", { name: "Previous file" }).click();
+  // The split view is still on screen while it animates out.
+  await page
+    .getByRole("toolbar", { name: "Diff viewer controls" })
+    .getByRole("button", { name: "Previous file" })
+    .click();
   await expect(page.getByText("2 / 3")).toBeVisible();
 });
 
