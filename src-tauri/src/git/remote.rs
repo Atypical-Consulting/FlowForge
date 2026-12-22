@@ -18,7 +18,7 @@ use tauri::State;
 
 use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
-use crate::git::cli::{has_hook, run_git};
+use crate::git::cli::{has_hook, run_git, run_hook};
 use crate::git::error::GitError;
 use crate::git::repository::{lock_index, unhide_racy_edits};
 use crate::git::RepositoryState;
@@ -88,6 +88,34 @@ pub struct SyncResult {
 pub struct RemoteInfo {
     pub name: String,
     pub url: String,
+    /// The current branch pulls from this remote.
+    pub pulls_here: bool,
+    /// Git would push the current branch to this remote.
+    pub pushes_here: bool,
+}
+
+fn list_remotes(repo: &git2::Repository) -> Result<Vec<RemoteInfo>, GitError> {
+    let config = repo.config()?.snapshot()?;
+    let get = |key: &str| config.get_string(key).ok();
+    let head = repo.find_reference("HEAD")?;
+    let branch = head.symbolic_target()?.and_then(|name| name.strip_prefix("refs/heads/"));
+    let of_branch = |key: &str| get(&format!("branch.{}.{key}", branch?));
+    let pull = of_branch("remote");
+    let push =
+        of_branch("pushRemote").or_else(|| get("remote.pushDefault")).or_else(|| pull.clone());
+
+    let mut result = Vec::new();
+    for name in repo.remotes()?.iter().filter_map(|n| n.ok().flatten()) {
+        if let Ok(remote) = repo.find_remote(name) {
+            result.push(RemoteInfo {
+                name: name.to_string(),
+                url: remote.url().unwrap_or("").to_string(),
+                pulls_here: pull.as_deref() == Some(name),
+                pushes_here: push.as_deref() == Some(name),
+            });
+        }
+    }
+    Ok(result)
 }
 
 /// Receiver for progress events. A Tauri `Channel` in production, a no-op
@@ -350,7 +378,7 @@ fn push_with_git(
     refspec: &str,
     tracking_name: &str,
 ) -> Result<(), GitError> {
-    run_git(repo, &["push", "--quiet", remote_name, refspec], &[], &[]).map_err(|printed| {
+    run_git(repo, &["push", "--quiet", remote_name, refspec], &[], &[]).map(drop).map_err(|printed| {
         if printed.contains("(fetch first)") || printed.contains("(non-fast-forward)") {
             not_up_to_date(tracking_name)
         } else {
@@ -425,7 +453,9 @@ pub fn fetch_remote(
     remote_name: &str,
     progress: ProgressSink,
 ) -> Result<SyncResult, GitError> {
-    let mut remote_obj = repo
+    // Its own handle: it is the one that forgets, see below.
+    let fetching = git2::Repository::open(repo.path())?;
+    let mut remote_obj = fetching
         .find_remote(remote_name)
         .map_err(|_| GitError::RemoteNotFound(remote_name.to_string()))?;
 
@@ -462,9 +492,16 @@ pub fn fetch_remote(
     opts.remote_callbacks(callbacks);
 
     // Fetch all branches (empty refspec = default)
-    remote_obj
-        .fetch(&[] as &[&str], Some(&mut opts), None)
-        .map_err(map_transport_error)?;
+    let shallow = repo.commondir().join("shallow");
+    let boundary = std::fs::read(&shallow).unwrap_or_default();
+    let fetched = remote_obj.fetch(&[] as &[&str], Some(&mut opts), None);
+    // From a local folder, libgit2 forgets where the history of a shallow clone
+    // stops. Every later walk would then fail on the commits that are not there.
+    if !boundary.is_empty() && std::fs::read(&shallow).unwrap_or_default().is_empty() {
+        std::fs::write(&shallow, boundary)
+            .map_err(|e| GitError::OperationFailed(format!("Cannot write .git/shallow: {e}")))?;
+    }
+    fetched.map_err(map_transport_error)?;
 
     let updates = updates.lock().map(|u| u.clone()).unwrap_or_default();
     // New tags and pruned branches are changes too, just not updated branches.
@@ -644,6 +681,7 @@ pub fn pull_branch(
         let mut reference = repo.find_reference(&refname)?;
         reference.set_target(fetch_commit.id(), "pull: fast-forward")?;
         repo.set_head(&refname)?;
+        run_hook(repo, "post-merge", &["0"]);
 
         return Ok(base(
             true,
@@ -654,12 +692,9 @@ pub fn pull_branch(
     }
 
     if analysis.is_normal() {
-        // Normal merge required. Try it in memory first: a conflicting pull is
-        // refused, and undoing one in the working tree would take the user's
-        // uncommitted changes with it.
-        let ours = repo.find_commit(local_oid)?;
-        let theirs = repo.find_commit(fetch_commit.id())?;
-        if repo.merge_commits(&ours, &theirs, None)?.has_conflicts() {
+        if !crate::git::merge::merge_into_working_tree(repo, &fetch_commit, None)? {
+            // Edits the merge did not touch stay.
+            crate::git::merge::abort_merge_in_repo(repo)?;
             return Ok(base(
                 false,
                 "Merge conflicts detected. Pull aborted; resolve manually or use a merge tool."
@@ -668,8 +703,6 @@ pub fn pull_branch(
                 false,
             ));
         }
-
-        crate::git::merge::merge_into_working_tree(repo, &fetch_commit)?;
 
         // No conflicts - but we don't auto-commit
         // User should review and commit the merge
@@ -693,20 +726,7 @@ pub async fn get_remotes(state: State<'_, RepositoryState>) -> Result<Vec<Remote
     let repo_path = get_repo_path(&state).await?;
 
     tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        let remotes = repo.remotes()?;
-
-        let mut result = Vec::new();
-        for name in remotes.iter().filter_map(|n| n.ok().flatten()) {
-            if let Ok(remote) = repo.find_remote(name) {
-                result.push(RemoteInfo {
-                    name: name.to_string(),
-                    url: remote.url().unwrap_or("").to_string(),
-                });
-            }
-        }
-
-        Ok(result)
+        list_remotes(&git2::Repository::open(&repo_path)?)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -834,6 +854,9 @@ mod tests {
         init_opts.initial_head("main");
         let work = git2::Repository::init_opts(&work_path, &init_opts).unwrap();
         work.remote("origin", bare.to_str().unwrap()).unwrap();
+        let mut config = work.config().unwrap();
+        config.set_str("user.name", "Test").unwrap();
+        config.set_str("user.email", "test@example.com").unwrap();
         commit_file(&work, "a.txt", "a");
 
         // Seed the remote so later tests start from a synced state.
@@ -1158,6 +1181,18 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_that_must_merge_asks_for_an_identity_first() {
+        let fx = fixture_with_remote_commit();
+        commit_file(&fx.work, "b.txt", "b");
+        fx.work.config().unwrap().set_str("user.name", "").unwrap();
+
+        let err = pull_branch(&fx.work, "origin", noop_sink()).unwrap_err();
+
+        assert!(matches!(err, GitError::SignatureError(_)), "{err}");
+        assert_eq!(fx.work.state(), git2::RepositoryState::Clean);
+    }
+
+    #[test]
     fn pull_during_a_merge_does_not_drop_that_merge() {
         let fx = fixture_with_remote_commit();
         let base = fx.work.head().unwrap().peel_to_commit().unwrap();
@@ -1270,5 +1305,44 @@ mod tests {
         assert_eq!(fresh.head().unwrap().target(), fx.work.head().unwrap().target());
         assert_eq!(fs::read_to_string(path.join("a.txt")).unwrap(), "a");
         assert!(fresh.statuses(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_shallow_clone_of_a_local_folder_survives_a_pull() {
+        use crate::gitflow::test_support::git;
+        let fx = fixture();
+        commit_file(&fx.work, "b.txt", "b");
+        push_branch(&fx.work, "origin", noop_sink()).unwrap();
+        let bare = fx.bare.to_string_lossy().replace('\\', "/");
+        let url = format!("file:///{}", bare.trim_start_matches('/'));
+        git(&fx.work, &["clone", "--quiet", "--depth=1", &url, "../shallow"]);
+        commit_file(&fx.work, "c.txt", "c");
+        push_branch(&fx.work, "origin", noop_sink()).unwrap();
+
+        let shallow = git2::Repository::open(fx._dir.path().join("shallow")).unwrap();
+        let result = pull_branch(&shallow, "origin", noop_sink()).unwrap();
+
+        assert_eq!(result.commits_transferred, 1);
+        assert_eq!(git(&shallow, &["log", "--format=%s"]), "add c.txt\nadd b.txt");
+        git(&shallow, &["fsck"]);
+    }
+
+    #[test]
+    fn remotes_tell_which_ones_the_current_branch_uses() {
+        let fx = fixture();
+        fx.work.remote("fork", "https://example.com/fork.git").unwrap();
+        let used = || {
+            let remotes = list_remotes(&fx.work).unwrap();
+            let names = |keep: fn(&&RemoteInfo) -> bool| {
+                remotes.iter().filter(keep).map(|r| r.name.clone()).collect::<Vec<_>>().join(" ")
+            };
+            (names(|r| r.pulls_here), names(|r| r.pushes_here))
+        };
+        assert_eq!(used(), ("origin".to_string(), "origin".to_string()));
+
+        fx.work.config().unwrap().set_str("branch.main.pushRemote", "fork").unwrap();
+        assert_eq!(used(), ("origin".to_string(), "fork".to_string()));
+        fx.work.set_head_detached(fx.work.head().unwrap().target().unwrap()).unwrap();
+        assert_eq!(used(), (String::new(), String::new()));
     }
 }

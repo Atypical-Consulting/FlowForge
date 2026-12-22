@@ -6,6 +6,7 @@ use specta::Type;
 use specta_typescript::Number;
 use tauri::State;
 
+use crate::git::cli::{git_available, run_git, run_hook};
 use crate::git::error::GitError;
 use crate::git::history::decode;
 use crate::git::repository::RepositoryState;
@@ -193,6 +194,9 @@ fn staged_paths_overwritten_by(
     Ok(staged)
 }
 
+/// Tree of a commit without files, which git knows without storing it.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 /// Update the index and working tree to `target` with a *safe* checkout.
 ///
 /// Local modifications that do not overlap with the differences between the
@@ -200,9 +204,47 @@ fn staged_paths_overwritten_by(
 /// Any file whose local changes would have to be overwritten aborts the whole
 /// checkout with [`GitError::CheckoutWouldOverwrite`] listing those paths, and
 /// nothing is modified.
+///
+/// Git does it: libgit2 writes Git LFS pointers instead of the files, brings
+/// back what a sparse checkout leaves out and deletes submodules with the work
+/// in them.
 pub(crate) fn checkout_tree_safe(
     repo: &git2::Repository,
     target: &git2::Object<'_>,
+) -> Result<(), GitError> {
+    if !git_available() {
+        return checkout_with_libgit2(repo, target, false);
+    }
+    let from = match repo.head() {
+        Ok(head) => head.peel_to_tree()?.id().to_string(),
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => EMPTY_TREE.to_string(),
+        Err(e) => return Err(e.into()),
+    };
+    let to = target.peel_to_tree()?.id().to_string();
+    // `read-tree` takes a file whose times alone changed for an edited one. This
+    // fails when there are real edits, which is not for here to judge.
+    let _ = run_git(repo, &["update-index", "-q", "--refresh"], &[], &[]);
+    let Err(printed) = run_git(repo, &["read-tree", "-m", "-u", &from, &to], &[], &[]) else {
+        return Ok(());
+    };
+    // Git stops at the first file in the way. Name them all.
+    if let Err(e @ GitError::CheckoutWouldOverwrite(_)) = checkout_with_libgit2(repo, target, true) {
+        return Err(e);
+    }
+    let in_the_way = ["Entry '", "file '", "Updating '", "Removing '"]
+        .iter()
+        .find_map(|before| printed.split_once(before)?.1.split_once('\'').map(|(path, _)| path));
+    Err(match in_the_way {
+        Some(path) => GitError::CheckoutWouldOverwrite(path.to_string()),
+        None => GitError::OperationFailed(printed),
+    })
+}
+
+/// [`checkout_tree_safe`] without git, or only its checks (`dry_run`).
+fn checkout_with_libgit2(
+    repo: &git2::Repository,
+    target: &git2::Object<'_>,
+    dry_run: bool,
 ) -> Result<(), GitError> {
     let staged = staged_paths_overwritten_by(repo, target)?;
     if !staged.is_empty() {
@@ -221,6 +263,9 @@ pub(crate) fn checkout_tree_safe(
                 }
                 true
             });
+        if dry_run {
+            opts.dry_run();
+        }
         repo.checkout_tree(target, Some(&mut opts))
     };
 
@@ -290,6 +335,7 @@ pub(crate) fn switch_to_local_branch(
     }
     let commit = branch.get().peel_to_commit()?;
 
+    let before = repo.head().ok().and_then(|head| head.target()).unwrap_or(git2::Oid::ZERO_SHA1);
     // Working tree and index first; only move HEAD once that succeeded.
     checkout_tree_safe(repo, commit.as_object())?;
 
@@ -307,6 +353,7 @@ pub(crate) fn switch_to_local_branch(
         true,
         &format!("checkout: moving from {} to {}", from, branch_name),
     )?;
+    run_hook(repo, "post-checkout", &[&before.to_string(), &commit.id().to_string(), "1"]);
     Ok(())
 }
 
@@ -817,8 +864,8 @@ pub async fn get_branch_ahead_behind(
 mod tests {
     use super::*;
     use crate::gitflow::test_support::{
-        commit_file, create_and_checkout, current_branch, init_repo, read_file, stage_file,
-        write_file,
+        commit_file, commit_filter, create_and_checkout, current_branch, git, init_repo, read_file,
+        stage_file, write_file,
     };
 
     /// `main` has `shared.txt` + `readme.txt`; `feature` (one commit ahead) has
@@ -1140,5 +1187,82 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let repo = git2::Repository::init(dir.path()).unwrap();
         assert!(matches!(head_commit(&repo), Err(GitError::EmptyRepository)));
+    }
+
+    #[test]
+    fn switching_runs_the_filters_of_the_repository() {
+        let (_dir, repo) = init_repo();
+        commit_filter(&repo);
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "a.up", "text\n", "add a");
+        switch_to_local_branch(&repo, "main").unwrap();
+
+        switch_to_local_branch(&repo, "topic").unwrap();
+
+        assert_eq!(read_file(&repo, "a.up"), "TEXT\n");
+        assert_eq!(git(&repo, &["status", "--short"]), "");
+    }
+
+    #[test]
+    fn switching_leaves_out_what_a_sparse_checkout_leaves_out() {
+        let (dir, repo) = init_repo();
+        for folder in ["in", "out"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+            commit_file(&repo, &format!("{folder}/a"), "one\n", folder);
+        }
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "in/a", "two\n", "in");
+        commit_file(&repo, "out/a", "two\n", "out");
+        git(&repo, &["sparse-checkout", "set", "in"]);
+
+        switch_to_local_branch(&repo, "main").unwrap();
+
+        assert_eq!(read_file(&repo, "in/a"), "one\n");
+        assert!(!dir.path().join("out").exists());
+        assert_eq!(git(&repo, &["status", "--short"]), "");
+    }
+
+    #[test]
+    fn switching_to_a_commit_without_the_submodule_keeps_its_files() {
+        let (dir, repo) = init_repo();
+        create_and_checkout(&repo, "before");
+        switch_to_local_branch(&repo, "main").unwrap();
+        let sub = git2::Repository::init(dir.path().join("sub")).unwrap();
+        for args in [["config", "user.name", "Test"], ["config", "user.email", "t@example.com"]] {
+            git(&sub, &args);
+        }
+        write_file(&sub, "work", "mine\n");
+        git(&sub, &["add", "work"]);
+        git(&sub, &["commit", "--quiet", "-m", "sub"]);
+        git(&repo, &["add", "sub"]);
+        git(&repo, &["commit", "--quiet", "-m", "add sub"]);
+
+        switch_to_local_branch(&repo, "before").unwrap();
+
+        assert_eq!(read_file(&sub, "work"), "mine\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn switching_and_fast_forwarding_run_their_hooks() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = two_branch_repo();
+        let hooks = dir.path().join(".git/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        for name in ["post-checkout", "post-merge"] {
+            let script = format!("#!/bin/sh\necho {name} $@ >> .git/ran\nexit 1\n");
+            std::fs::write(hooks.join(name), script).unwrap();
+            std::fs::set_permissions(hooks.join(name), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+        }
+        let [feature, main] = ["feature", "main"].map(|name| git(&repo, &["rev-parse", name]));
+
+        switch_to_local_branch(&repo, "main").unwrap();
+        crate::git::merge::merge_branch_in_repo(&repo, "feature").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".git/ran")).unwrap(),
+            format!("post-checkout {feature} {main} 1\npost-merge 0\n")
+        );
     }
 }

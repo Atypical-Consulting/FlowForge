@@ -13,17 +13,21 @@ import { usePreferencesStore } from "../stores/domain/preferences";
 import { queryClient } from "./queryClient";
 
 /**
- * The remote that push, pull and fetch use: the "Default remote" setting when
- * the repository has it, else `origin`, else the first configured one.
- *
- * ponytail: ignores the upstream of the current branch, which no backend
- * command exposes; put it first once one does.
+ * The remote that push, pull and fetch use: the one Git has for the current
+ * branch, else the "Default remote" setting when the repository has it, else
+ * `origin`, else the first configured one.
  */
-export async function getSyncRemote(): Promise<string> {
+export async function getSyncRemote(
+  operation: SyncOperation = "fetch",
+): Promise<string> {
   const { settingsData } = usePreferencesStore.getState();
   const preferred = settingsData.git.defaultRemote.trim() || "origin";
   const remotes = await commands.getRemotes();
   if (remotes.status === "error") return preferred;
+  const ofBranch = remotes.data.find((r) =>
+    operation === "push" ? r.pushesHere : r.pullsHere,
+  );
+  if (ofBranch) return ofBranch.name;
   const names = remotes.data.map((r) => r.name);
   return (
     [preferred, "origin"].find((name) => names.includes(name)) ??
@@ -54,7 +58,7 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
       pull: commands.pullFromRemote,
       fetch: commands.fetchFromRemote,
     }[operation];
-    const remote = await getSyncRemote();
+    const remote = await getSyncRemote(operation);
     // The backend acts on the repository open now, not on the one asked for.
     if (!isSameRepository()) return false;
     const result = await run(remote, new Channel<SyncProgress>());

@@ -6,6 +6,7 @@ use specta::Type;
 use tauri::State;
 
 use crate::git::repository::RepositoryState;
+use crate::git::tag::create_annotated_tag;
 use crate::gitflow::checkout::{checkout_branch_safe, ensure_clean_working_tree, start_branch};
 use crate::gitflow::error::GitflowError;
 use crate::gitflow::init::{effective_config, version_tag_prefix, GitflowConfig};
@@ -123,7 +124,7 @@ fn finish_into_main_and_develop(
 
         let released = repo.head()?.peel_to_commit()?;
         let sig = repo.signature()?;
-        repo.tag(tag_name, released.as_object(), &sig, tag_message, false)?;
+        create_annotated_tag(repo, tag_name, released.as_object(), &sig, tag_message)?;
 
         merge_no_ff(repo, branch, develop, &message(develop)).inspect_err(|_| {
             let _ = repo.tag_delete(tag_name);

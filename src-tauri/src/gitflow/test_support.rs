@@ -65,6 +65,21 @@ pub fn commit_file(repo: &Repository, name: &str, contents: &str, msg: &str) -> 
         .unwrap()
 }
 
+/// Run the git command line in the repository.
+pub fn git(repo: &Repository, args: &[&str]) -> String {
+    let output = crate::git::cli::run_git(repo, args, &[], &[])
+        .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+    String::from_utf8(output).unwrap().trim_end().to_string()
+}
+
+/// Like Git LFS: `*.up` files are committed in lower case and written to disk
+/// in upper case, by external programs.
+pub fn commit_filter(repo: &Repository) {
+    git(repo, &["config", "filter.up.clean", "tr A-Z a-z"]);
+    git(repo, &["config", "filter.up.smudge", "tr a-z A-Z"]);
+    commit_file(repo, ".gitattributes", "*.up filter=up\n", "attributes");
+}
+
 /// Create `branch` at the current HEAD and switch to it (safe checkout).
 pub fn create_and_checkout(repo: &Repository, branch: &str) {
     let head = repo.head().unwrap().peel_to_commit().unwrap();

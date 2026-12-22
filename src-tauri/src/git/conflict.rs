@@ -3,6 +3,7 @@ use specta::Type;
 use std::path::Path;
 use tauri::State;
 
+use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 use crate::git::staging::index_entry;
@@ -77,6 +78,14 @@ fn incoming_label(repo: &git2::Repository) -> String {
         .unwrap_or_else(|| "Incoming changes".to_string())
 }
 
+/// Bytes of one side of a conflict. For a submodule, the line `git diff` shows.
+fn side_content(repo: &git2::Repository, side: &git2::IndexEntry) -> Result<Vec<u8>, GitError> {
+    if side.mode == 0o160000 {
+        return Ok(format!("Subproject commit {}\n", side.id).into_bytes());
+    }
+    Ok(repo.find_blob(side.id)?.content().to_vec())
+}
+
 /// Read ours/theirs/base content for a specific conflicted file from index stages.
 ///
 /// Uses git2 index stages (1=ancestor, 2=ours, 3=theirs) to read clean content
@@ -102,11 +111,8 @@ pub async fn get_conflict_content(
 
         // Read blob content for each side that exists
         let read_blob = |entry: &Option<git2::IndexEntry>| -> Option<String> {
-            entry.as_ref().and_then(|e| {
-                repo.find_blob(e.id)
-                    .ok()
-                    .map(|blob| String::from_utf8_lossy(blob.content()).to_string())
-            })
+            let content = side_content(&repo, entry.as_ref()?).ok()?;
+            Some(String::from_utf8_lossy(&content).to_string())
         };
 
         let ours = read_blob(&conflict.our);
@@ -169,13 +175,19 @@ fn take_side(repo: &git2::Repository, path: &str, side: ConflictSide) -> Result<
     }
 }
 
-/// Let git write the resolved file: it handles links, the exec bit and line
-/// endings.
+/// Let git write the resolved file: it handles links, the exec bit, line endings
+/// and filters.
 fn write_resolved(
     repo: &git2::Repository,
     mut index: git2::Index,
     path: &str,
 ) -> Result<(), GitError> {
+    index.write()?;
+    if git_available() {
+        return run_git(repo, &["checkout-index", "--force", "--index", "--", path], &[], &[])
+            .map(drop)
+            .map_err(GitError::OperationFailed);
+    }
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true).path(path);
     repo.checkout_index(Some(&mut index), Some(&mut checkout))?;
@@ -188,7 +200,10 @@ fn delete_conflicted(
     mut index: git2::Index,
     path: &str,
 ) -> Result<(), GitError> {
-    match std::fs::remove_file(repo.workdir().unwrap_or(repo.path()).join(path)) {
+    let on_disk = repo.workdir().unwrap_or(repo.path()).join(path);
+    match std::fs::remove_file(&on_disk) {
+        // A submodule's directory stays, as with git.
+        Err(_) if on_disk.is_dir() => {}
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             return Err(GitError::OperationFailed(format!(
                 "Failed to remove {path}: {e}"
@@ -212,7 +227,7 @@ fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result
     // Taking the side that deleted the file arrives as empty content.
     if content.is_empty()
         && let (Some(kept), None) | (None, Some(kept)) = (&conflict.our, &conflict.their)
-        && repo.find_blob(kept.id)?.size() > 0
+        && !side_content(repo, kept)?.is_empty()
     {
         return delete_conflicted(repo, index, path);
     }
@@ -223,16 +238,16 @@ fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result
     let mut mode = None;
     let mut is_text = true;
     for side in [&conflict.our, &conflict.their].into_iter().flatten() {
-        let blob = repo.find_blob(side.id)?;
-        is_text &= std::str::from_utf8(blob.content()).is_ok();
-        if picked.is_none() && String::from_utf8_lossy(blob.content()) == content {
+        let bytes = side_content(repo, side)?;
+        is_text &= side.mode != 0o160000 && std::str::from_utf8(&bytes).is_ok();
+        if picked.is_none() && String::from_utf8_lossy(&bytes) == content {
             picked = Some(side);
         }
         mode = mode.or(Some(side.mode));
     }
     if picked.is_none() && !is_text {
         return Err(GitError::OperationFailed(format!(
-            "{path} is not UTF-8 text: pick one of the two versions as it is"
+            "{path} is not a UTF-8 text file: pick one of the two versions as it is"
         )));
     }
     index.remove_path(Path::new(path))?; // the conflict entries
@@ -277,7 +292,8 @@ pub async fn resolve_conflict_file(
 mod tests {
     use super::*;
     use crate::gitflow::test_support::{
-        checkout, commit_file, create_and_checkout, init_repo, read_file, write_file,
+        checkout, commit_file, commit_filter, create_and_checkout, git, init_repo, read_file,
+        write_file,
     };
 
     #[test]
@@ -441,5 +457,47 @@ mod tests {
         checkout(&repo, "topic");
         repo.revert(&repo.find_commit(picked).unwrap(), None).unwrap();
         assert_eq!(incoming_label(&repo), format!("parent of {picked:.7}"));
+    }
+
+    #[test]
+    fn a_resolved_file_goes_through_the_filters_of_the_repository() {
+        let (_dir, repo) = init_repo();
+        commit_filter(&repo);
+        commit_file(&repo, "a.up", "base\n", "base");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "a.up", "topic\n", "topic");
+        checkout(&repo, "main");
+        commit_file(&repo, "a.up", "main\n", "main");
+        crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
+
+        take_side(&repo, "a.up", ConflictSide::Theirs).unwrap();
+
+        assert_eq!(read_file(&repo, "a.up"), "TOPIC\n");
+        assert_eq!(git(&repo, &["status", "--short"]), "M  a.up");
+    }
+
+    #[test]
+    fn a_conflict_between_two_commits_of_a_submodule_can_be_resolved() {
+        let (dir, repo) = init_repo();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let commits = ["base", "ours", "theirs"]
+            .map(|name| commit_file(&repo, "log.txt", name, name));
+        let mut index = repo.index().unwrap();
+        for (stage, id) in (1..).zip(commits) {
+            let mut entry = index_entry("sub", id, 0o160000);
+            entry.flags = stage << 12;
+            index.add(&entry).unwrap();
+        }
+        index.write().unwrap();
+        let sides = |index: git2::Index| index.conflict_get(Path::new("sub")).unwrap();
+        let theirs = sides(repo.index().unwrap()).their.unwrap();
+        let shown = String::from_utf8(side_content(&repo, &theirs).unwrap()).unwrap();
+        assert_eq!(shown, format!("Subproject commit {}\n", commits[2]));
+
+        assert!(resolve_in_repo(&repo, "sub", "something else\n").is_err());
+        resolve_in_repo(&repo, "sub", &shown).unwrap();
+
+        let staged = repo.index().unwrap().get_path(Path::new("sub"), 0).unwrap();
+        assert_eq!((staged.id, staged.mode), (commits[2], 0o160000));
     }
 }

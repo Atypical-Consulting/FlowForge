@@ -87,9 +87,6 @@ pub enum GitError {
     CheckoutWouldOverwrite(String),
 
     // Stash errors
-    #[error("Stash not found at index {0}")]
-    StashNotFound(u32),
-
     #[error("No local changes to stash")]
     NothingToStash,
 
@@ -136,9 +133,37 @@ impl From<git2::Error> for GitError {
     fn from(err: git2::Error) -> Self {
         match err.code() {
             git2::ErrorCode::NotFound => GitError::NotFound(err.message().to_string()),
-            _ => GitError::OperationFailed(err.message().to_string()),
+            _ => GitError::OperationFailed(explain(err.message())),
         }
     }
+}
+
+/// What to do about the repository formats that only git itself can read, where
+/// libgit2 just names what it does not know.
+pub(crate) fn explain(message: &str) -> String {
+    let (what, instead) = if message.contains("extension: 'sdir'") {
+        ("a sparse index", "Run `git sparse-checkout reapply --no-sparse-index` in it to open it.")
+    } else if message.contains("extension: 'link'") {
+        (
+            "a split index",
+            "Run `git config core.splitIndex false` and `git update-index --no-split-index` in it \
+             to open it.",
+        )
+    } else if message.contains("extensions.refstorage") {
+        (
+            "the reftable format",
+            "Run `git refs migrate --ref-format=files` in it to open it.",
+        )
+    } else if message.contains("object format 'sha256'") {
+        ("SHA-256 object names", "FlowForge can only open SHA-1 repositories.")
+    } else if message.contains("not allowed against bare repositories") {
+        return "This is a bare repository, without files to work on. Open a clone or a worktree \
+                of it instead."
+            .to_string();
+    } else {
+        return message.to_string();
+    };
+    format!("This repository uses {what}, which FlowForge cannot read. {instead}")
 }
 
 #[cfg(test)]
@@ -153,5 +178,25 @@ mod tests {
         assert_eq!(err.code(), git2::ErrorCode::InvalidSpec);
         let err = GitError::from(err);
         assert!(matches!(err, GitError::OperationFailed(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn unsupported_repositories_are_explained() {
+        use crate::gitflow::test_support::{git, init_repo};
+        let bare = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init_bare(bare.path()).unwrap();
+        let message = |err| GitError::from(err).to_string();
+        assert!(message(repo.statuses(None).err().unwrap()).contains("bare repository"));
+
+        let (dir, repo) = init_repo();
+        crate::gitflow::test_support::commit_file(&repo, "a", "a\n", "a");
+        git(&repo, &["update-index", "--split-index"]);
+        let err = git2::Repository::open(dir.path()).unwrap().index().err().unwrap();
+        assert!(message(err).contains("--no-split-index"));
+
+        repo.config().unwrap().set_i32("core.repositoryformatversion", 1).unwrap();
+        repo.config().unwrap().set_str("extensions.refstorage", "reftable").unwrap();
+        let err = git2::Repository::open(dir.path()).err().unwrap();
+        assert!(message(err).contains("refs migrate"));
     }
 }

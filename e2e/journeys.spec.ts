@@ -141,7 +141,10 @@ test("stash: save, apply, drop and pop", async ({ app, page, repo }) => {
   await stashes.getByText("both files").hover();
   await stashes.getByTitle("Apply (keep stash)").click();
   await expect.poll(() => repo.read("README.md")).toBe("# Changed\n");
-  expect(repo.read("new.txt")).toBe("untracked\n");
+  // git restores the untracked files last.
+  await expect(() => {
+    expect(repo.read("new.txt")).toBe("untracked\n");
+  }).toPass({ timeout: 10_000 });
   expect(repo.git("stash", "list")).toContain("both files");
 
   await stashes.getByText("both files").hover();
