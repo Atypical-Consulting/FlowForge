@@ -6,6 +6,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
@@ -99,13 +100,19 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
 
       // Step 4: Optional initial commit
       if (store.commitEnabled && files.length > 0) {
-        const stageResult = await commands.stageFiles(
-          files.map((file) => file.filename),
-        );
-        if (stageResult.status === "ok") {
-          await commands.createCommit(
+        let result: Awaited<
+          ReturnType<typeof commands.stageFiles | typeof commands.createCommit>
+        > = await commands.stageFiles(files.map((file) => file.filename));
+        if (result.status === "ok") {
+          result = await commands.createCommit(
             store.commitMessage || "Initial commit",
             false,
+          );
+        }
+        // A toast: the wizard is gone now that the repository is open
+        if (result.status === "error") {
+          toast.error(
+            `The initial commit was not created: ${getErrorMessage(result.error)}`,
           );
         }
       }

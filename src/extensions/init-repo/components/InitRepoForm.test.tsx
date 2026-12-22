@@ -1,3 +1,4 @@
+import { useToastStore } from "@/framework/stores/toast";
 import {
   fireEvent,
   render,
@@ -78,5 +79,20 @@ describe("InitRepoForm", () => {
       ".gitignore",
       "README.md",
     ]);
+  });
+
+  it("says why the initial commit could not be created", async () => {
+    mockCommands.createCommit.mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "user.email is not set" },
+    });
+    render(<InitRepoForm onComplete={vi.fn()} />);
+    initialize();
+
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+        "The initial commit was not created: user.email is not set",
+      ]),
+    );
   });
 });
