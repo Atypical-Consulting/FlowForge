@@ -67,9 +67,15 @@ pub fn create_credentials_callback(
 fn git_credential_fill(url: &str) -> Option<(String, String)> {
     // Parse protocol and host from the URL
     // Expected format: https://github.com/... or git@github.com:...
-    let (protocol, host) = parse_url_parts(url)?;
+    let (protocol, authority) = parse_url_parts(url)?;
+    // `https://org@dev.azure.com/...`: the user is not part of the host.
+    let (user, host) = split_user(authority);
 
-    let input = format!("protocol={}\nhost={}\n\n", protocol, host);
+    let mut input = format!("protocol={}\nhost={}\n", protocol, host);
+    if let Some(user) = user {
+        input.push_str(&format!("username={}\n", user));
+    }
+    input.push('\n');
 
     let mut child = Command::new("git")
         .args(["credential", "fill"])
@@ -104,6 +110,14 @@ fn parse_url_parts(url: &str) -> Option<(&str, &str)> {
         Some(("http", host))
     } else {
         None
+    }
+}
+
+/// Split `user[:password]@host` into user and host.
+fn split_user(authority: &str) -> (Option<&str>, &str) {
+    match authority.rsplit_once('@') {
+        Some((userinfo, host)) => (userinfo.split(':').next().filter(|u| !u.is_empty()), host),
+        None => (None, authority),
     }
 }
 
@@ -164,5 +178,12 @@ mod tests {
     fn test_parse_credential_output_missing_password() {
         let output = "protocol=https\nhost=github.com\nusername=user\n";
         assert_eq!(parse_credential_output(output), None);
+    }
+
+    #[test]
+    fn test_split_user() {
+        assert_eq!(split_user("github.com"), (None, "github.com"));
+        assert_eq!(split_user("org@dev.azure.com"), (Some("org"), "dev.azure.com"));
+        assert_eq!(split_user("me:pw@host:8080"), (Some("me"), "host:8080"));
     }
 }
