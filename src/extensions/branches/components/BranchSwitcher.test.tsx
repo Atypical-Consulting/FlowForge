@@ -143,4 +143,14 @@ describe("BranchSwitcher keyboard use", () => {
     expect(screen.queryByText(/No branches match/)).not.toBeInTheDocument();
     expect(screen.getByText("No branches yet")).toBeInTheDocument();
   });
+
+  it("scrolls the highlighted branch into view", async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    await open();
+    const filter = screen.getByPlaceholderText("Filter branches...");
+    fireEvent.keyDown(filter, { key: "ArrowDown" });
+    fireEvent.keyDown(filter, { key: "ArrowDown" });
+    expect(scrollIntoView.mock.contexts.at(-1)).toHaveTextContent("alpha");
+  });
 });
