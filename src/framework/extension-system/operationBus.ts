@@ -96,32 +96,28 @@ export class OperationBus<
     operation: TOperation,
     ctx?: Omit<TContext, "operation">,
   ): Promise<void> {
-    // Guard only against nested re-entry of the SAME operation (e.g. a `did`
-    // handler re-triggering its own operation). Concurrent emits for different
-    // operations must still run their handlers.
+    // A handler that emits its own operation again must not recurse. Only while
+    // the handlers start: they may then work for a while, and the next commit
+    // or fetch must reach them all the same.
     if (this.inFlight.has(operation)) return;
 
-    this.inFlight.add(operation);
-    try {
-      const fullCtx = { operation, ...ctx } as TContext;
-      const entries = this.didHandlers.get(operation);
-      if (!entries || entries.size === 0) return;
+    const fullCtx = { operation, ...ctx } as TContext;
+    const entries = this.didHandlers.get(operation);
+    if (!entries || entries.size === 0) return;
 
-      await Promise.allSettled(
-        [...entries].map(async (entry) => {
-          try {
-            await entry.handler(fullCtx);
-          } catch (err) {
-            console.error(
-              `[${this.name}] Error in onDid handler for "${operation}" (source: ${entry.source}):`,
-              err,
-            );
-          }
-        }),
-      );
-    } finally {
-      this.inFlight.delete(operation);
-    }
+    this.inFlight.add(operation);
+    const running = [...entries].map(async (entry) => {
+      try {
+        await entry.handler(fullCtx);
+      } catch (err) {
+        console.error(
+          `[${this.name}] Error in onDid handler for "${operation}" (source: ${entry.source}):`,
+          err,
+        );
+      }
+    });
+    this.inFlight.delete(operation);
+    await Promise.all(running);
   }
 
   async emitWill(
