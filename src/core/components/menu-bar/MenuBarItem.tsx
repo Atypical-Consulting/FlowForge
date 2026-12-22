@@ -59,6 +59,7 @@ export function MenuBarItem({
       <AnimatePresence>
         {isOpen && (
           <MenuDropdown
+            label={label}
             items={items}
             highlightedIndex={highlightedIndex}
             onItemClick={onItemClick}

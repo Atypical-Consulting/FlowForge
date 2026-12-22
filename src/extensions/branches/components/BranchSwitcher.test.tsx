@@ -164,3 +164,22 @@ describe("BranchSwitcher keyboard use", () => {
     expect(scrollIntoView.mock.contexts.at(-1)).toHaveTextContent("alpha");
   });
 });
+
+it("tells the search field which branch the arrow keys are on", async () => {
+  const branches = [
+    createBranchInfo({ name: "main", isHead: true }),
+    createBranchInfo({ name: "topic", isHead: false }),
+  ];
+  mockCommands.listAllBranches.mockResolvedValue(ok(branches));
+  usePreferencesStore.setState({ navBranchDropdownOpen: true });
+  render(<BranchSwitcher onSelectBranch={vi.fn()} />);
+  const topic = await screen.findByRole("option", { name: /topic/ });
+  const search = screen.getByRole("combobox");
+
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+
+  expect(topic.id).not.toBe("");
+  expect(search).toHaveAttribute("aria-activedescendant", topic.id);
+  usePreferencesStore.setState({ navBranchDropdownOpen: false });
+});

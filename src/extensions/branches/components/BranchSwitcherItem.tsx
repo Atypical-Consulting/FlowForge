@@ -5,6 +5,7 @@ import type { BranchInfo } from "../../../bindings";
 import { BranchName } from "./BranchName";
 
 interface BranchSwitcherItemProps {
+  id?: string;
   branch: BranchInfo;
   isCurrent: boolean;
   isHighlighted: boolean;
@@ -12,6 +13,7 @@ interface BranchSwitcherItemProps {
 }
 
 export function BranchSwitcherItem({
+  id,
   branch,
   isCurrent,
   isHighlighted,
@@ -25,6 +27,7 @@ export function BranchSwitcherItem({
   return (
     <div
       ref={rowRef}
+      id={id}
       role="option"
       aria-selected={isHighlighted}
       className={cn(

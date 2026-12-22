@@ -38,6 +38,10 @@ describe("TemplatePicker", () => {
     screen.getByRole("listbox", { name: "Gitignore templates" }).focus();
     await userEvent.keyboard("{ArrowDown}{ArrowDown} ");
 
+    expect(screen.getByRole("listbox")).toHaveAttribute(
+      "aria-activedescendant",
+      rust.id,
+    );
     expect(rust).toHaveAttribute("aria-selected", "true");
     expect(useInitRepoStore.getState().selectedTemplates).toEqual(["Rust"]);
   });

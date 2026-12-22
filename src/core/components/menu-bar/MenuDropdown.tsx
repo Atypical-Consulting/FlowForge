@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { MenuDivider } from "./MenuDivider";
 import { MenuItem } from "./MenuItem";
 import type { MenuEntryDef, MenuItemDef } from "./menu-definitions";
@@ -26,6 +26,7 @@ const noMotion = {
 };
 
 interface MenuDropdownProps {
+  label: string;
   items: MenuEntryDef[];
   highlightedIndex: number;
   onItemClick: (item: MenuItemDef) => void;
@@ -34,6 +35,7 @@ interface MenuDropdownProps {
 }
 
 export function MenuDropdown({
+  label,
   items,
   highlightedIndex,
   onItemClick,
@@ -42,6 +44,7 @@ export function MenuDropdown({
 }: MenuDropdownProps) {
   const shouldReduceMotion = useReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
+  const id = useId();
   const resolveCommand = useMenuCommands();
 
   // Focus the container on mount for keyboard navigation
@@ -60,6 +63,10 @@ export function MenuDropdown({
       animate="show"
       exit="exit"
       role="menu"
+      aria-label={label}
+      aria-activedescendant={
+        highlightedIndex >= 0 ? `${id}-${highlightedIndex}` : undefined
+      }
       tabIndex={-1}
       onKeyDown={(e) => {
         if (e.key !== "Enter" && e.key !== " ") return onKeyDown(e);
@@ -86,6 +93,7 @@ export function MenuDropdown({
         return (
           <MenuItem
             key={item.id}
+            id={`${id}-${currentActionIndex}`}
             label={item.label}
             icon={item.icon}
             shortcut={command?.shortcut}

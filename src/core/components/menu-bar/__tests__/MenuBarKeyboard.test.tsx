@@ -110,3 +110,16 @@ describe("MenuBar keyboard activation", () => {
     await expectMenuClosed();
   });
 });
+
+it("tells which entry the arrow keys are on", () => {
+  render(<MenuBar />);
+  fireEvent.click(getTrigger("File"));
+  const menu = screen.getByRole("menu", { name: "File" });
+
+  fireEvent.mouseEnter(screen.getByRole("menuitem", { name: /Settings/ }));
+
+  expect(menu).toHaveAttribute(
+    "aria-activedescendant",
+    screen.getByRole("menuitem", { name: /Settings/ }).id,
+  );
+});

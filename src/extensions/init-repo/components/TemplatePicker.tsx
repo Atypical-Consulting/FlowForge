@@ -1,5 +1,5 @@
 import { Check, Search, Wifi, WifiOff } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { getCategoryForTemplate } from "../../../core/lib/gitignoreCategories";
 import { useGitignoreTemplateList } from "../hooks/useGitignoreTemplates";
 import { useInitRepoStore } from "../store";
@@ -21,6 +21,7 @@ export function TemplatePicker() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [focusIndex, setFocusIndex] = useState(-1);
   const listRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
 
   // Debounce search
   useEffect(() => {
@@ -155,6 +156,9 @@ export function TemplatePicker() {
             tabIndex={0}
             aria-multiselectable="true"
             aria-label="Gitignore templates"
+            aria-activedescendant={
+              focusIndex >= 0 ? `${listId}-${focusIndex}` : undefined
+            }
             className="max-h-80 overflow-y-auto space-y-0.5 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ctp-blue/50"
             onKeyDown={handleKeyDown}
           >
@@ -165,6 +169,7 @@ export function TemplatePicker() {
               return (
                 <div
                   key={t.name}
+                  id={`${listId}-${idx}`}
                   role="option"
                   aria-selected={isSelected}
                   onClick={() => toggleTemplate(t.name)}
