@@ -59,7 +59,7 @@ export const CommitBadge = memo(
         <span className="text-ctp-text truncate flex-1 leading-tight">
           {node.message}
         </span>
-        <span className="text-[10px] font-mono text-ctp-overlay0 shrink-0">
+        <span className="text-[10px] font-mono text-ctp-subtext0 shrink-0">
           {node.shortOid}
         </span>
       </button>

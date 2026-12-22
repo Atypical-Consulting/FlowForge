@@ -145,7 +145,7 @@ export function BranchItem({
         )}
         {branch.isMerged && !branch.isHead && (
           <span
-            className="shrink-0 text-[10px] leading-none text-ctp-overlay0 px-1 py-0.5 bg-ctp-surface0 rounded"
+            className="shrink-0 text-[10px] leading-none text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded"
             title="Merged into the current branch"
             data-testid="branch-merged-badge"
           >
