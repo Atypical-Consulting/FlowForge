@@ -42,6 +42,10 @@ test("a 3D model comes back after the graphics context was lost", async ({
     .toBeGreaterThan(300);
 });
 
+/** The app's "Mod" key; the chromium project claims to be Windows on any host. */
+const mod = (page: Page) =>
+  page.evaluate(() => (/Mac/.test(navigator.userAgent) ? "Meta" : "Control"));
+
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -60,7 +64,7 @@ test("switches repository from Mod+O and shows its files, not the old ones", asy
   ).toBeVisible();
 
   app.dialogAnswers.push(other.path);
-  await page.keyboard.press("ControlOrMeta+o");
+  await page.keyboard.press(`${await mod(page)}+o`);
   await expect(
     page.getByRole("button", { name: "Repository: other" }),
   ).toBeVisible();
@@ -88,7 +92,7 @@ test("clones a local repository while another one is open", async ({
     cmd.startsWith("plugin:path|") ? { ok: tmp } : invoke(cmd, args);
   await app.open(repo);
 
-  await page.keyboard.press("ControlOrMeta+Shift+o");
+  await page.keyboard.press(`${await mod(page)}+Shift+o`);
   await page.getByLabel("Repository URL").fill(origin.path);
   app.dialogAnswers.push(target);
   await page.getByRole("button", { name: "Choose folder" }).click();
