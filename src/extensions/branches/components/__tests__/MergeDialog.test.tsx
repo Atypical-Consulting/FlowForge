@@ -90,3 +90,24 @@ describe("MergeDialog conflict result", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+it("announces the outcome and keeps the focus when it replaces the question", () => {
+  const dialog = (result: MergeResult | null) => (
+    <MergeDialog
+      sourceBranch="topic"
+      result={result}
+      onConfirm={vi.fn()}
+      onClose={vi.fn()}
+    />
+  );
+  const { rerender } = render(dialog(null));
+  expect(screen.getByRole("button", { name: "Merge" })).toHaveFocus();
+
+  rerender(dialog(cleanResult));
+
+  expect(screen.getByRole("status")).toHaveTextContent("Merged successfully");
+  expect(screen.getByRole("dialog")).toContainElement(
+    document.activeElement as HTMLElement,
+  );
+  expect(screen.getByRole("dialog")).not.toHaveAttribute("aria-describedby");
+});
