@@ -78,7 +78,9 @@ async function signedIn(app: App, repo: Repo) {
 
 /** Run a command from the palette. */
 async function run(app: App, command: string) {
-  await app.page.keyboard.press("ControlOrMeta+k");
+  // The app follows the emulated user agent, "ControlOrMeta" the host system
+  const mac = await app.page.evaluate(() => /Mac/.test(navigator.userAgent));
+  await app.page.keyboard.press(mac ? "Meta+k" : "Control+k");
   await app.page.getByLabel("Search commands").fill(command);
   await app.page
     .getByRole("list", { name: "Commands" })
