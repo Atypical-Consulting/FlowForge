@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../../bindings";
+import { getErrorMessage } from "../../../lib/errors";
 import { usePreferencesStore as useSettingsStore } from "../../../stores/domain/preferences";
 import { SettingsField } from "./SettingsField";
 
@@ -22,10 +24,13 @@ export function GitSettings() {
   const [configError, setConfigError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
 
-  // Debounce timer refs
-  const nameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const emailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const branchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Debounced writes by config key, so that leaving can run them right away.
+  const pendingRef = useRef(
+    new Map<
+      string,
+      { timer: ReturnType<typeof setTimeout>; save: () => Promise<void> }
+    >(),
+  );
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Load global git config on mount
@@ -44,46 +49,48 @@ export function GitSettings() {
     loadConfig();
   }, []);
 
-  // Cleanup timers on unmount
+  // Leaving the page must not drop what was just typed
   useEffect(() => {
+    const pending = pendingRef.current;
     return () => {
-      if (nameTimerRef.current) clearTimeout(nameTimerRef.current);
-      if (emailTimerRef.current) clearTimeout(emailTimerRef.current);
-      if (branchTimerRef.current) clearTimeout(branchTimerRef.current);
+      for (const { timer, save } of pending.values()) {
+        clearTimeout(timer);
+        void save();
+      }
       if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
     };
   }, []);
 
-  const saveGitConfig = useCallback(
-    (
-      key: string,
-      value: string,
-      timerRef: React.MutableRefObject<ReturnType<typeof setTimeout> | null>,
-    ) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+  const saveGitConfig = useCallback((key: string, value: string) => {
+    const pending = pendingRef.current;
+    clearTimeout(pending.get(key)?.timer);
 
-      timerRef.current = setTimeout(async () => {
-        setSaveStatus("saving");
-        const result = await commands.setGitGlobalConfig(key, value);
-        if (result.status === "ok") {
-          setSaveStatus("saved");
-        } else {
-          setSaveStatus("error");
-        }
+    const save = async () => {
+      pending.delete(key);
+      setSaveStatus("saving");
+      const result = await commands.setGitGlobalConfig(key, value);
+      if (result.status === "ok") {
+        setSaveStatus("saved");
+      } else {
+        setSaveStatus("error");
+        toast.error(`Could not save ${key}: ${getErrorMessage(result.error)}`);
+      }
 
-        if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
-        statusTimerRef.current = setTimeout(() => {
-          setSaveStatus("idle");
-        }, 2000);
-      }, GIT_CONFIG_DEBOUNCE_MS);
-    },
-    [],
-  );
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = setTimeout(() => {
+        setSaveStatus("idle");
+      }, 2000);
+    };
+    pending.set(key, {
+      timer: setTimeout(save, GIT_CONFIG_DEBOUNCE_MS),
+      save,
+    });
+  }, []);
 
   const handleNameChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setUserName(e.target.value);
-      saveGitConfig("user.name", e.target.value, nameTimerRef);
+      saveGitConfig("user.name", e.target.value);
     },
     [saveGitConfig],
   );
@@ -91,7 +98,7 @@ export function GitSettings() {
   const handleEmailChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setUserEmail(e.target.value);
-      saveGitConfig("user.email", e.target.value, emailTimerRef);
+      saveGitConfig("user.email", e.target.value);
     },
     [saveGitConfig],
   );
@@ -99,7 +106,7 @@ export function GitSettings() {
   const handleBranchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setDefaultBranch(e.target.value);
-      saveGitConfig("init.defaultBranch", e.target.value, branchTimerRef);
+      saveGitConfig("init.defaultBranch", e.target.value);
     },
     [saveGitConfig],
   );
