@@ -49,9 +49,13 @@ export function stripCommentLines(text: string): string {
     .trim();
 }
 
+/** Unfinished messages by repository, for when the user comes back to one. */
+const drafts = new Map<string, string>();
+
 export function CommitForm() {
   const [useConventional, setUseConventional] = useState(false);
-  const [message, setMessage] = useState("");
+  const repoPath = useGitOpsStore((s) => s.repoStatus?.repoPath ?? "");
+  const [message, setMessage] = useState(() => drafts.get(repoPath) ?? "");
   const { bladeStack, openBlade } = useBladeNavigation();
   const repoStatus = useGitOpsStore((s) => s.repoStatus) as
     | (RepoStatus & MergeStateFields)
@@ -159,6 +163,18 @@ export function CommitForm() {
       setMessage(stripCommentLines(mergeMessage));
     }
   }, [operationInProgress, mergeMessage, message]);
+
+  // Only the user's own words: not a message prepared by git or by amend.
+  const isPrepared =
+    prefilledMergeMessage.current !== null &&
+    message === stripCommentLines(prefilledMergeMessage.current);
+  const draft =
+    amendPrefill.amend && message === replacedDraft.current.prefilled
+      ? replacedDraft.current.draft
+      : message;
+  useEffect(() => {
+    drafts.set(repoPath, isPrepared ? "" : draft);
+  }, [repoPath, isPrepared, draft]);
 
   const { data: result } = useQuery({
     queryKey: ["stagingStatus"],

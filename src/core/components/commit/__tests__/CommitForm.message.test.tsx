@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -155,5 +156,25 @@ describe("CommitForm message", () => {
     headAt("bbb"); // `git commit` in a terminal
     expect(amendBox()).not.toBeChecked();
     expect(box()).toHaveValue("");
+  });
+
+  it("finds the draft of a repository back after visiting another", async () => {
+    const visit = (repoPath: string) => {
+      cleanup(); // the repository view is remounted for each repository
+      useGitOpsStore.setState({ repoStatus: createRepoStatus({ repoPath }) });
+      renderForm();
+    };
+    visit("/a");
+    type("half-written");
+    visit("/b");
+    expect(box()).toHaveValue("");
+    fireEvent.click(amendBox());
+    await waitFor(() => expect(box()).toHaveValue("last commit"));
+    visit("/a");
+    expect(box()).toHaveValue("half-written");
+    visit("/b"); // the amend text is not a draft
+    expect(box()).toHaveValue("");
+    visit("/a");
+    type("");
   });
 });
