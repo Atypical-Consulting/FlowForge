@@ -1,8 +1,17 @@
 import { fromPromise } from "xstate";
-import { commands } from "../../../bindings";
-import { getErrorMessage } from "../../../core/lib/errors";
+import { commands, type GitflowError } from "../../../bindings";
 import { refreshRepositoryState } from "../../../core/lib/repositoryRefresh";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
+import { describeGitflowError } from "./messages";
 import type { GitflowOp, GitflowPhase } from "./types";
+
+const toError = (error: GitflowError) =>
+  new Error(
+    describeGitflowError(
+      error,
+      useGitOpsStore.getState().gitflowStatus?.context.config,
+    ),
+  );
 
 export interface ExecuteGitflowInput {
   operation: GitflowOp;
@@ -24,7 +33,7 @@ export const executeGitflowOp = fromPromise<string | null, ExecuteGitflowInput>(
             : commands.startHotfix;
       const result = await fn(name!);
       if (result.status === "error") {
-        throw new Error(getErrorMessage(result.error));
+        throw toError(result.error);
       }
       return result.data;
     }
@@ -33,7 +42,7 @@ export const executeGitflowOp = fromPromise<string | null, ExecuteGitflowInput>(
     if (operation === "feature") {
       const result = await commands.finishFeature();
       if (result.status === "error") {
-        throw new Error(getErrorMessage(result.error));
+        throw toError(result.error);
       }
       return result.data;
     }
@@ -41,7 +50,7 @@ export const executeGitflowOp = fromPromise<string | null, ExecuteGitflowInput>(
       operation === "release" ? commands.finishRelease : commands.finishHotfix;
     const result = await fn(tagMessage ?? null);
     if (result.status === "error") {
-      throw new Error(getErrorMessage(result.error));
+      throw toError(result.error);
     }
     return result.data;
   },
@@ -50,7 +59,7 @@ export const executeGitflowOp = fromPromise<string | null, ExecuteGitflowInput>(
 export const abortGitflowOp = fromPromise<void, void>(async () => {
   const result = await commands.abortGitflow();
   if (result.status === "error") {
-    throw new Error(getErrorMessage(result.error));
+    throw toError(result.error);
   }
 });
 
