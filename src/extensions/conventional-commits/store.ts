@@ -8,7 +8,10 @@ import type {
 import { commands } from "../../bindings";
 import { useGitOpsStore } from "../../core/stores/domain/git-ops";
 import { trackRepository } from "../../core/stores/domain/git-ops/trackRepository";
-import { buildCommitMessage as buildMessage } from "./lib/conventional-utils";
+import {
+  buildCommitMessage as buildMessage,
+  type ConventionalMessageParts,
+} from "./lib/conventional-utils";
 
 /**
  * Valid conventional commit types.
@@ -73,6 +76,12 @@ interface ConventionalState {
 
   // Blade state
   isAmend: boolean;
+  /** What ticking amend put aside; `head` is the commit being amended. */
+  replacedByAmend: {
+    draft: ConventionalMessageParts;
+    prefilled: ConventionalMessageParts;
+    head: string | null;
+  } | null;
   pushAfterCommit: boolean;
   activeTemplate: CommitTemplate | null;
   scopeFrequencies: ScopeSuggestion[];
@@ -130,6 +139,7 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
     isBreaking: false,
     breakingDescription: "",
     isAmend: false,
+    replacedByAmend: null,
     pushAfterCommit: false,
     activeTemplate: null,
     scopeFrequencies: [],
@@ -263,6 +273,7 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
         isBreaking: false,
         breakingDescription: "",
         isAmend: false,
+        replacedByAmend: null,
         activeTemplate: null,
         typeSuggestion: null,
         inferredScope: null,

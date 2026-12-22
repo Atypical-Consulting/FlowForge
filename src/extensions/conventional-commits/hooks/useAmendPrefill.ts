@@ -1,9 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { confirm } from "@/framework/stores/confirm";
-import type { CommitType } from "../../../bindings";
 import { commands } from "../../../bindings";
-import { parseConventionalMessage } from "../lib/conventional-utils";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
+import {
+  type ConventionalMessageParts,
+  parseConventionalMessage,
+} from "../lib/conventional-utils";
 
 interface UseAmendPrefillOptions {
   mode: "simple" | "conventional";
@@ -71,53 +74,47 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
   );
 
   /**
-   * Pre-fill conventional commit form fields from the last commit.
-   * Parses the last commit message into CC parts if possible.
+   * The last commit message as conventional commit fields; null when it could
+   * not be read.
    */
-  const prefillConventional = useCallback(
-    async (store: {
-      setCommitType: (type: CommitType | "") => void;
-      setScope: (scope: string) => void;
-      setDescription: (desc: string) => void;
-      setBody: (body: string) => void;
-      setIsBreaking: (breaking: boolean) => void;
-      setBreakingDescription: (desc: string) => void;
-    }) => {
+  const loadLastCommitParts =
+    useCallback(async (): Promise<ConventionalMessageParts | null> => {
       const result = await refetchLastMessage();
-      const fetchedMessage =
-        result.data?.status === "ok" ? result.data.data : null;
-
-      if (fetchedMessage) {
-        const parsed = parseConventionalMessage(fetchedMessage.fullMessage);
-        if (parsed) {
-          store.setCommitType(parsed.commitType as CommitType);
-          store.setScope(parsed.scope);
-          store.setDescription(parsed.description);
-          store.setBody(parsed.body);
-          store.setIsBreaking(parsed.isBreaking);
-          store.setBreakingDescription(parsed.breakingDescription);
-        } else {
-          // Non-CC commit: subject as description, the rest as body
-          const [subject, ...rest] = fetchedMessage.fullMessage.split("\n");
-          store.setCommitType("");
-          store.setScope("");
-          store.setDescription(subject);
-          store.setBody(rest.join("\n").trim());
-          store.setIsBreaking(false);
-          store.setBreakingDescription("");
-        }
-      }
-    },
-    [refetchLastMessage],
-  );
+      if (result.data?.status !== "ok") return null;
+      const { fullMessage } = result.data.data;
+      const parsed = parseConventionalMessage(fullMessage);
+      if (parsed) return parsed;
+      // Non-CC commit: subject as description, the rest as body
+      const [subject, ...rest] = fullMessage.split("\n");
+      return {
+        commitType: "",
+        scope: "",
+        description: subject,
+        body: rest.join("\n").trim(),
+        isBreaking: false,
+        breakingDescription: "",
+      };
+    }, [refetchLastMessage]);
 
   return {
     amend,
     setAmend,
     toggleAmend,
-    prefillConventional,
+    loadLastCommitParts,
     lastMessage,
     originalMessage,
     refetchLastMessage,
   };
+}
+
+/**
+ * Changes once HEAD moved, by a checkout here or a commit in a terminal: "the
+ * last commit" is then not the one that was loaded.
+ */
+export function useHeadKey(): string | null {
+  return useGitOpsStore(
+    ({ repoStatus, branchList }) =>
+      repoStatus &&
+      `${repoStatus.repoPath}\n${repoStatus.branchName}\n${branchList.find((b) => b.isHead)?.lastCommitOid}`,
+  );
 }

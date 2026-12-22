@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ok = (data: unknown) => ({ status: "ok", data });
@@ -19,6 +25,7 @@ vi.mock("../../../../core/hooks/useBladeNavigation", () => ({
   useBladeNavigation: () => ({ goBack: mocks.goBack }),
 }));
 
+import { useGitOpsStore } from "../../../../core/stores/domain/git-ops";
 import { useConventionalStore } from "../../store";
 import { ConventionalCommitBlade } from "./ConventionalCommitBlade";
 
@@ -70,6 +77,41 @@ describe("ConventionalCommitBlade", () => {
       description: "my draft",
       body: "my body",
     });
+  });
+
+  it("keeps the draft when amend is unticked before the last commit is read", async () => {
+    let answer = () => {};
+    mocks.getLastCommitMessage.mockReturnValue(
+      new Promise((resolve) => {
+        answer = () => resolve(ok({ fullMessage: "fix(api): last commit" }));
+      }),
+    );
+    useConventionalStore.setState({ commitType: "feat", description: "mine" });
+    renderBlade();
+    fireEvent.click(amendBox());
+    fireEvent.click(amendBox());
+    await act(async () => answer());
+
+    expect(amendBox()).not.toBeChecked();
+    expect(description()).toHaveValue("mine");
+  });
+
+  it("stops amending when the branch changes, even while the form is closed", async () => {
+    const onBranch = (branchName: string) =>
+      useGitOpsStore.setState({
+        repoStatus: { repoPath: "/a", branchName } as never,
+      });
+    onBranch("main");
+    useConventionalStore.setState({ commitType: "feat", description: "mine" });
+    const { unmount } = renderBlade();
+    fireEvent.click(amendBox());
+    await waitFor(() => expect(description()).toHaveValue("last commit"));
+    unmount();
+    onBranch("side");
+    renderBlade();
+
+    await waitFor(() => expect(amendBox()).not.toBeChecked());
+    expect(description()).toHaveValue("mine");
   });
 
   it("does not bring back a scope removed from a message in progress", async () => {

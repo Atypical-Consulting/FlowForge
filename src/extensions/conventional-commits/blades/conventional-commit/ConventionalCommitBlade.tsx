@@ -15,7 +15,7 @@ import { ScopeFrequencyChart } from "../../components/ScopeFrequencyChart";
 import { TemplateSelector } from "../../components/TemplateSelector";
 import { TypeSelector } from "../../components/TypeSelector";
 import { ValidationErrors } from "../../components/ValidationErrors";
-import { useAmendPrefill } from "../../hooks/useAmendPrefill";
+import { useAmendPrefill, useHeadKey } from "../../hooks/useAmendPrefill";
 import { useConventionalCommit } from "../../hooks/useConventionalCommit";
 import type { ConventionalMessageParts } from "../../lib/conventional-utils";
 import type { CommitTemplate } from "../../store";
@@ -83,7 +83,7 @@ export function ConventionalCommitBlade({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Amend pre-fill
-  const { prefillConventional, originalMessage } = useAmendPrefill({
+  const { loadLastCommitParts, originalMessage } = useAmendPrefill({
     mode: "conventional",
   });
 
@@ -92,7 +92,7 @@ export function ConventionalCommitBlade({
       onCommitSuccess: (committed) => {
         // Keep whatever was typed while the commit was running.
         if (store.getState().buildCommitMessage() !== committed) {
-          store.getState().setIsAmend(false);
+          store.setState({ isAmend: false, replacedByAmend: null });
           return;
         }
         reset();
@@ -123,14 +123,6 @@ export function ConventionalCommitBlade({
     initializeSuggestions();
   }, [initializeSuggestions]);
 
-  // Handle initialAmend prop
-  useEffect(() => {
-    if (initialAmend) {
-      store.getState().setIsAmend(true);
-      prefillConventional(store.getState());
-    }
-  }, [initialAmend, prefillConventional]);
-
   const isAmend = useConventionalStore((s) => s.isAmend);
   const activeTemplate = useConventionalStore((s) => s.activeTemplate);
   const scopeFrequencies = useConventionalStore((s) => s.scopeFrequencies);
@@ -142,37 +134,52 @@ export function ConventionalCommitBlade({
 
   const isFormEmpty = !commitType && !description;
 
-  const replacedDraft = useRef<{
-    draft: ConventionalMessageParts;
-    prefilled: ConventionalMessageParts;
-  } | null>(null);
-
   const handleApplyTemplate = (template: CommitTemplate) => {
     store.getState().applyTemplate(template);
   };
 
+  const headKey = useHeadKey();
   const handleAmendToggle = async (checked: boolean) => {
-    store.getState().setIsAmend(checked);
     if (checked) {
       const draft = pickFields(store.getState());
-      await prefillConventional(store.getState());
-      replacedDraft.current = {
-        draft,
-        prefilled: pickFields(store.getState()),
-      };
+      const ticked = { draft, prefilled: draft, head: headKey };
+      store.setState({ isAmend: true, replacedByAmend: ticked });
+      const prefilled = await loadLastCommitParts();
+      // Unticked, committed or left meanwhile: the form is not ours to fill.
+      if (!prefilled || store.getState().replacedByAmend !== ticked) return;
+      store.setState({
+        ...prefilled,
+        replacedByAmend: {
+          ...ticked,
+          draft: pickFields(store.getState()),
+          prefilled: pickFields(prefilled),
+        },
+      });
       return;
     }
     // Give back the draft the last commit replaced, but never drop edits.
-    const replaced = replacedDraft.current;
-    const current = pickFields(store.getState());
-    if (
-      replaced &&
-      JSON.stringify(current) === JSON.stringify(replaced.prefilled)
-    ) {
-      store.setState(replaced.draft);
-    }
-    replacedDraft.current = null;
+    const { replacedByAmend: replaced, ...current } = store.getState();
+    const isEdited =
+      JSON.stringify(pickFields(current)) !==
+      JSON.stringify(replaced?.prefilled);
+    store.setState({
+      ...(replaced && !isEdited && replaced.draft),
+      isAmend: false,
+      replacedByAmend: null,
+    });
   };
+
+  // Also when the branch changed while this form was closed.
+  const amendedHead = useConventionalStore((s) => s.replacedByAmend?.head);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: headKey is the trigger
+  useEffect(() => {
+    if (isAmend && amendedHead !== headKey) void handleAmendToggle(false);
+  }, [headKey]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when opened
+  useEffect(() => {
+    if (initialAmend) void handleAmendToggle(true);
+  }, []);
 
   const handleCommit = async () => {
     if (isAmend) {
