@@ -66,7 +66,7 @@ vi.mock(
   }),
 );
 
-import type { RepoStatus } from "../../../../bindings";
+import { commands, type RepoStatus } from "../../../../bindings";
 import { useGitOpsStore } from "../../../stores/domain/git-ops";
 import { createRepoStatus } from "../../../test-utils/mocks/tauri-commands";
 import { CommitForm, drafts } from "../CommitForm";
@@ -318,6 +318,22 @@ describe("CommitForm graceful degradation", () => {
     const commitElements = screen.getAllByText("Commit");
     const heading = commitElements.find((el) => el.tagName === "SPAN");
     expect(heading).toBeInTheDocument();
+  });
+
+  it("tells a status that cannot be read from one with nothing staged", async () => {
+    mockAmendState.amend = false;
+    vi.mocked(commands.getStagingStatus).mockResolvedValueOnce({
+      status: "error",
+      error: { type: "OperationFailed", message: "index is locked" },
+    });
+    renderCommitForm();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "index is locked",
+    );
+    expect(screen.queryByText("No staged changes to commit")).toBeNull();
+    expect(
+      screen.getByRole("textbox", { name: "Commit message" }),
+    ).toBeInTheDocument();
   });
 });
 

@@ -21,6 +21,7 @@ import {
 } from "../../../extensions/conventional-commits/hooks/useAmendPrefill";
 import { useBladeNavigation } from "../../hooks/useBladeNavigation";
 import { useCommitExecution } from "../../hooks/useCommitExecution";
+import { getErrorMessage } from "../../lib/errors";
 import { cn } from "../../lib/utils";
 import { useGitOpsStore } from "../../stores/domain/git-ops";
 import { useUIStore } from "../../stores/domain/ui-state";
@@ -221,12 +222,16 @@ export function CommitForm({ slot }: CommitFormProps) {
     drafts.set(repoPath, isPrepared ? "" : draft);
   }, [repoPath, isPrepared, draft]);
 
-  const { data: result } = useQuery({
+  const { data: result, error: statusError } = useQuery({
     queryKey: ["stagingStatus"],
     queryFn: () => commands.getStagingStatus(),
   });
 
   const status = result?.status === "ok" ? result.data : null;
+  const statusFailure =
+    result?.status === "error"
+      ? getErrorMessage(result.error)
+      : statusError?.message;
   const hasStagedFiles = status && status.staged.length > 0;
   // A merge commit is valid even when the resolved tree matches HEAD.
   const hasCommittableChanges = hasStagedFiles || mergeInProgress;
@@ -250,6 +255,16 @@ export function CommitForm({ slot }: CommitFormProps) {
         : subjectLength <= 72
           ? "warning"
           : "error";
+
+  const nothingStaged = statusFailure ? (
+    <p role="alert" className="text-xs text-ctp-red text-center">
+      Could not read the staged changes: {statusFailure}
+    </p>
+  ) : (
+    <p className="text-xs text-ctp-overlay0 text-center">
+      No staged changes to commit
+    </p>
+  );
 
   const form = (
     <div
@@ -335,11 +350,7 @@ export function CommitForm({ slot }: CommitFormProps) {
             onCancel={() => setUseConventional(false)}
             disabled={isCommitting || !hasCommittableChanges}
           />
-          {!hasCommittableChanges && (
-            <p className="text-xs text-ctp-overlay0 text-center">
-              No staged changes to commit
-            </p>
-          )}
+          {!hasCommittableChanges && nothingStaged}
           {commitError && (
             <p className="text-xs text-ctp-red text-center">
               {commitError.message}
@@ -352,6 +363,7 @@ export function CommitForm({ slot }: CommitFormProps) {
           <textarea
             ref={messageRef}
             data-commit-message
+            aria-label="Commit message"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder="Commit message..."
@@ -442,11 +454,7 @@ export function CommitForm({ slot }: CommitFormProps) {
             )}
           </Button>
 
-          {!hasCommittableChanges && !amend && (
-            <p className="text-xs text-ctp-overlay0 text-center">
-              No staged changes to commit
-            </p>
-          )}
+          {!hasCommittableChanges && !amend && nothingStaged}
 
           {commitError && (
             <p className="text-xs text-ctp-red text-center">
