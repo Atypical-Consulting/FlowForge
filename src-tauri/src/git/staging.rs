@@ -425,6 +425,42 @@ pub async fn get_staging_status(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Make the index entry of `path` match the working tree, like `git add`.
+///
+/// What is on disk decides between adding and removing. The git status cannot:
+/// a file whose deletion is staged may be back, a conflicted file may be gone,
+/// and a deleted file may have been replaced by a directory.
+fn stage_path(
+    repo: &git2::Repository,
+    index: &mut git2::Index,
+    path: &Path,
+) -> Result<(), GitError> {
+    use std::io::ErrorKind;
+
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| GitError::OperationFailed("This repository is bare".to_string()))?;
+    let present = match workdir.join(path).symlink_metadata() {
+        Ok(meta) if meta.is_dir() => {
+            index.get_path(path, 0).is_some_and(|e| e.mode == 0o160000)
+        }
+        Ok(_) => true,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => false,
+        Err(e) => {
+            return Err(GitError::OperationFailed(format!(
+                "Failed to read {}: {e}",
+                path.display()
+            )));
+        }
+    };
+    if present {
+        index.add_path(path)?;
+    } else {
+        index.remove_path(path)?;
+    }
+    Ok(())
+}
+
 /// Stage a single file for commit.
 ///
 /// The path must be relative to the repository root.
@@ -438,29 +474,7 @@ pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Resu
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
         let mut index = repo.index()?;
-
-        let file_path = Path::new(&path);
-
-        // Decide add vs remove from git's own index-to-workdir delta rather than a raw
-        // `exists()` check on disk. `exists()` follows symlinks and races the filesystem
-        // (TOCTOU), so a file recreated by a build tool between status and stage could be
-        // staged as an add when the user asked for a deletion (or vice versa). The git
-        // status is authoritative for the file's actual state.
-        let is_deleted = match repo.status_file(file_path) {
-            Ok(status) => {
-                status.intersects(git2::Status::WT_DELETED | git2::Status::INDEX_DELETED)
-            }
-            // If status can't be determined, fall back to the on-disk check.
-            Err(_) => !repo_path.join(file_path).exists(),
-        };
-
-        if is_deleted {
-            // File was deleted, remove from index
-            index.remove_path(file_path)?;
-        } else {
-            index.add_path(file_path)?;
-        }
-
+        stage_path(&repo, &mut index, Path::new(&path))?;
         index.write()?;
         Ok(())
     })
@@ -1245,6 +1259,47 @@ mod tests {
         stage_lines_in_repo(&repo, "gone", 0, &deleted).unwrap();
         unstage_lines_in_repo(&repo, "new", 0, &additions(1, 2)).unwrap();
         assert_eq!(git(&repo, &["status", "--porcelain"]), b"D  gone\n?? new\n");
+    }
+
+    fn stage(repo: &git2::Repository, path: &str) {
+        let mut index = repo.index().unwrap();
+        stage_path(repo, &mut index, Path::new(path)).unwrap();
+        index.write().unwrap();
+    }
+
+    #[test]
+    fn staging_follows_the_file_on_disk() {
+        let (dir, repo) = repo_with("back", b"one\n");
+        let at = |name: &str| dir.path().join(name);
+        fs::write(at("dir"), b"one\n").unwrap();
+        fs::write(at("conflict"), b"base\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "more"]);
+        git(&repo, &["checkout", "-qb", "topic"]);
+        fs::write(at("conflict"), b"topic\n").unwrap();
+        git(&repo, &["commit", "-qam", "topic"]);
+        git(&repo, &["checkout", "-q", "-"]);
+        fs::write(at("conflict"), b"ours\n").unwrap();
+        git(&repo, &["commit", "-qam", "ours"]);
+        git_with_input(&repo, &["merge", "topic"], b"").unwrap_err();
+
+        // Conflict settled by deleting the file.
+        fs::remove_file(at("conflict")).unwrap();
+        stage(&repo, "conflict");
+        // Deletion staged, but the file exists again.
+        git(&repo, &["rm", "-q", "--cached", "back"]);
+        fs::write(at("back"), b"two\n").unwrap();
+        stage(&repo, "back");
+        // File replaced by a directory.
+        fs::remove_file(at("dir")).unwrap();
+        fs::create_dir(at("dir")).unwrap();
+        fs::write(at("dir/x"), b"x\n").unwrap();
+        stage(&repo, "dir");
+
+        assert_eq!(
+            git(&repo, &["status", "--porcelain"]),
+            b"M  back\nD  conflict\nD  dir\n?? dir/\n"
+        );
     }
 
     /// Split `git diff` output into its file header and its hunks.
