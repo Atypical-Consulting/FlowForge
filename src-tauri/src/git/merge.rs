@@ -120,7 +120,7 @@ pub(crate) fn merge_branch_in_repo(
     let annotated = repo.reference_to_annotated_commit(branch.get())?;
 
     // Run merge analysis
-    let (analysis, _preference) = repo.merge_analysis(&[&annotated])?;
+    let (analysis, preference) = repo.merge_analysis(&[&annotated])?;
 
     // Handle up-to-date case
     if analysis.is_up_to_date() {
@@ -150,8 +150,15 @@ pub(crate) fn merge_branch_in_repo(
     let target_branch = head.shorthand().unwrap_or("HEAD").to_string();
     let subject = merge_commit_subject(&source_ref, source_commit.id(), &target_branch);
 
-    // Handle fast-forward
-    if analysis.is_fast_forward() {
+    // `merge.ff = only`
+    if preference.is_fastforward_only() && !analysis.is_fast_forward() {
+        return Err(GitError::OperationFailed(format!(
+            "'{source_branch}' cannot be fast-forwarded and merge.ff is set to 'only'"
+        )));
+    }
+
+    // Handle fast-forward, unless `merge.ff = false`
+    if analysis.is_fast_forward() && !preference.is_no_fast_forward() {
         let refname = head.name()?;
 
         // Update the working directory first using a SAFE checkout so that
@@ -568,5 +575,26 @@ mod tests {
         assert!(matches!(err, GitError::SignatureError(_)), "got {err:?}");
         assert_eq!(repo.state(), git2::RepositoryState::Clean);
         assert!(!dir.path().join("topic.txt").exists());
+    }
+
+    #[test]
+    fn the_merge_ff_setting_is_respected() {
+        let (_dir, repo) = init_repo();
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "topic.txt", "topic\n", "topic edit");
+        checkout(&repo, "main");
+        repo.config().unwrap().set_str("merge.ff", "false").unwrap();
+        let result = merge_branch_in_repo(&repo, "topic").unwrap();
+        assert!(!result.fast_forwarded);
+        assert_eq!(merge_commit(&repo, &result).parent_count(), 2);
+
+        create_and_checkout(&repo, "other");
+        commit_file(&repo, "other.txt", "x\n", "other");
+        checkout(&repo, "main");
+        let before = commit_file(&repo, "main.txt", "x\n", "main");
+        repo.config().unwrap().set_str("merge.ff", "only").unwrap();
+        merge_branch_in_repo(&repo, "other").unwrap_err();
+        assert_eq!(repo.head().unwrap().target(), Some(before));
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
     }
 }
