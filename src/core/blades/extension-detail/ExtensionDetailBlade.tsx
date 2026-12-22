@@ -190,7 +190,7 @@ export function ExtensionDetailBlade({
         </span>
 
         {isBuiltIn && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-subtext0 font-medium border border-ctp-surface2">
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text font-medium border border-ctp-surface2">
             Built-in
           </span>
         )}

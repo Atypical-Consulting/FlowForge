@@ -34,7 +34,7 @@ export function UserAvatar({ login, avatarUrl, size = "sm" }: UserAvatarProps) {
   if (hasError) {
     return (
       <div
-        className={`${sizeClass} rounded-full bg-ctp-surface1 text-ctp-subtext0 flex items-center justify-center ${fallbackTextSize[size]} font-medium`}
+        className={`${sizeClass} rounded-full bg-ctp-surface1 text-ctp-text flex items-center justify-center ${fallbackTextSize[size]} font-medium`}
         aria-label={login}
       >
         {login.charAt(0).toUpperCase()}

@@ -101,7 +101,7 @@ export function ExtensionManagerBlade() {
           <section>
             <h3 className="text-xs font-medium text-ctp-subtext1 mb-2 flex items-center gap-1.5">
               Installed
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-overlay0">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text">
                 {installedExts.length}
               </span>
             </h3>
@@ -126,7 +126,7 @@ export function ExtensionManagerBlade() {
               <h3 className="text-xs font-medium text-ctp-subtext1 mb-2 flex items-center gap-1.5">
                 <Icon className="w-3.5 h-3.5" />
                 {meta.label}
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-overlay0">
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text">
                   {exts.length}
                 </span>
               </h3>

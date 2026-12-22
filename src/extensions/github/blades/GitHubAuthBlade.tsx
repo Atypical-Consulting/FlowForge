@@ -36,7 +36,7 @@ function StepIndicator({ currentStep }: { currentStep: number }) {
                   ? "bg-ctp-green text-ctp-base"
                   : i === currentStep
                     ? "bg-ctp-blue text-ctp-base"
-                    : "bg-ctp-surface1 text-ctp-overlay0",
+                    : "bg-ctp-surface1 text-ctp-text",
               )}
             >
               {i < currentStep ? <Check className="w-3 h-3" /> : i + 1}

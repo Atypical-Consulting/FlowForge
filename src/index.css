@@ -28,13 +28,25 @@
 
 /*
  * Secondary text uses overlay0/overlay1, which Catppuccin draws for lines and
- * not for reading: 2.3:1 on the Latte background, 3.4:1 on Mocha. Darken
- * (lighten) them to at least 4.5:1 there.
+ * not for reading: 2.3:1 on the Latte background, 3.4:1 on Mocha. Latte's hues
+ * are for fills too, down to 2:1 as text. Keep the hue, and darken (lighten) to
+ * at least 4.5:1: the greys on surface0, the hues on crust and on a tint of
+ * themselves (bg-ctp-red/20). Checked by src/index.css.test.ts.
  */
 .latte {
-  --catppuccin-color-overlay0: #62657c;
-  --catppuccin-color-overlay1: #62657c;
-  --catppuccin-color-subtext0: #5c5f77;
+  --catppuccin-color-text: #4a4d67;
+  --catppuccin-color-subtext1: #55586e;
+  --catppuccin-color-subtext0: #55586e;
+  --catppuccin-color-overlay1: #55586c;
+  --catppuccin-color-overlay0: #55586c;
+  --catppuccin-color-green: #29671c;
+  --catppuccin-color-yellow: #7e5010;
+  --catppuccin-color-peach: #9b3901;
+  --catppuccin-color-red: #ac0c2f;
+  --catppuccin-color-blue: #094cd2;
+  --catppuccin-color-mauve: #6e12e5;
+  --catppuccin-color-teal: #106469;
+  --catppuccin-color-sapphire: #146371;
 
   /* Lanes of the commit graph (src/extensions/topology/lib/graphLayout.ts):
      main, develop, then the others in turn. Catppuccin's hues, moved apart and
@@ -49,8 +61,8 @@
   --graph-lane-7: #c02a96;
 }
 .mocha {
-  --catppuccin-color-overlay0: #9399b2;
-  --catppuccin-color-overlay1: #9399b2;
+  --catppuccin-color-overlay0: #959bb5;
+  --catppuccin-color-overlay1: #959bb5;
 
   --graph-lane-0: #89b4fa;
   --graph-lane-1: #a6e3a1;

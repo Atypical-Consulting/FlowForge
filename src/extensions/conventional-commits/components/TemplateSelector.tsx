@@ -76,7 +76,7 @@ export function TemplateSelector({
           exit={{ opacity: 0 }}
           className="flex items-center gap-1.5 text-xs text-ctp-overlay1"
         >
-          <span className="px-2 py-0.5 rounded-full bg-ctp-surface1 text-ctp-subtext0">
+          <span className="px-2 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text">
             Template:{" "}
             {BUILTIN_TEMPLATES.find((t) => t.id === activeTemplateId)?.label}
           </span>

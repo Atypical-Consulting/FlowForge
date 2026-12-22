@@ -70,7 +70,7 @@ export function WorktreeItem({
               {worktree.name}
             </span>
             {worktree.isMain && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-ctp-surface1 text-ctp-subtext0">
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-ctp-surface1 text-ctp-text">
                 main
               </span>
             )}
