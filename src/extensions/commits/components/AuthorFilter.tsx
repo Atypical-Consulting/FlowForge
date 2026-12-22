@@ -40,6 +40,7 @@ export function AuthorFilter({
     <div className={cn("relative flex items-center gap-1.5", className)}>
       <Users className="w-3.5 h-3.5 text-ctp-overlay0 shrink-0" />
       <select
+        aria-label="Filter by author"
         value={selected?.key ?? value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(

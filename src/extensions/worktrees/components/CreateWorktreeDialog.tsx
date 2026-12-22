@@ -129,11 +129,15 @@ export function CreateWorktreeDialog({
 
           {/* Directory Selection */}
           <div>
-            <label className="block text-sm text-ctp-subtext0 mb-1">
+            <label
+              htmlFor="wt-path"
+              className="block text-sm text-ctp-subtext0 mb-1"
+            >
               Directory
             </label>
             <div className="flex gap-2">
               <Input
+                id="wt-path"
                 value={path}
                 onChange={(e) => setPath(e.target.value)}
                 placeholder="/path/to/worktree"
@@ -143,6 +147,7 @@ export function CreateWorktreeDialog({
                 type="button"
                 variant="secondary"
                 onClick={handleSelectDirectory}
+                aria-label="Choose directory"
               >
                 <Folder className="w-4 h-4" />
               </Button>
@@ -151,9 +156,7 @@ export function CreateWorktreeDialog({
 
           {/* Branch Selection */}
           <div>
-            <label className="block text-sm text-ctp-subtext0 mb-1">
-              Branch
-            </label>
+            <p className="block text-sm text-ctp-subtext0 mb-1">Branch</p>
 
             <label className="flex items-center gap-2 text-sm mb-2">
               <input
@@ -167,12 +170,14 @@ export function CreateWorktreeDialog({
 
             {createNewBranch ? (
               <Input
+                aria-label="New branch name"
                 value={newBranchName}
                 onChange={(e) => setNewBranchName(e.target.value)}
                 placeholder="new-branch-name"
               />
             ) : (
               <select
+                aria-label="Branch"
                 value={selectedBranch}
                 onChange={(e) => setSelectedBranch(e.target.value)}
                 className="w-full px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded text-sm focus:outline-none focus:border-ctp-blue"

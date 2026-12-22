@@ -111,4 +111,16 @@ describe("WorktreeSidebarPanel", () => {
       ),
     );
   });
+
+  it("names every field of the create dialog for screen readers", async () => {
+    await renderPanel();
+    await act(async () => {
+      document.dispatchEvent(new CustomEvent("worktree:open-create-dialog"));
+    });
+    for (const name of ["Directory", "Choose directory", "Branch"]) {
+      expect(screen.getByLabelText(name)).toBeInTheDocument();
+    }
+    await click(screen.getByLabelText("Create new branch"));
+    expect(screen.getByLabelText("New branch name")).toBeInTheDocument();
+  });
 });

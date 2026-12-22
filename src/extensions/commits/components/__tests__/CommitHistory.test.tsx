@@ -139,4 +139,15 @@ describe("CommitHistory", () => {
     await renderHistory();
     expect(await screen.findByText(/object not found/)).toBeInTheDocument();
   });
+
+  it("names the author filter and the clear button for screen readers", async () => {
+    historyOf([commit(1), commit(2, bob)]);
+    await renderHistory();
+    await screen.findByText("commit 1");
+    expect(screen.getByLabelText("Filter by author")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Search commits..."), {
+      target: { value: "x" },
+    });
+    expect(screen.getByLabelText("Clear search")).toBeInTheDocument();
+  });
 });
