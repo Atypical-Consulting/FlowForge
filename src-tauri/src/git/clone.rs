@@ -325,7 +325,9 @@ mod tests {
         crate::gitflow::test_support::commit_file(&repo, "a.txt", "a\n", "a");
         let parent = tempfile::tempdir().unwrap();
         let destination = parent.path().join("clone");
-        let url = format!("file://{}", source.path().display());
+        // file:///tmp/x, or file:///C:/x on Windows
+        let path = source.path().to_string_lossy().replace('\\', "/");
+        let url = format!("file:///{}", path.trim_start_matches('/'));
         let clone = |url: &str, cancel: bool| {
             clone_into(url, &destination, Channel::new(|_| Ok(())), || cancel)
         };

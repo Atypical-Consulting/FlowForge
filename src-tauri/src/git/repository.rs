@@ -468,6 +468,8 @@ mod index_lock_tests {
         index.write().unwrap();
         let file = std::fs::File::options().write(true).open(repo.path().join("index")).unwrap();
         file.set_modified(written).unwrap();
+        // Windows cannot replace a file that is open.
+        drop(file);
 
         let repo = git2::Repository::open(dir.path()).unwrap();
         unhide_racy_edits(&repo).unwrap();
