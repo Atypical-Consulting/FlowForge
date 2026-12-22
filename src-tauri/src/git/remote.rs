@@ -17,6 +17,7 @@ use tauri::State;
 use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
+use crate::git::repository::lock_index;
 use crate::git::RepositoryState;
 
 /// Progress events for remote sync operations.
@@ -416,6 +417,12 @@ fn unborn_branch(repo: &git2::Repository) -> Option<String> {
     Some(target.strip_prefix("refs/heads/")?.to_string())
 }
 
+fn switched_while_fetching(branch_name: &str) -> GitError {
+    GitError::OperationFailed(format!(
+        "{branch_name} is no longer checked out: its changes were fetched but not merged"
+    ))
+}
+
 /// First pull into a repository without commits (a clone of a then empty
 /// repository, or `git init` plus a remote): there is nothing to merge, the
 /// branch simply starts at the remote one.
@@ -426,6 +433,10 @@ fn pull_into_unborn(
     progress: ProgressSink,
 ) -> Result<SyncResult, GitError> {
     let fetched = fetch_remote(repo, remote_name, progress)?;
+    let _lock = lock_index();
+    if unborn_branch(repo).as_deref() != Some(branch_name) {
+        return Err(switched_while_fetching(branch_name));
+    }
     let tracking_ref = pull_source(repo, remote_name, branch_name);
     let tracking_name = tracking_ref.trim_start_matches("refs/remotes/");
     let tip = repo
@@ -465,11 +476,20 @@ pub fn pull_branch(
     if let Some(branch_name) = unborn_branch(repo) {
         return pull_into_unborn(repo, remote_name, &branch_name, progress);
     }
-    let (branch_name, local_oid) = current_branch(repo, "pull")?;
+    let (branch_name, _) = current_branch(repo, "pull")?;
     ensure_no_operation_in_progress(repo, "pull")?;
 
     // Step 1: Fetch
     let fetched = fetch_remote(repo, remote_name, progress)?;
+
+    // Fetching can take minutes, during which the app stays usable: look again
+    // at what is checked out, and let nothing else change it from here on.
+    let _lock = lock_index();
+    let (current, local_oid) = current_branch(repo, "pull")?;
+    if current != branch_name {
+        return Err(switched_while_fetching(&branch_name));
+    }
+    ensure_no_operation_in_progress(repo, "pull")?;
 
     // Step 2: Find the remote tracking branch
     let tracking_ref = pull_source(repo, remote_name, &branch_name);
@@ -759,6 +779,26 @@ mod tests {
             branch.upstream().unwrap().name().unwrap(),
             Some("origin/feature/payments")
         );
+    }
+
+    #[test]
+    fn switching_branch_while_a_pull_fetches_does_not_switch_it_back() {
+        let fx = fixture();
+        let other = other_clone(&fx);
+        commit_file(&other, "b.txt", "b");
+        push_branch(&other, "origin", noop_sink()).unwrap();
+        let tip = fx.work.head().unwrap().peel_to_commit().unwrap();
+        fx.work.branch("topic", &tip, false).unwrap();
+        let path = fx.work.path().to_path_buf();
+        let switch: ProgressSink = Arc::new(move |_| {
+            let repo = git2::Repository::open(&path).unwrap();
+            repo.set_head("refs/heads/topic").unwrap();
+        });
+
+        pull_branch(&fx.work, "origin", switch).unwrap_err();
+
+        assert_eq!(fx.work.head().unwrap().shorthand().unwrap(), "topic");
+        assert!(!fx.work.workdir().unwrap().join("b.txt").exists());
     }
 
     #[test]
