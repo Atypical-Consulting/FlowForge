@@ -47,42 +47,29 @@ pub fn parse_branch_type(name: &str, config: &GitflowConfig) -> BranchType {
     BranchType::Other(name.to_string())
 }
 
-/// Check if a feature name is valid.
+/// Check if a feature or hotfix name is valid.
 ///
-/// Valid feature names:
-/// - Are not empty
-/// - Contain only alphanumeric characters, hyphens, and underscores
-/// - Do not contain slashes (path separators)
+/// Valid names are a single path component of letters, digits, `-`, `_` and
+/// `.` (hotfixes are usually named after a version) that git accepts in a
+/// branch name.
 pub fn is_valid_feature_name(name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-
-    // No slashes allowed
-    if name.contains('/') {
-        return false;
-    }
-
-    // Only alphanumeric, hyphen, underscore
-    name.chars()
-        .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && git2::Branch::name_is_valid(&format!("x/{name}")).unwrap_or(false)
 }
 
-/// Check if a version string is valid (semver-ish).
-///
-/// Valid versions contain only digits and dots.
+/// Check if a version string is valid (semver-ish): digits and dots, with an
+/// optional pre-release suffix such as `-rc.1`.
 pub fn is_valid_version(version: &str) -> bool {
-    if version.is_empty() {
-        return false;
-    }
-
-    // Must contain at least one digit
-    if !version.chars().any(|c| c.is_ascii_digit()) {
-        return false;
-    }
-
-    // Only digits and dots allowed
-    version.chars().all(|c| c.is_ascii_digit() || c == '.')
+    let (core, pre_release) = match version.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (version, None),
+    };
+    core.split('.')
+        .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        && pre_release.is_none_or(|pre| !pre.is_empty() && is_valid_feature_name(version))
 }
 
 #[cfg(test)]
@@ -145,6 +132,7 @@ mod tests {
         assert!(is_valid_feature_name("user-auth"));
         assert!(is_valid_feature_name("feature_123"));
         assert!(is_valid_feature_name("ABC123"));
+        assert!(is_valid_feature_name("1.0.1"));
     }
 
     #[test]
@@ -152,6 +140,9 @@ mod tests {
         assert!(!is_valid_feature_name(""));
         assert!(!is_valid_feature_name("path/to/feature"));
         assert!(!is_valid_feature_name("feature@name"));
+        assert!(!is_valid_feature_name(".hidden"));
+        assert!(!is_valid_feature_name("a..b"));
+        assert!(!is_valid_feature_name("x.lock"));
     }
 
     #[test]
@@ -159,6 +150,7 @@ mod tests {
         assert!(is_valid_version("1.0.0"));
         assert!(is_valid_version("2.1"));
         assert!(is_valid_version("10.20.30"));
+        assert!(is_valid_version("2.0.0-rc.1"));
     }
 
     #[test]
@@ -166,5 +158,8 @@ mod tests {
         assert!(!is_valid_version(""));
         assert!(!is_valid_version("v1.0.0")); // v prefix not allowed
         assert!(!is_valid_version("abc"));
+        assert!(!is_valid_version("1..0"));
+        assert!(!is_valid_version("1.0."));
+        assert!(!is_valid_version("1.0-"));
     }
 }

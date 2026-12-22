@@ -103,4 +103,18 @@ test.describe("gitflow commands", () => {
       ok: "rel-1.0.0",
     });
   });
+
+  test("accept versions as hotfix names and semver pre-releases", async ({
+    app,
+    repo,
+  }) => {
+    await openAndInit(app, repo);
+    expect(
+      await call(app, "start_release", { version: "2.0.0-rc.1" }),
+    ).toMatchObject({ ok: "release/2.0.0-rc.1" });
+    repo.git("checkout", "-q", "main");
+    expect(await call(app, "start_hotfix", { name: "1.0.1" })).toMatchObject({
+      ok: "hotfix/1.0.1",
+    });
+  });
 });

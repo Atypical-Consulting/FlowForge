@@ -432,7 +432,11 @@ pub async fn finish_hotfix(
         merge_no_ff(&repo, &current, &main_branch, &main_msg)?;
 
         // 2. Create tag on main
-        let tag_name = format!("hotfix-{}", hotfix_name);
+        let tag_name = if is_valid_version(&hotfix_name) {
+            format!("{}{}", version_tag_prefix(&repo), hotfix_name)
+        } else {
+            format!("hotfix-{}", hotfix_name)
+        };
         let msg = tag_message.unwrap_or_else(|| format!("Hotfix {}", hotfix_name));
         let head_commit = repo.head()?.peel_to_commit()?;
         let sig = repo.signature()?;
