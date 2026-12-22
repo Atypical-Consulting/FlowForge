@@ -1,5 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { useCallback, useState } from "react";
+import { copyText } from "@/core/lib/copyText";
 
 interface CopyCodeButtonProps {
   code: string;
@@ -13,13 +14,9 @@ export function CopyCodeButton({ code }: CopyCodeButtonProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard API may fail in some contexts — fail silently
-    }
+    if (!(await copyText(code))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }, [code]);
 
   return (

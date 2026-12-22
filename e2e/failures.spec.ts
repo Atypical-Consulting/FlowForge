@@ -386,7 +386,10 @@ const table: Record<string, Row> = {
     setup: conflicted,
     act: async (app) => {
       await openConflict(app);
-      await app.page.getByRole("button", { name: /Accept Ours/ }).first().click();
+      await app.page
+        .getByRole("button", { name: /Accept Ours/ })
+        .first()
+        .click();
       await app.page.getByLabel("Mark file as resolved and stage it").click();
     },
   },
@@ -479,12 +482,18 @@ const table: Record<string, Row> = {
         .click();
     },
   },
-  finish_feature: { setup: onFlow("feature/x", "develop"), act: finishFlow("Feature") },
+  finish_feature: {
+    setup: onFlow("feature/x", "develop"),
+    act: finishFlow("Feature"),
+  },
   finish_release: {
     setup: onFlow("release/1.0.0", "develop"),
     act: finishFlow("Release"),
   },
-  finish_hotfix: { setup: onFlow("hotfix/1.0.1", "main"), act: finishFlow("Hotfix") },
+  finish_hotfix: {
+    setup: onFlow("hotfix/1.0.1", "main"),
+    act: finishFlow("Hotfix"),
+  },
 
   // Files, insights, changelog
   list_repo_files: { act: browse },

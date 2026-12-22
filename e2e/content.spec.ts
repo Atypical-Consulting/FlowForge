@@ -132,3 +132,16 @@ test("sets up an existing folder without touching or committing its files", asyn
   expect(git(dir, "ls-files").split("\n")).toEqual([".gitignore", "README.md"]);
   expect(readFileSync(join(dir, "README.md"), "utf8")).toBe("precious\n");
 });
+
+test("says so when a copy is refused", async ({ app, page, repo }) => {
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = () =>
+      Promise.reject(new Error("not allowed"));
+  });
+  await app.open(repo);
+  await page.getByRole("button", { name: "Topology", exact: true }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByText("fix: second commit").first().click();
+  await page.getByTitle("Copy full SHA").click();
+  await expect(page.getByText(/Could not copy.*not allowed/)).toBeVisible();
+});
