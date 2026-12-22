@@ -28,17 +28,17 @@ export function ToggleSwitch({
         "relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors",
         "focus-visible:ring-1 focus-visible:ring-ctp-overlay0 focus-visible:outline-none",
         "disabled:opacity-40 disabled:cursor-not-allowed",
-        checked ? "bg-ctp-green" : "bg-ctp-surface2",
+        checked ? "bg-ctp-green" : "bg-(--control-edge)",
       )}
     >
       <span
         className={cn(
-          "inline-block h-4 w-4 rounded-full bg-ctp-text shadow-sm transition-transform duration-150 mt-0.5",
+          "inline-block h-4 w-4 rounded-full bg-ctp-base shadow-sm transition-transform duration-150 mt-0.5",
           checked ? "translate-x-4" : "translate-x-0.5",
         )}
       >
         {loading && (
-          <Loader2 className="w-3 h-3 animate-spin absolute inset-0 m-auto text-ctp-base" />
+          <Loader2 className="w-3 h-3 animate-spin absolute inset-0 m-auto text-ctp-text" />
         )}
       </span>
     </button>
