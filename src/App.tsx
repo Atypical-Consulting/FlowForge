@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { useSelector } from "@xstate/react";
-import { Suspense, useCallback, useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import "./core/workflows";
 import "./core/commands";
 import "./core/commands/toolbar-actions";
@@ -35,7 +35,6 @@ import { showTopologyView } from "./core/lib/topologyNavigation";
 import { applyWindowDecorations } from "./core/lib/windowDecorations";
 import { getMergeActor } from "./core/machines/merge";
 import {
-  useGitOpsStore,
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useUndoStore,
 } from "./core/stores/domain/git-ops";
@@ -148,41 +147,10 @@ configureExtensionHost({
 ExtensionAPI.setOperationBus(gitHookBus);
 
 function WelcomeFallback() {
-  const { openRepository } = useGitOpsStore();
   const actorRef = useNavigationActorRef();
   const bladeStack = useSelector(actorRef, selectBladeStack);
   const pushedBlade =
     bladeStack.length > 1 ? bladeStack[bladeStack.length - 1] : null;
-
-  const openDialog = useCallback(async () => {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const { commands } = await import("./bindings");
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "Open Git Repository",
-    });
-    if (selected && typeof selected === "string") {
-      const isRepo = await commands.isGitRepository(selected);
-      // Only a positive "not a repository" answer is skipped here; a real
-      // error (permission, ownership validation, ...) still goes through the
-      // real open so its cause surfaces in the store's `repoError`.
-      if (isRepo.status === "ok" && !isRepo.data) return;
-      if (isRepo.status === "error") {
-        console.error("Could not inspect repository:", isRepo.error);
-      }
-      await openRepository(selected).catch((e) =>
-        console.error("Failed to open repository:", e),
-      );
-    }
-  }, [openRepository]);
-
-  useEffect(() => {
-    const handler = () => openDialog();
-    document.addEventListener("open-repository-dialog", handler);
-    return () =>
-      document.removeEventListener("open-repository-dialog", handler);
-  }, [openDialog]);
 
   // Render blades pushed via command palette / toolbar (e.g. Extension Manager, Settings)
   if (pushedBlade) {

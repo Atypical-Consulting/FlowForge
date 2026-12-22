@@ -1,7 +1,16 @@
-import { useCallback, useState } from "react";
-import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { open } from "@tauri-apps/plugin-dialog";
+import { useSelector } from "@xstate/react";
+import { useCallback, useEffect, useState } from "react";
+import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
+import {
+  getNavigationActor,
+  useNavigationActorRef,
+} from "@/framework/layout/navigation/context";
+import { selectBladeStack } from "@/framework/layout/navigation/selectors";
 import { toast } from "@/framework/stores/toast";
+import { commands } from "../../bindings";
 import { BranchSwitcher } from "../../extensions/branches/components/BranchSwitcher";
+import { CloneForm } from "../../extensions/repository/components/CloneForm";
 import { RepoSwitcher } from "../../extensions/repository/components/RepoSwitcher";
 import { WorkflowNavigation } from "../blades/_shared";
 import { useRecentRepos } from "../hooks/useRecentRepos";
@@ -58,7 +67,6 @@ export function Header() {
         }
 
         await openRepository(path);
-        getNavigationActor().send({ type: "RESET_STACK" });
         await addRecentRepo(path);
 
         const lastBranch = navigationStore.getNavLastActiveBranch(path);
@@ -97,6 +105,50 @@ export function Header() {
       loadUndoInfo,
     ],
   );
+
+  // The welcome page answers "Open" and "Clone" itself while it is on screen;
+  // everywhere else nothing would.
+  const repoPath = status?.repoPath;
+  const hasWelcomePage = useBladeRegistry((s) => s.items.has("welcome-screen"));
+  const isRootBlade = useSelector(
+    useNavigationActorRef(),
+    (state) => selectBladeStack(state).length === 1,
+  );
+  const isWelcomeVisible = !repoPath && hasWelcomePage && isRootBlade;
+  const [showClone, setShowClone] = useState(false);
+
+  useEffect(() => {
+    if (isWelcomeVisible) return;
+    const onOpen = async () => {
+      const path = await open({
+        directory: true,
+        multiple: false,
+        title: "Open Git Repository",
+      });
+      if (typeof path !== "string") return;
+      const isRepo = await commands.isGitRepository(path);
+      if (isRepo.status === "ok" && !isRepo.data) {
+        toast.error(`${path} is not a Git repository`);
+        return;
+      }
+      await handleRepoSwitch(path);
+    };
+    const onClone = () => setShowClone(true);
+    document.addEventListener("open-repository-dialog", onOpen);
+    document.addEventListener("clone-repository-dialog", onClone);
+    return () => {
+      document.removeEventListener("open-repository-dialog", onOpen);
+      document.removeEventListener("clone-repository-dialog", onClone);
+    };
+  }, [isWelcomeVisible, handleRepoSwitch]);
+
+  // The clone form opens what it cloned: leave the blades of the previous
+  // repository behind.
+  useEffect(() => {
+    if (!repoPath) return;
+    setShowClone(false);
+    getNavigationActor().send({ type: "RESET_STACK" });
+  }, [repoPath]);
 
   // Perform the actual branch switch (local or remote)
   const performBranchSwitch = useCallback(
@@ -191,6 +243,13 @@ export function Header() {
 
         <Toolbar />
       </header>
+
+      <Dialog open={showClone} onOpenChange={setShowClone}>
+        <DialogContent>
+          <DialogTitle className="sr-only">Clone Repository</DialogTitle>
+          <CloneForm onCancel={() => setShowClone(false)} />
+        </DialogContent>
+      </Dialog>
 
       {/* Stash-and-switch confirmation dialog */}
       <Dialog
