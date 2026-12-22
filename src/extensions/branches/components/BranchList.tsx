@@ -58,6 +58,15 @@ export function BranchList({
     startMerge,
   } = useMergeWorkflow();
   const [mergingBranch, setMergingBranch] = useState<string | null>(null);
+  // The merge actor is a singleton that keeps its last result. Unless that
+  // merge is still conflicted, a result that was already there when the dialog
+  // opened belongs to an earlier merge and must not replace the confirmation.
+  const [resultAtOpen, setResultAtOpen] = useState(lastMergeResult);
+  const currentMergeResult =
+    mergeSourceBranch === mergingBranch &&
+    (mergeState === "conflicted" || lastMergeResult !== resultAtOpen)
+      ? lastMergeResult
+      : null;
 
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -182,6 +191,7 @@ export function BranchList({
   };
 
   const handleMerge = (branchName: string) => {
+    setResultAtOpen(lastMergeResult);
     setMergingBranch(branchName);
   };
 
@@ -331,12 +341,7 @@ export function BranchList({
       {mergingBranch && (
         <MergeDialog
           sourceBranch={mergingBranch}
-          // Only surface a merge result that belongs to the branch currently
-          // open in the dialog. A stale conflicted result left over from a
-          // previously-closed merge (the singleton actor is not reset on
-          // "Close") must not short-circuit the confirmation view for a
-          // different branch.
-          result={mergeSourceBranch === mergingBranch ? lastMergeResult : null}
+          result={currentMergeResult}
           onConfirm={confirmMerge}
           onClose={closeMergeDialog}
         />

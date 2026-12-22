@@ -19,6 +19,8 @@ const mockCommands = vi.hoisted(() => ({
   checkoutRemoteBranch: vi.fn(),
   getRepositoryStatus: vi.fn(),
   batchDeleteBranches: vi.fn(),
+  getMergeStatus: vi.fn(),
+  mergeBranch: vi.fn(),
   getBranchAheadBehind: vi.fn(),
 }));
 
@@ -220,5 +222,35 @@ describe("BranchList actions", () => {
     await click(screen.getByTitle("Pin branch"));
 
     expect(toasts().join()).toMatch(/unpin/i);
+  });
+
+  it("asks again before merging a branch that was merged earlier", async () => {
+    mockCommands.getMergeStatus.mockResolvedValue({
+      status: "ok",
+      data: { inProgress: false, conflictedFiles: [] },
+    });
+    mockCommands.mergeBranch.mockResolvedValue({
+      status: "ok",
+      data: {
+        success: true,
+        analysis: "fastForward",
+        commitOid: null,
+        fastForwarded: true,
+        hasConflicts: false,
+        conflictedFiles: [],
+      },
+    });
+    await renderWith([
+      main,
+      createBranchInfo({ name: "topic", isHead: false }),
+    ]);
+
+    await click(screen.getByTitle("Merge into current branch"));
+    await click(screen.getByRole("button", { name: "Merge" }));
+    await click((await screen.findAllByRole("button", { name: "Close" }))[0]);
+    await click(screen.getByTitle("Merge into current branch"));
+
+    expect(screen.queryByText("Merge Result")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Merge" })).toBeInTheDocument();
   });
 });
