@@ -1,0 +1,71 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useGitOpsStore } from "@/core/stores/domain/git-ops";
+import {
+  createBranchInfo,
+  createWorktreeInfo,
+  err,
+  ok,
+} from "@/core/test-utils/mocks/tauri-commands";
+import { useToastStore } from "@/framework/stores/toast";
+
+const mockCommands = vi.hoisted(() => ({
+  listWorktrees: vi.fn(),
+  listBranches: vi.fn(),
+  createWorktree: vi.fn(),
+  deleteWorktree: vi.fn(),
+}));
+vi.mock("../../../../bindings", () => ({ commands: mockCommands }));
+const revealItemInDir = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir }));
+
+import { WorktreeSidebarPanel } from "../WorktreeSidebarPanel";
+
+async function renderPanel() {
+  await act(async () => {
+    render(<WorktreeSidebarPanel />);
+  });
+}
+async function click(el: HTMLElement) {
+  await act(async () => {
+    fireEvent.click(el);
+  });
+}
+const type = (el: HTMLElement, value: string) =>
+  fireEvent.change(el, { target: { value } });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useToastStore.getState().clearAll();
+  mockCommands.listBranches.mockResolvedValue(
+    ok([createBranchInfo({ name: "topic", isHead: false, isMerged: false })]),
+  );
+  mockCommands.listWorktrees.mockResolvedValue(
+    ok([
+      createWorktreeInfo({ name: "home", branch: "main", isMain: true }),
+      createWorktreeInfo({ name: "wt", branch: "topic", isMain: false }),
+    ]),
+  );
+});
+
+describe("WorktreeSidebarPanel", () => {
+  it("keeps the reason of a failure in the dialog, and the list behind it", async () => {
+    mockCommands.createWorktree.mockResolvedValue(
+      err({ type: "PathExists", message: "/tmp/x" }),
+    );
+    await renderPanel();
+    await act(async () => {
+      document.dispatchEvent(new CustomEvent("worktree:open-create-dialog"));
+    });
+    type(screen.getByLabelText("Worktree Name"), "x");
+    type(screen.getByPlaceholderText("/path/to/worktree"), "/tmp/x");
+    await click(screen.getByRole("button", { name: "Create" }));
+
+    // What the file watcher does right after any change under .git
+    await act(() => useGitOpsStore.getState().loadWorktrees());
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Path '/tmp/x' already exists",
+    );
+    expect(screen.getByText("wt")).toBeInTheDocument();
+  });
+});

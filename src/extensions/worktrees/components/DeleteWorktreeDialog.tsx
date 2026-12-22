@@ -26,7 +26,7 @@ export function DeleteWorktreeDialog({
     worktreeList: worktrees,
     deleteWorktree,
     worktreeIsLoading: isLoading,
-    worktreeError: error,
+    worktreeMutationError: error,
     clearWorktreeError: clearError,
   } = useWorktreeStore();
   const { branchList: branches } = useBranchStore();
@@ -141,7 +141,11 @@ export function DeleteWorktreeDialog({
           )}
 
           {/* Error Display */}
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="text-ctp-red text-sm">
+              {error}
+            </p>
+          )}
         </div>
 
         <DialogFooter>

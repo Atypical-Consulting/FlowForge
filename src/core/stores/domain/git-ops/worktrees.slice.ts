@@ -10,7 +10,10 @@ import type { GitOpsMiddleware } from "./types";
 export interface WorktreeSlice {
   worktreeList: WorktreeInfo[];
   worktreeIsLoading: boolean;
+  /** Why the list could not be loaded. Reset whenever a reload starts. */
   worktreeError: string | null;
+  /** Why the last create / delete failed. Survives list reloads. */
+  worktreeMutationError: string | null;
   worktreeSelected: string | null;
 
   loadWorktrees: () => Promise<void>;
@@ -37,6 +40,7 @@ export const createWorktreeSlice: StateCreator<
   worktreeList: [],
   worktreeIsLoading: false,
   worktreeError: null,
+  worktreeMutationError: null,
   worktreeSelected: null,
 
   loadWorktrees: async () => {
@@ -64,7 +68,7 @@ export const createWorktreeSlice: StateCreator<
 
   createWorktree: async (options) => {
     set(
-      { worktreeIsLoading: true, worktreeError: null },
+      { worktreeIsLoading: true, worktreeMutationError: null },
       undefined,
       "gitOps:worktree/create",
     );
@@ -74,7 +78,7 @@ export const createWorktreeSlice: StateCreator<
       return result.data;
     }
     set({
-      worktreeError: getErrorMessage(result.error),
+      worktreeMutationError: getErrorMessage(result.error),
       worktreeIsLoading: false,
     });
     return null;
@@ -82,7 +86,7 @@ export const createWorktreeSlice: StateCreator<
 
   deleteWorktree: async (name, force, deleteBranch) => {
     set(
-      { worktreeIsLoading: true, worktreeError: null },
+      { worktreeIsLoading: true, worktreeMutationError: null },
       undefined,
       "gitOps:worktree/delete",
     );
@@ -92,7 +96,7 @@ export const createWorktreeSlice: StateCreator<
       return true;
     }
     set({
-      worktreeError: getErrorMessage(result.error),
+      worktreeMutationError: getErrorMessage(result.error),
       worktreeIsLoading: false,
     });
     return false;
@@ -119,5 +123,9 @@ export const createWorktreeSlice: StateCreator<
   },
 
   clearWorktreeError: () =>
-    set({ worktreeError: null }, undefined, "gitOps:worktree/clearError"),
+    set(
+      { worktreeError: null, worktreeMutationError: null },
+      undefined,
+      "gitOps:worktree/clearError",
+    ),
 });

@@ -28,7 +28,7 @@ export function CreateWorktreeDialog({
   const {
     createWorktree,
     worktreeIsLoading: isLoading,
-    worktreeError: error,
+    worktreeMutationError: error,
     clearWorktreeError: clearError,
   } = useWorktreeStore();
 
@@ -178,7 +178,11 @@ export function CreateWorktreeDialog({
           </div>
 
           {/* Error Display */}
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="text-ctp-red text-sm">
+              {error}
+            </p>
+          )}
 
           <DialogFooter>
             <Button
