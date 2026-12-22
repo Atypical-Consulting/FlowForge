@@ -1,5 +1,6 @@
 import { Pin, Shield } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
@@ -336,7 +337,12 @@ export function BranchList({
         ))}
       </div>
 
-      {showCreateDialog && <CreateBranchDialog onClose={onCloseCreateDialog} />}
+      {/* Portalled: a closed sidebar section hides everything inside it. */}
+      {showCreateDialog &&
+        createPortal(
+          <CreateBranchDialog onClose={onCloseCreateDialog} />,
+          document.body,
+        )}
 
       {mergingBranch && (
         <MergeDialog

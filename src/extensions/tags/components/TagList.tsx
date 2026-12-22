@@ -1,5 +1,6 @@
 import { Plus, Tag } from "lucide-react";
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { EmptyState } from "@/core/components/ui/EmptyState";
 import { useGitOpsStore as useTagStore } from "@/core/stores/domain/git-ops";
 import { openBlade } from "@/framework/layout/bladeOpener";
@@ -86,9 +87,15 @@ export function TagList({
         )}
       </div>
 
-      {showCreateDialog && (
-        <CreateTagDialog onClose={onCloseCreateDialog} onCreated={loadTags} />
-      )}
+      {/* Portalled: a closed sidebar section hides everything inside it. */}
+      {showCreateDialog &&
+        createPortal(
+          <CreateTagDialog
+            onClose={onCloseCreateDialog}
+            onCreated={loadTags}
+          />,
+          document.body,
+        )}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { Archive } from "lucide-react";
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { EmptyState } from "@/core/components/ui/EmptyState";
 import { useGitOpsStore as useStashStore } from "@/core/stores/domain/git-ops";
 import { confirm } from "@/framework/stores/confirm";
@@ -74,7 +75,12 @@ export function StashList({
         )}
       </div>
 
-      {showSaveDialog && <StashDialog onClose={onCloseSaveDialog} />}
+      {/* Portalled: a closed sidebar section hides everything inside it. */}
+      {showSaveDialog &&
+        createPortal(
+          <StashDialog onClose={onCloseSaveDialog} />,
+          document.body,
+        )}
     </div>
   );
 }
