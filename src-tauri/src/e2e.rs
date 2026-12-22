@@ -2,7 +2,7 @@
 //!
 //! Reads one `{"id", "cmd", "args"}` JSON object per line on stdin and answers
 //! `@@{"id", "ok" | "err"}` on stdout. Backend events are written as
-//! `@@{"event", "payload"}`. The `@@` prefix separates protocol lines from the
+//! `@@{"event", "payload"}`, the messages of a channel as the event "channel". The `@@` prefix separates protocol lines from the
 //! application's own logging.
 
 use std::io::{BufRead, Write};
@@ -30,6 +30,15 @@ pub fn serve_stdio() {
         .manage(RepositoryState::new())
         .manage(Mutex::new(WatcherState::new()))
         .invoke_handler(crate::command_builder().invoke_handler())
+        // Progress and questions of a push, pull, fetch or clone
+        .channel_interceptor(|_, callback, index, body| {
+            let message: Value = body.clone().deserialize().unwrap_or_default();
+            send(json!({
+                "event": "channel",
+                "payload": { "id": callback.0, "index": index, "message": message },
+            }));
+            true
+        })
         .build(mock_context(noop_assets()))
         .expect("failed to build the headless app");
     let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
