@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::git::cli::{git_available, git_command};
 use crate::git::error::GitError;
 
 /// Snapshot of relevant global git configuration values.
@@ -74,6 +75,23 @@ pub async fn set_git_global_config(key: String, value: String) -> Result<(), Git
 /// Set `key` in the file at `path`, created if missing. An empty value removes
 /// the key: git would take `name =` for an identity, and refuse it.
 fn write_config(path: &std::path::Path, key: &str, value: &str) -> Result<(), GitError> {
+    if git_available() {
+        // libgit2 gives up when the value comes from an included file, or is
+        // there twice.
+        let mut command = git_command();
+        command.args(["config", "--file"]).arg(path);
+        let output = match value {
+            "" => command.args(["--unset-all", key]).output(),
+            _ => command.args(["--replace-all", "--", key, value]).output(),
+        };
+        let output = output.map_err(|e| GitError::OperationFailed(e.to_string()))?;
+        const NOTHING_TO_UNSET: i32 = 5;
+        if output.status.success() || value.is_empty() && output.status.code() == Some(NOTHING_TO_UNSET) {
+            return Ok(());
+        }
+        let printed = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::OperationFailed(format!("Failed to set config {key}: {}", printed.trim())));
+    }
     let failed = |e| GitError::OperationFailed(format!("Failed to set config {key}: {e}"));
     let mut config = git2::Config::open(path).map_err(failed)?;
     if value.is_empty() {
@@ -104,5 +122,18 @@ mod tests {
         write_config(&path, "user.name", "").unwrap();
         assert_eq!(read("user.name"), None);
         assert_eq!(read("user.email").as_deref(), Some("ada@example.com"));
+    }
+
+    #[test]
+    fn a_value_from_an_included_file_or_there_twice_can_be_changed() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".gitconfig");
+        std::fs::write(home.path().join("identity"), "[user]\n\tname = Ada\n").unwrap();
+        for config in ["[include]\n\tpath = identity\n", "[user]\n\tname = A\n\tname = B\n"] {
+            std::fs::write(&path, config).unwrap();
+            write_config(&path, "user.name", "-Grace").unwrap();
+            let read = git2::Config::open(&path).unwrap().get_string("user.name").unwrap();
+            assert_eq!(read, "-Grace");
+        }
     }
 }
