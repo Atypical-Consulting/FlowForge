@@ -4,6 +4,8 @@
 //! Git repositories, installing extensions to the local extensions
 //! directory, and uninstalling them.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -38,6 +40,23 @@ fn validate_ext_id(ext_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Where repositories are cloned while the user reviews the manifest.
+fn clone_dir() -> PathBuf {
+    std::env::temp_dir().join("flowforge-ext-install")
+}
+
+/// The path of a fetched clone, as sent back by the frontend. It is moved or
+/// deleted recursively, so it must be one of ours.
+fn fetched_clone(temp_path: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(temp_path);
+    // `file_name` is None for a path ending in `..`
+    if path.parent() == Some(clone_dir().as_path()) && path.file_name().is_some() {
+        Ok(path)
+    } else {
+        Err(format!("'{temp_path}' is not a fetched extension"))
+    }
+}
+
 /// Result of fetching an extension manifest from a Git URL.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -52,7 +71,7 @@ pub struct ExtensionFetchResult {
 /// and returns both the manifest JSON and the temp path for subsequent install.
 #[tauri::command]
 pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchResult, String> {
-    let temp_base = std::env::temp_dir().join("flowforge-ext-install");
+    let temp_base = clone_dir();
     tokio::fs::create_dir_all(&temp_base)
         .await
         .map_err(|e| format!("Failed to create temp directory: {}", e))?;
@@ -119,7 +138,7 @@ pub async fn extension_install(
     temp_path: String,
     extensions_dir: String,
 ) -> Result<(), String> {
-    let temp = std::path::PathBuf::from(&temp_path);
+    let temp = fetched_clone(&temp_path)?;
     let manifest_path = temp.join("flowforge.extension.json");
 
     let manifest_str = tokio::fs::read_to_string(&manifest_path)
@@ -206,7 +225,7 @@ pub async fn extension_uninstall(
 /// Cancel an in-progress extension install by cleaning up the temp directory.
 #[tauri::command]
 pub async fn extension_cancel_install(temp_path: String) -> Result<(), String> {
-    let path = std::path::PathBuf::from(&temp_path);
+    let path = fetched_clone(&temp_path)?;
     if path.exists() {
         tokio::fs::remove_dir_all(&path)
             .await
@@ -331,5 +350,18 @@ mod tests {
         let url = dir.path().to_string_lossy().into_owned();
         assert!(extension_fetch_manifest(url).await.is_err());
         assert_eq!(clones_of(marker), 0);
+    }
+
+    #[tokio::test]
+    async fn only_fetched_clones_can_be_cancelled_or_installed() {
+        let precious = tempfile::tempdir().unwrap();
+        let path = precious.path().to_string_lossy().into_owned();
+        assert!(extension_cancel_install(path.clone()).await.is_err());
+        assert!(extension_install(path.clone(), path).await.is_err());
+        assert!(precious.path().exists());
+
+        let climbing = clone_dir().join("..").to_string_lossy().into_owned();
+        assert!(fetched_clone(&climbing).is_err());
+        assert!(fetched_clone(&clone_dir().to_string_lossy()).is_err());
     }
 }
