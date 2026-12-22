@@ -6,6 +6,7 @@ use tauri::State;
 
 use crate::git::cli::{download_missing_files, git_available, run_git};
 use crate::git::error::GitError;
+use crate::git::history::shown_commit;
 use crate::git::repository::{RepositoryState, is_there_under_another_form, real_paths};
 use crate::git::staging::has_external_filter;
 
@@ -589,12 +590,12 @@ fn commit_file_diff(
 ) -> Result<FileDiff, GitError> {
     let commit_oid = git2::Oid::from_str(oid)
         .map_err(|e| GitError::OperationFailed(format!("Invalid OID '{}': {}", oid, e)))?;
-    let commit = repo.find_commit(commit_oid)?;
+    let commit = shown_commit(repo, commit_oid)?;
     download_missing_files(repo, commit_oid)?;
     let commit_tree = commit.tree()?;
     let parent_tree = match commit.parent_count() {
         0 => None,
-        _ => Some(commit.parent(0)?.tree()?),
+        _ => Some(shown_commit(repo, commit.parent_id(0)?)?.tree()?),
     };
 
     let renamed_from = match &parent_tree {
@@ -711,7 +712,7 @@ pub async fn get_commit_file_base64(
         let repo = git2::Repository::open(&repo_path)?;
         let commit_oid = git2::Oid::from_str(&oid)
             .map_err(|e| GitError::OperationFailed(format!("Invalid OID: {}", e)))?;
-        let commit = repo.find_commit(commit_oid)?;
+        let commit = shown_commit(&repo, commit_oid)?;
         download_missing_files(&repo, commit_oid)?;
         let tree = commit.tree()?;
 

@@ -10,8 +10,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::State;
 
+use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::history::{commit_summary, decode, CommitSummary};
+use crate::git::history::{commit_summary, decode, shown_commit, CommitSummary};
 use crate::git::repository::RepositoryState;
 
 /// Most commits returned per call.
@@ -77,15 +78,33 @@ struct Snapshot {
     refs: Vec<GraphRef>,
     /// Commits where a shallow clone stops: their parents were never fetched
     shallow: HashSet<git2::Oid>,
+    /// Whether some commits have other parents, or another content, than their
+    /// own: `git replace` or the older `.git/info/grafts`
+    rewritten: bool,
 }
 
-fn collect_refs(repo: &git2::Repository) -> Result<Vec<GraphRef>, GitError> {
+impl Snapshot {
+    /// The commit `oid` as git shows it.
+    fn commit<'r>(
+        &self,
+        repo: &'r git2::Repository,
+        oid: git2::Oid,
+    ) -> Result<git2::Commit<'r>, git2::Error> {
+        if self.rewritten { shown_commit(repo, oid) } else { repo.find_commit(oid) }
+    }
+}
+
+/// The refs to show, and those of `git replace` as (name, commit).
+type Refs = (Vec<GraphRef>, Vec<(String, Option<git2::Oid>)>);
+
+fn collect_refs(repo: &git2::Repository) -> Result<Refs, GitError> {
     let remotes: Vec<String> = repo
         .remotes()?
         .iter()
         .filter_map(|name| name.ok().map(str::to_string))
         .collect();
     let mut refs = Vec::new();
+    let mut replaced = Vec::new();
     for reference in repo.references()? {
         let Ok(reference) = reference else { continue };
         // `origin/HEAD` repeats another ref.
@@ -99,6 +118,10 @@ fn collect_refs(repo: &git2::Repository) -> Result<Vec<GraphRef>, GitError> {
         } else if reference.is_tag() {
             GraphRefKind::Tag
         } else {
+            let name = decode(reference.name_bytes());
+            if name.starts_with("refs/replace/") {
+                replaced.push((name, reference.target()));
+            }
             continue;
         };
         // A tag may name a file or a tree, and a broken ref nothing at all.
@@ -116,7 +139,7 @@ fn collect_refs(repo: &git2::Repository) -> Result<Vec<GraphRef>, GitError> {
             .flatten();
         refs.push(GraphRef { name, kind, remote, oid: commit.id().to_string() });
     }
-    Ok(refs)
+    Ok((refs, replaced))
 }
 
 fn snapshot(repo: &git2::Repository, scope: GraphScope) -> Result<Snapshot, GitError> {
@@ -128,19 +151,27 @@ fn snapshot(repo: &git2::Repository, scope: GraphScope) -> Result<Snapshot, GitE
         Err(e) if e.code() == git2::ErrorCode::UnbornBranch => (None, None),
         Err(e) => return Err(e.into()),
     };
-    let refs = collect_refs(repo)?;
+    let (refs, replaced) = collect_refs(repo)?;
+    let grafts = std::fs::read(repo.commondir().join("info/grafts")).unwrap_or_default();
     let shallow = match std::fs::read_to_string(repo.commondir().join("shallow")) {
         Ok(text) => text.lines().filter_map(|l| git2::Oid::from_str(l.trim()).ok()).collect(),
         Err(_) => HashSet::new(),
     };
 
     let mut hasher = DefaultHasher::new();
-    (repo.path(), scope, head, &head_branch, &refs).hash(&mut hasher);
+    (repo.path(), scope, head, &head_branch, &refs, &replaced, &grafts).hash(&mut hasher);
     let mut boundary: Vec<_> = shallow.iter().collect();
     boundary.sort();
     boundary.hash(&mut hasher);
 
-    Ok(Snapshot { version: format!("{:016x}", hasher.finish()), head, head_branch, refs, shallow })
+    Ok(Snapshot {
+        version: format!("{:016x}", hasher.finish()),
+        head,
+        head_branch,
+        refs,
+        shallow,
+        rewritten: !replaced.is_empty() || !grafts.is_empty(),
+    })
 }
 
 struct Order {
@@ -168,23 +199,33 @@ fn ordered_commits(
         return Ok(order.clone());
     }
 
-    let mut revwalk = repo.revwalk()?;
-    revwalk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)?;
-    if let Some(head) = snapshot.head {
-        revwalk.push(head)?;
-    }
+    let mut tips: Vec<_> = snapshot.head.into_iter().collect();
     if scope == GraphScope::All {
         for reference in &snapshot.refs {
-            revwalk.push(git2::Oid::from_str(&reference.oid)?)?;
+            tips.push(git2::Oid::from_str(&reference.oid)?);
         }
     }
-    let commits = revwalk.collect::<Result<Vec<_>, _>>()?;
+    let commits = if snapshot.rewritten && !tips.is_empty() && git_available() {
+        // libgit2 follows the parents that the commits were made with.
+        let tips: String = tips.iter().map(|tip| format!("{tip}\n")).collect();
+        let printed = run_git(repo, &["rev-list", "--date-order", "--stdin"], &[], tips.as_bytes())
+            .map_err(GitError::OperationFailed)?;
+        let printed = String::from_utf8_lossy(&printed);
+        printed.lines().map(git2::Oid::from_str).collect::<Result<Vec<_>, _>>()?
+    } else {
+        let mut revwalk = repo.revwalk()?;
+        revwalk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)?;
+        for tip in tips {
+            revwalk.push(tip)?;
+        }
+        revwalk.collect::<Result<Vec<_>, _>>()?
+    };
 
     // Upwards from HEAD, from first parent to child.
     let mut trunk = snapshot.head;
     let above_head = commits.iter().position(|oid| Some(*oid) == trunk).unwrap_or(0);
     for oid in commits[..above_head].iter().rev() {
-        if repo.find_commit(*oid)?.parent_id(0).ok() == trunk {
+        if snapshot.commit(repo, *oid)?.parent_id(0).ok() == trunk {
             trunk = Some(*oid);
         }
     }
@@ -200,7 +241,9 @@ fn graph_commit(
     snapshot: &Snapshot,
     oid: git2::Oid,
 ) -> Result<CommitSummary, GitError> {
-    let mut summary = commit_summary(&repo.find_commit(oid)?);
+    let mut summary = commit_summary(&snapshot.commit(repo, oid)?);
+    summary.oid = oid.to_string();
+    summary.short_oid = format!("{oid:.7}");
     if snapshot.shallow.contains(&oid) {
         summary.parent_oids.clear();
     }
@@ -253,7 +296,7 @@ fn find_commits(
         if found.len() >= limit {
             break;
         }
-        let commit = repo.find_commit(*oid)?;
+        let commit = snapshot.commit(repo, *oid)?;
         if let Some(author) = author {
             let signature = commit.author();
             let email = decode(signature.email_bytes());
@@ -314,7 +357,7 @@ pub async fn search_commits(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitflow::test_support::init_repo;
+    use crate::gitflow::test_support::{commit_file, init_repo};
     use std::path::Path;
     use std::process::Command;
 
@@ -561,6 +604,41 @@ mod tests {
         let c1 = &all(&repo).commits[6].oid;
         repo.set_head_detached(git2::Oid::from_str(c1).unwrap()).unwrap();
         assert_eq!(find("f", None, GraphScope::Head, 9), Vec::<String>::new());
+    }
+
+    #[test]
+    fn replaced_and_grafted_commits_are_shown_as_git_shows_them() {
+        let (_dir, repo) = init_repo();
+        let run = |args: &[&str]| crate::gitflow::test_support::git(&repo, args);
+        let commits: Vec<String> = (0..5)
+            .map(|i| commit_file(&repo, "a.txt", &format!("{i}\n"), &format!("c{i}")).to_string())
+            .collect();
+        let shown = || -> String {
+            let lines = all(&repo).commits.into_iter();
+            lines.map(|c| format!("{} {} {}\n", c.oid, c.parent_oids.join(" "), c.message_subject)).collect()
+        };
+        let log = || run(&["log", "--date-order", "--format=%H %P %s"]) + "\n";
+        assert_eq!(shown(), log());
+
+        run(&["replace", "--graft", &commits[3], &commits[0]]);
+        assert_eq!(shown(), log());
+        assert!(!shown().contains(" c2\n"));
+        let details = crate::git::history::commit_details(&repo, &commits[3]).unwrap();
+        assert_eq!((details.oid, details.parent_oids), (commits[3].clone(), vec![commits[0].clone()]));
+
+        let tree = format!("{}^{{tree}}", commits[1]);
+        let other = run(&["commit-tree", &tree, "-p", &commits[0], "-m", "reworded"]);
+        run(&["replace", "-d", &commits[3]]);
+        run(&["replace", &commits[1], &other]);
+        assert_eq!(shown(), log());
+        assert!(shown().contains("reworded"));
+        run(&["replace", "-d", &commits[1]]);
+
+        std::fs::create_dir_all(repo.path().join("info")).unwrap();
+        let grafts = format!("{} {}\n", commits[4], commits[1]);
+        std::fs::write(repo.path().join("info/grafts"), grafts).unwrap();
+        let repo = git2::Repository::open(repo.path()).unwrap();
+        assert_eq!(all(&repo).total, 4);
     }
 
     #[test]

@@ -74,6 +74,22 @@ pub(crate) fn commit_day(time: git2::Time) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+/// The commit `oid`, or what `git replace` put in its place, like git shows it.
+pub(crate) fn shown_commit(
+    repo: &git2::Repository,
+    oid: git2::Oid,
+) -> Result<git2::Commit<'_>, git2::Error> {
+    let mut shown = oid;
+    // Git gives up on a longer chain too.
+    for _ in 0..5 {
+        match repo.refname_to_id(&format!("refs/replace/{shown}")) {
+            Ok(replacement) => shown = replacement,
+            Err(_) => break,
+        }
+    }
+    repo.find_commit(shown)
+}
+
 pub(crate) fn commit_summary(commit: &git2::Commit<'_>) -> CommitSummary {
     let author = commit.author();
     CommitSummary {
@@ -91,7 +107,7 @@ pub(crate) fn commit_details(repo: &git2::Repository, oid: &str) -> Result<Commi
     let commit_oid = git2::Oid::from_str(oid)
         .map_err(|e| GitError::OperationFailed(format!("Invalid OID: {}", e)))?;
 
-    let commit = repo.find_commit(commit_oid)?;
+    let commit = shown_commit(repo, commit_oid)?;
     download_missing_files(repo, commit_oid)?;
     let author = commit.author();
     let committer = commit.committer();
@@ -102,7 +118,7 @@ pub(crate) fn commit_details(repo: &git2::Repository, oid: &str) -> Result<Commi
     // Get files changed by diffing against first parent (or empty tree)
     let commit_tree = commit.tree()?;
     let parent_tree = if commit.parent_count() > 0 {
-        Some(commit.parent(0)?.tree()?)
+        Some(shown_commit(repo, commit.parent_id(0)?)?.tree()?)
     } else {
         None
     };
