@@ -8,8 +8,8 @@ import {
   staggerContainer,
   staggerItem,
 } from "@/framework/theme/animations";
-import appIcon from "../../../../src-tauri/icons/icon.png";
 import { commands } from "../../../bindings";
+import logo from "../../../core/assets/logo.png";
 import { Button } from "../../../core/components/ui/button";
 import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
 import { modKeyLabel } from "../../../core/lib/platform";
@@ -220,9 +220,7 @@ export function WelcomeContent() {
       >
         {/* Main action */}
         <motion.div variants={staggerItem} className="text-center space-y-4">
-          <div className="inline-flex rounded-full bg-ctp-surface0/50 backdrop-blur-sm overflow-hidden">
-            <img src={appIcon} alt="FlowForge" className="w-16 h-16" />
-          </div>
+          <img src={logo} alt="FlowForge" className="w-16 h-16 mx-auto" />
           <h2 className="text-2xl font-bold text-ctp-text">
             Welcome to FlowForge
           </h2>
