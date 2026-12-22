@@ -71,7 +71,9 @@ export function Toast({ toast, onDismiss }: ToastProps) {
       )}
 
       <Icon className="w-5 h-5 shrink-0" />
-      <span className="text-sm font-medium flex-1">{toast.message}</span>
+      <span className="text-sm font-medium flex-1 min-w-0 [overflow-wrap:anywhere]">
+        {toast.message}
+      </span>
 
       {toast.action && (
         <button
