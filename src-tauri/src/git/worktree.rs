@@ -56,9 +56,8 @@ pub struct CreateWorktreeOptions {
 /// Get the status of a repository's working directory.
 fn get_worktree_status(repo: &git2::Repository) -> WorktreeStatus {
     let mut opts = git2::StatusOptions::new();
-    opts.include_untracked(true)
-        .recurse_untracked_dirs(false)
-        .exclude_submodules(true);
+    // Submodules count: work in one is lost with the worktree.
+    opts.include_untracked(true).recurse_untracked_dirs(false);
 
     match repo.statuses(Some(&mut opts)) {
         Ok(statuses) => {
@@ -300,20 +299,19 @@ pub fn delete_worktree_internal(
         ensure_merged(&repo, branch, branch.name()?.unwrap_or_default())?;
     }
 
-    // Check if worktree is dirty (unless forcing)
-    if !force
-        && let Ok(wt_repo) = git2::Repository::open(worktree.path()) {
-            let status = get_worktree_status(&wt_repo);
-            if status == WorktreeStatus::Dirty || status == WorktreeStatus::Conflicts {
-                return Err(GitError::DirtyWorkingDirectory);
-            }
+    // Check if worktree is dirty (unless forcing). If its state cannot be read
+    // while its files are there, treat it as dirty too.
+    if !force && worktree.path().exists() {
+        let status = git2::Repository::open(worktree.path())
+            .map_or(WorktreeStatus::Invalid, |wt_repo| get_worktree_status(&wt_repo));
+        if status != WorktreeStatus::Clean {
+            return Err(GitError::DirtyWorkingDirectory);
         }
-
-    // Prune worktree
-    let mut prune_opts = git2::WorktreePruneOptions::new();
-    if force {
-        prune_opts.valid(true).working_tree(true);
     }
+
+    // By default libgit2 only prunes worktrees whose files are already gone.
+    let mut prune_opts = git2::WorktreePruneOptions::new();
+    prune_opts.valid(true).working_tree(true);
 
     worktree.prune(Some(&mut prune_opts))?;
 
@@ -510,5 +508,24 @@ mod tests {
         assert!(matches!(err, GitError::BranchNotMerged(b) if b == "topic"));
         assert!(path.exists());
         assert!(repo.find_branch("topic", git2::BranchType::Local).is_ok());
+    }
+
+    #[test]
+    fn clean_worktree_is_deleted_without_force_and_dirty_one_is_not() {
+        let (dir, repo) = init_repo();
+        let other = tempfile::TempDir::new().unwrap();
+        let path = other.path().join("wt");
+        create_worktree_internal(dir.path(), options(&path, Some("topic"), true)).unwrap();
+        let wt = git2::Repository::open(&path).unwrap();
+        write_file(&wt, "new.txt", "unsaved");
+
+        let err = delete_worktree_internal(dir.path(), "wt", false, false).unwrap_err();
+        assert!(matches!(err, GitError::DirtyWorkingDirectory), "{err:?}");
+        assert!(path.join("new.txt").exists());
+
+        std::fs::remove_file(path.join("new.txt")).unwrap();
+        delete_worktree_internal(dir.path(), "wt", false, true).unwrap();
+        assert!(!path.exists());
+        assert!(repo.find_branch("topic", git2::BranchType::Local).is_err());
     }
 }
