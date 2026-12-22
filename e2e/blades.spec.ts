@@ -123,6 +123,7 @@ test("a blade expands to the whole width, and its parent keeps its own", async (
   // Remembered for the next commit, and after a restart.
   await page.getByRole("button", { name: "Close blade" }).click();
   await page.reload();
+  await expect(page.getByLabel("Branch: main")).toBeVisible();
   await openHistory(page);
   await list.getByText("second commit").first().click();
   await expect.poll(width).toBe(before - 32);

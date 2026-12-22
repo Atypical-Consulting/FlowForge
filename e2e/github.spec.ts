@@ -254,6 +254,7 @@ test("asks before closing a pull request being written", async ({
   // Another tool would take its place.
   await run(app, "Show Insights Dashboard");
   await ui.getByRole("button", { name: "Stay" }).click();
+  await expect(ui.getByRole("dialog")).toHaveCount(0);
   await expect(ui.getByLabel("Title")).toHaveValue("Add the login page");
   await ui.getByRole("button", { name: "Close blade" }).click();
   await ui.getByRole("button", { name: "Discard Changes" }).click();
