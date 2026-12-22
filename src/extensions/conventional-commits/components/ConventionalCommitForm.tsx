@@ -114,6 +114,7 @@ export function ConventionalCommitForm({
         </label>
         <input
           type="text"
+          data-commit-message
           id={`${id}-description`}
           value={description}
           onChange={(e) => setDescription(e.target.value)}

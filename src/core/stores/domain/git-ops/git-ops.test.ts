@@ -13,6 +13,8 @@ import { useGitOpsStore } from "./index";
 
 const mockCommands = vi.hoisted(() => ({
   listBranches: vi.fn(),
+  getRemotes: vi.fn(),
+  getBranchesAheadBehind: vi.fn(async () => ({ status: "ok", data: {} })),
   listAllBranches: vi.fn(),
   createBranch: vi.fn(),
   checkoutBranch: vi.fn(),
@@ -121,6 +123,30 @@ describe("useGitOpsStore", () => {
       expect(state.branchList[0].name).toBe("main");
       expect(state.branchIsLoading).toBe(false);
     });
+
+    it.each([
+      ["an upstream", { upstream: "origin/main" }, [], true],
+      ["no upstream but a remote", {}, [{ name: "origin", url: "" }], true],
+      ["no remote", {}, [], false],
+    ])(
+      "loadBranches compares the current branch: %s",
+      async (_, extra, remotes, kept) => {
+        const sync = { ahead: 1, behind: 2, ...extra };
+        mockCommands.listBranches.mockResolvedValueOnce(
+          ok([createBranchInfo()]),
+        );
+        mockCommands.getBranchesAheadBehind.mockResolvedValueOnce(
+          ok({ main: sync }) as never,
+        );
+        mockCommands.getRemotes.mockResolvedValue(ok(remotes));
+
+        await useGitOpsStore.getState().loadBranches();
+
+        expect(useGitOpsStore.getState().branchSync).toEqual(
+          kept ? sync : null,
+        );
+      },
+    );
 
     it("loadBranches sets error on failure", async () => {
       mockCommands.listBranches.mockResolvedValueOnce(
@@ -663,8 +689,11 @@ describe("useGitOpsStore", () => {
   ] as const)(
     "%s keeps the newest reply, whatever the order",
     async (load, command, field) => {
-      const older = { repoPath: "/a", age: "older" };
-      const newer = { repoPath: "/a", age: "newer" };
+      // Read as a list by some, as an object by others.
+      const reply = (age: string) =>
+        Object.assign([age] as unknown[], { repoPath: "/a", age });
+      const older = reply("older");
+      const newer = reply("newer");
       useGitOpsStore.setState({ repoStatus: { repoPath: "/a" } as never });
       let answerFirst = (_: unknown) => {};
       mockCommands[command]

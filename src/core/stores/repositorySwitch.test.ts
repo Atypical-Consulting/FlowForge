@@ -16,6 +16,7 @@ const mockCommands = vi.hoisted(() => ({
   closeRepository: vi.fn(),
   getRepositoryStatus: vi.fn(),
   listBranches: vi.fn(),
+  getBranchesAheadBehind: vi.fn(async () => ({ status: "ok", data: {} })),
   listAllBranches: vi.fn(),
   listTags: vi.fn(),
   listStashes: vi.fn(),

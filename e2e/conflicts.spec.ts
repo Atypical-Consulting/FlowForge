@@ -97,3 +97,46 @@ test("edits each result on its own", async ({
   await page.getByRole("button", { name: "Mark file as resolved" }).click();
   await expect.poll(() => repo.read("a.txt")).toContain("merged");
 });
+
+test("staging a file with conflict markers asks first and leads to the resolver", async ({
+  app,
+  page,
+  createRepo,
+}) => {
+  const repo = createRepo();
+  conflict(repo, { "a.txt": "a\n" }, { "a.txt": "o\n" }, { "a.txt": "t\n" });
+  await app.open(repo);
+  const unresolved = () => repo.git("ls-files", "-u");
+  const dialog = page.getByRole("alertdialog", {
+    name: "Conflicts are not resolved",
+  });
+  // The hunks of such a file cannot be staged either.
+  await expect(page.locator(".view-line").first()).toBeVisible();
+  await expect(page.getByText("Stage hunk")).toHaveCount(0);
+  await expect(page.locator(".line-stage-checkbox")).toHaveCount(0);
+
+  const stage = page.getByRole("button", { name: "Stage a.txt" });
+  const mod = test.info().project.use.userAgent?.includes("Mac")
+    ? "Meta"
+    : "Control";
+  for (const ask of [
+    () => stage.click(),
+    () => page.getByTitle("Stage all changed files").click(),
+    () => page.keyboard.press(`${mod}+Shift+a`),
+  ]) {
+    await ask();
+    await expect(dialog).toContainText("a.txt");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(unresolved()).not.toBe("");
+  }
+  await page.getByRole("button", { name: "Open resolver" }).first().click();
+  await expect(page.getByText("Result (Editable)")).toBeVisible();
+  await page.getByRole("button", { name: "Close blade" }).click();
+
+  // Settled in another editor: nothing to ask.
+  repo.write("a.txt", "both\n");
+  await stage.click();
+  await expect.poll(unresolved).toBe("");
+  expect(repo.git("show", ":a.txt")).toBe("both");
+});

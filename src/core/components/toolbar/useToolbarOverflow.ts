@@ -36,20 +36,24 @@ function getMeasurableItems(container: HTMLElement): HTMLElement[] {
  *   the toolbar collapses items it had room for.
  * - Items are measured by their right edge relative to the first item, so
  *   group dividers and gaps are accounted for exactly.
- * - Whenever the action list changes, every action is rendered again and
+ * - Whenever the action list or a text changes, every action is rendered again and
  *   re-measured; a count computed for a previous list is never reused (that
  *   is how a stale count from the welcome screen used to hide 16 actions
  *   once a repository had opened).
  * - When the container grows, every action is rendered again so the
  *   measurement can see the widths of actions that were collapsed.
  */
-export function useToolbarOverflow(actions: ReadonlyArray<{ id: string }>) {
+export function useToolbarOverflow(
+  actions: ReadonlyArray<{ id: string }>,
+  /** Changes with the texts of the buttons, hence with their widths. */
+  content = "",
+) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [visibleCount, setVisibleCount] = useState(Infinity);
   const prevWidthRef = useRef(0);
 
   const totalCount = actions.length;
-  const actionsKey = actions.map((a) => a.id).join(" ");
+  const actionsKey = `${actions.map((a) => a.id).join(" ")} ${content}`;
 
   const measure = useCallback(() => {
     const container = containerRef.current;
@@ -71,6 +75,14 @@ export function useToolbarOverflow(actions: ReadonlyArray<{ id: string }>) {
 
     const everythingRendered = items.length >= totalCount;
     const renderedWidth = rightEdge(items.length - 1);
+
+    if (everythingRendered) {
+      // Lets the header give the toolbar exactly this much, not a guess.
+      container.style.setProperty(
+        "--toolbar-width",
+        `${Math.ceil(renderedWidth)}px`,
+      );
+    }
 
     if (everythingRendered && renderedWidth <= available) {
       // Everything fits without a trigger.

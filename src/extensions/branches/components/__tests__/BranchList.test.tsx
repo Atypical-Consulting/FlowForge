@@ -12,9 +12,7 @@ import { BranchList } from "../BranchList";
 const mockCommands = vi.hoisted(() => ({
   listBranches: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
   listAllBranches: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
-  getBranchAheadBehind: vi
-    .fn()
-    .mockResolvedValue({ status: "ok", data: { ahead: 0, behind: 0 } }),
+  getBranchesAheadBehind: vi.fn().mockResolvedValue({ status: "ok", data: {} }),
   getGitflowStatus: vi.fn().mockResolvedValue({ status: "ok", data: null }),
 }));
 

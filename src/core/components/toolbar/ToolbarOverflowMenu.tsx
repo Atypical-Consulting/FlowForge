@@ -1,10 +1,11 @@
-import { MoreHorizontal } from "lucide-react";
+import { Loader2, MoreHorizontal } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   type ToolbarAction,
   useToolbarActionShortcut,
 } from "@/framework/extension-system/toolbarRegistry";
 import { formatShortcut } from "../../hooks/useKeyboardShortcuts";
+import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { useToolbarActionState } from "./useToolbarActionState";
 
@@ -19,7 +20,7 @@ interface OverflowMenuItemProps {
 
 function OverflowMenuItem({ action, onSelect }: OverflowMenuItemProps) {
   const Icon = action.icon;
-  const { loading, run } = useToolbarActionState(action);
+  const { status, loading, run } = useToolbarActionState(action);
   const shortcut = useToolbarActionShortcut(action);
 
   // A widget (theme switch, account badge) works by itself; its action does not.
@@ -44,8 +45,19 @@ function OverflowMenuItem({ action, onSelect }: OverflowMenuItemProps) {
       }}
       className="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-ctp-subtext1 hover:bg-ctp-surface0 hover:text-ctp-text disabled:opacity-50 transition-colors"
     >
-      <Icon className={`w-4 h-4 shrink-0${loading ? " animate-spin" : ""}`} />
-      <span className="flex-1 text-left whitespace-nowrap">{action.label}</span>
+      {loading ? (
+        <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+      ) : (
+        <Icon className="w-4 h-4 shrink-0" />
+      )}
+      <span
+        className={cn(
+          "flex-1 text-left whitespace-nowrap",
+          status.highlight && "font-medium text-ctp-blue",
+        )}
+      >
+        {status.label}
+      </span>
       {shortcut && (
         <span className="ml-8 shrink-0 whitespace-nowrap text-xs text-ctp-subtext0 font-mono">
           {formatShortcut(shortcut)}

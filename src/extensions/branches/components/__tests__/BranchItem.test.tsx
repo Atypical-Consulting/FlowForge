@@ -1,14 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { EnrichedBranch } from "../../../../core/lib/branchClassifier";
+import { useGitOpsStore } from "../../../../core/stores/domain/git-ops";
+import { createBranchInfo } from "../../../../core/test-utils/mocks/tauri-commands";
 import { BranchItem } from "../BranchItem";
 
 vi.mock("../../../../bindings", () => ({
-  commands: {
-    getBranchAheadBehind: vi
-      .fn()
-      .mockResolvedValue({ status: "ok", data: { ahead: 0, behind: 0 } }),
-  },
+  commands: {},
 }));
 
 vi.mock("@/core/services/gitHookBus", () => ({
@@ -65,12 +63,12 @@ describe("BranchItem row layout", () => {
     expect(screen.getByTestId("branch-name-leaf")).toHaveTextContent("login");
   });
 
-  it("renders the type as a compact non-shrinking dot instead of a text pill", () => {
+  it("explains the colour of the icon", () => {
     renderItem(makeBranch());
 
-    const dot = screen.getByTestId("branch-type-dot");
-    expect(dot).toHaveClass("shrink-0");
-    expect(dot).toHaveAttribute("title", "feature branch");
+    const icon = screen.getByRole("img", { name: "feature branch" });
+    expect(icon).toHaveClass("shrink-0");
+    expect(icon).toHaveAttribute("title", "feature branch");
     // The name already says "feature/…" — no redundant "feature" text pill.
     expect(screen.queryByText("feature")).not.toBeInTheDocument();
   });
@@ -81,6 +79,22 @@ describe("BranchItem row layout", () => {
     const merged = screen.getByTestId("branch-merged-badge");
     expect(merged).toHaveTextContent("merged");
     expect(merged).toHaveClass("shrink-0");
+  });
+
+  it.each<[string, Partial<EnrichedBranch>]>([
+    ["main", { name: "trunk", branchType: "main" }],
+    ["develop", { name: "next", branchType: "develop" }],
+    ["the current branch", { isHead: true }],
+    [
+      "the remote copy of the current branch",
+      { name: "origin/feature/login", isRemote: true, remoteName: "origin" },
+    ],
+  ])("does not call %s merged", (_, overrides) => {
+    useGitOpsStore.setState({
+      branchList: [createBranchInfo({ name: "feature/login" })],
+    });
+    renderItem(makeBranch({ isMerged: true, ...overrides }));
+    expect(screen.queryByTestId("branch-merged-badge")).toBeNull();
   });
 
   it("does not reserve room for hover actions while idle", () => {

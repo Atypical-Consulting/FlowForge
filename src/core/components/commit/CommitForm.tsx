@@ -7,8 +7,10 @@ import {
   RotateCcw,
   Undo2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useCommandShortcut } from "@/framework/command-palette/useCommandShortcut";
+import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { confirm } from "@/framework/stores/confirm";
 import { commands, type RepoStatus } from "../../../bindings";
 import { useExtensionHost } from "../../../extensions";
@@ -19,8 +21,10 @@ import {
 } from "../../../extensions/conventional-commits/hooks/useAmendPrefill";
 import { useBladeNavigation } from "../../hooks/useBladeNavigation";
 import { useCommitExecution } from "../../hooks/useCommitExecution";
+import { getErrorMessage } from "../../lib/errors";
 import { cn } from "../../lib/utils";
 import { useGitOpsStore } from "../../stores/domain/git-ops";
+import { useUIStore } from "../../stores/domain/ui-state";
 import { Button } from "../ui/button";
 import { ShortcutTooltip } from "../ui/ShortcutTooltip";
 
@@ -55,7 +59,20 @@ export function stripCommentLines(text: string): string {
 /** Unfinished messages by repository, for when the user comes back to one. */
 export const drafts = new Map<string, string>();
 
-export function CommitForm() {
+/** Bring the form on screen, in the Changes view. */
+function showCommitForm(slot: HTMLElement | null | undefined) {
+  useUIStore.getState().setStagingDiffExpanded(false);
+  // Hidden when a blade opened from Changes leaves no room for the list.
+  if (slot && slot.offsetParent !== null) return;
+  getNavigationActor().send({ type: "SWITCH_WORKFLOW", workflow: "staging" });
+}
+
+interface CommitFormProps {
+  /** Where to show the form; null while the Changes view is not on screen. */
+  slot?: HTMLElement | null;
+}
+
+export function CommitForm({ slot }: CommitFormProps) {
   const [useConventional, setUseConventional] = useState(false);
   const repoPath = useGitOpsStore((s) => s.repoStatus?.repoPath ?? "");
   const [message, setMessage] = useState(() => drafts.get(repoPath) ?? "");
@@ -115,15 +132,48 @@ export function CommitForm() {
     if (amendPrefill.amend) toggleAmend(false);
   }, [headKey]);
 
-  // Listen for toggle-amend event from keyboard shortcut
+  // The message area grows with its text, up to its maximum height.
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: message is the trigger; the area is new with the slot or the mode
+  useLayoutEffect(() => {
+    const area = messageRef.current;
+    if (!area) return;
+    area.style.height = "auto";
+    area.style.height = `${area.scrollHeight + area.offsetHeight - area.clientHeight}px`;
+  }, [message, slot, useConventional]);
+
+  const formRef = useRef<HTMLDivElement>(null);
+  const focusRequested = useRef(false);
+  const focusMessage = () => {
+    focusRequested.current = true;
+    showCommitForm(slot);
+    // After the palette has given the focus back.
+    setTimeout(takeFocus, 50);
+  };
+  const takeFocus = () => {
+    const field = formRef.current?.querySelector<HTMLElement>(
+      "[data-commit-message]",
+    );
+    if (!field || !focusRequested.current) return;
+    focusRequested.current = false;
+    field.focus();
+  };
+  // Changes was not on screen: the form has just been given its place.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: slot is the trigger
+  useEffect(takeFocus, [slot]);
+
+  // Asked for by a shortcut or the command palette
   useEffect(() => {
     const handleToggleAmend = () => {
+      focusMessage();
       if (mergeInProgress) return;
       toggleAmend(!amendPrefill.amend);
     };
     document.addEventListener("toggle-amend", handleToggleAmend);
+    document.addEventListener("focus-commit-message", focusMessage);
     return () => {
       document.removeEventListener("toggle-amend", handleToggleAmend);
+      document.removeEventListener("focus-commit-message", focusMessage);
     };
   });
 
@@ -172,12 +222,16 @@ export function CommitForm() {
     drafts.set(repoPath, isPrepared ? "" : draft);
   }, [repoPath, isPrepared, draft]);
 
-  const { data: result } = useQuery({
+  const { data: result, error: statusError } = useQuery({
     queryKey: ["stagingStatus"],
     queryFn: () => commands.getStagingStatus(),
   });
 
   const status = result?.status === "ok" ? result.data : null;
+  const statusFailure =
+    result?.status === "error"
+      ? getErrorMessage(result.error)
+      : statusError?.message;
   const hasStagedFiles = status && status.staged.length > 0;
   // A merge commit is valid even when the resolved tree matches HEAD.
   const hasCommittableChanges = hasStagedFiles || mergeInProgress;
@@ -202,8 +256,21 @@ export function CommitForm() {
           ? "warning"
           : "error";
 
-  return (
-    <div className="border-t border-ctp-surface0 p-3 bg-ctp-crust">
+  const nothingStaged = statusFailure ? (
+    <p role="alert" className="text-xs text-ctp-red text-center">
+      Could not read the staged changes: {statusFailure}
+    </p>
+  ) : (
+    <p className="text-xs text-ctp-overlay0 text-center">
+      No staged changes to commit
+    </p>
+  );
+
+  const form = (
+    <div
+      ref={formRef}
+      className="border-t border-ctp-surface0 p-3 bg-ctp-crust"
+    >
       {/* Mode toggle */}
       <div className="flex items-center justify-between gap-2 mb-3">
         <span className="text-sm font-medium text-ctp-subtext1">Commit</span>
@@ -277,17 +344,13 @@ export function CommitForm() {
           <span className="text-sm">Editing in blade view</span>
         </div>
       ) : useConventional ? (
-        <div className="space-y-3 max-h-[60vh] overflow-y-auto">
+        <div className="space-y-3">
           <ConventionalCommitForm
             onCommit={handleConventionalCommit}
             onCancel={() => setUseConventional(false)}
             disabled={isCommitting || !hasCommittableChanges}
           />
-          {!hasCommittableChanges && (
-            <p className="text-xs text-ctp-overlay0 text-center">
-              No staged changes to commit
-            </p>
-          )}
+          {!hasCommittableChanges && nothingStaged}
           {commitError && (
             <p className="text-xs text-ctp-red text-center">
               {commitError.message}
@@ -298,11 +361,14 @@ export function CommitForm() {
         /* Simple commit form */
         <div className="space-y-2">
           <textarea
+            ref={messageRef}
+            data-commit-message
+            aria-label="Commit message"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder="Commit message..."
             className={cn(
-              "w-full h-24 px-3 py-2 text-sm bg-ctp-mantle border border-ctp-surface1",
+              "block w-full min-h-16 max-h-[min(15rem,20vh)] px-3 py-2 text-sm bg-ctp-mantle border border-ctp-surface1",
               "rounded resize-none focus:outline-none focus:border-ctp-blue",
               "text-ctp-text placeholder:text-ctp-overlay0",
             )}
@@ -388,11 +454,7 @@ export function CommitForm() {
             )}
           </Button>
 
-          {!hasCommittableChanges && !amend && (
-            <p className="text-xs text-ctp-overlay0 text-center">
-              No staged changes to commit
-            </p>
-          )}
+          {!hasCommittableChanges && !amend && nothingStaged}
 
           {commitError && (
             <p className="text-xs text-ctp-red text-center">
@@ -403,4 +465,6 @@ export function CommitForm() {
       )}
     </div>
   );
+  if (slot === undefined) return form;
+  return slot && createPortal(form, slot);
 }

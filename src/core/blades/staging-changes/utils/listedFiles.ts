@@ -24,3 +24,23 @@ export function listedFiles(
     untracked: listed(status.untracked),
   };
 }
+
+/** Exactly which files the button of a section takes; add "files" to it. */
+export function sectionActionLabel(
+  section: "staged" | "unstaged" | "untracked",
+  isFiltered: boolean,
+): string {
+  const verb = section === "staged" ? "Unstage" : "Stage";
+  if (isFiltered) return `${verb} listed`;
+  return {
+    staged: "Unstage all",
+    unstaged: "Stage all changed",
+    untracked: "Stage all untracked",
+  }[section];
+}
+
+/** A file as listed: a partially staged one is in two sections. */
+export interface StagingEntry {
+  file: FileChange;
+  section: "staged" | "unstaged" | "untracked";
+}

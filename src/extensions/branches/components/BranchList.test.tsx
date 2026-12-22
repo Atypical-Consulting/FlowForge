@@ -11,7 +11,7 @@ import {
 const mockCommands = vi.hoisted(() => ({
   listBranches: vi.fn(),
   listAllBranches: vi.fn(),
-  getBranchAheadBehind: vi.fn(),
+  getBranchesAheadBehind: vi.fn(async () => ({ status: "ok", data: {} })),
   getRemotes: vi.fn(),
 }));
 vi.mock("../../../bindings", () => ({ commands: mockCommands }));
@@ -26,9 +26,6 @@ it("keeps the actions of a branch clickable while the list refreshes", async () 
   ];
   mockCommands.listBranches.mockResolvedValue(ok(branches));
   mockCommands.listAllBranches.mockResolvedValue(ok(branches));
-  mockCommands.getBranchAheadBehind.mockResolvedValue(
-    ok({ ahead: 0, behind: 0 }),
-  );
   mockCommands.getRemotes.mockResolvedValue(ok([]));
   useGitOpsStore.setState({
     repoStatus: createRepoStatus({ branchName: "main" }),

@@ -72,7 +72,7 @@ describe.each(["tree", "flat"] as const)(
       });
     });
 
-    it("Changes → Stage All stages only tracked changes, never untracked files", async () => {
+    it("Changes → Stage all changed stages only tracked changes, never untracked files", async () => {
       render(<StagingPanel />);
 
       fireEvent.click(await screen.findByTitle("Stage all changed files"));
@@ -91,7 +91,7 @@ describe.each(["tree", "flat"] as const)(
       expect(mockCommands.stageAll).not.toHaveBeenCalled();
     });
 
-    it("Untracked Files → Stage All stages only untracked files", async () => {
+    it("Untracked Files → Stage all untracked stages only untracked files", async () => {
       render(<StagingPanel />);
 
       fireEvent.click(await screen.findByTitle("Stage all untracked files"));
@@ -104,10 +104,10 @@ describe.each(["tree", "flat"] as const)(
       expect(mockCommands.stageAll).not.toHaveBeenCalled();
     });
 
-    it("Staged Changes → Unstage All unstages only staged files", async () => {
+    it("Staged Changes → Unstage all unstages only staged files", async () => {
       render(<StagingPanel />);
 
-      fireEvent.click(await screen.findByTitle("Unstage all staged files"));
+      fireEvent.click(await screen.findByTitle("Unstage all files"));
 
       await waitFor(() => expect(mockCommands.unstageFiles).toHaveBeenCalled());
       expect(mockCommands.unstageFiles).toHaveBeenCalledTimes(1);
@@ -167,13 +167,14 @@ describe("StagingPanel lists", () => {
       fireEvent.change(await screen.findByPlaceholderText("Filter files..."), {
         target: { value: "REMOVED" },
       });
-      fireEvent.click(screen.getByTitle("Stage all changed files"));
+      // "All" would be untrue: the button says so.
+      expect(screen.queryByTitle(/^Stage all/)).toBeNull();
+      fireEvent.click(screen.getByTitle("Stage listed files"));
       await waitFor(() =>
         expect(mockCommands.stageFiles).toHaveBeenLastCalledWith([
           "src/removed.ts",
         ]),
       );
-      expect(screen.queryByTitle("Stage all untracked files")).toBeNull();
     },
   );
 
@@ -185,7 +186,7 @@ describe("StagingPanel lists", () => {
     show(createStagingStatus({ unstaged: [deletedFile, renamedFile] }));
     await refresh();
 
-    fireEvent.click(await screen.findByText("Stage Selected (1)"));
+    fireEvent.click(await screen.findByText("Stage selected (1)"));
     await waitFor(() =>
       expect(mockCommands.stageFiles).toHaveBeenLastCalledWith([
         "src/removed.ts",
@@ -234,4 +235,37 @@ describe("StagingPanel lists", () => {
     renderPanel("tree");
     expect(await screen.findByText("intro.md")).toBeInTheDocument();
   });
+});
+
+it("comes back to the place in the list where it was", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  mockCommands.getStagingStatus.mockResolvedValue({
+    status: "ok",
+    data: status,
+  });
+  useUIStore.setState({ stagingViewMode: "flat", stagingFileListScrollTop: 0 });
+  const list = (container: HTMLElement) =>
+    container.querySelector(".flex-1.overflow-y-auto") as HTMLElement;
+  const first = render(<StagingPanel />);
+  await screen.findByText("src/index.ts");
+  list(first.container).scrollTop = 70;
+  first.unmount();
+  const second = render(<StagingPanel />);
+  await screen.findByText("src/index.ts");
+  expect(list(second.container).scrollTop).toBe(70);
+});
+
+it("gives the keyboard every row, and no button within a button", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  mockCommands.getStagingStatus.mockResolvedValue({
+    status: "ok",
+    data: status,
+  });
+  useUIStore.setState({ stagingViewMode: "flat", stagingSelectedFile: null });
+  const { container } = render(<StagingPanel />);
+  const row = await screen.findByRole("button", { name: "src/index.ts" });
+  fireEvent.click(row);
+  expect(row).toHaveAttribute("aria-current", "true");
+  expect(useUIStore.getState().stagingSelectedFile?.path).toBe("src/index.ts");
+  expect(container.querySelector("button button")).toBeNull();
 });

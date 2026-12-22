@@ -41,6 +41,12 @@ let running: SyncOperation | null = null;
 
 export const getRunningSync = () => running;
 
+/** Mirrored in the store, whose changes make the toolbar look again. */
+function setRunning(operation: SyncOperation | null) {
+  running = operation;
+  useGitOpsStore.setState({ syncOperation: operation });
+}
+
 /**
  * Push, pull or fetch, announce the outcome in a toast and tell the panels.
  * Resolves to whether it succeeded; never rejects.
@@ -50,7 +56,7 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     toast.info(`Wait for the running ${running} to finish`);
     return false;
   }
-  running = operation;
+  setRunning(operation);
   const isSameRepository = trackRepository(useGitOpsStore.getState);
   try {
     const run = {
@@ -82,6 +88,6 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     );
     return false;
   } finally {
-    running = null;
+    setRunning(null);
   }
 }

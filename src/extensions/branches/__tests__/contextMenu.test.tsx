@@ -8,11 +8,7 @@ import {
 import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 
 vi.mock("../../../bindings", () => ({
-  commands: {
-    getBranchAheadBehind: vi
-      .fn()
-      .mockResolvedValue({ status: "ok", data: { ahead: 0, behind: 0 } }),
-  },
+  commands: {},
 }));
 
 import { BranchItem } from "../components/BranchItem";

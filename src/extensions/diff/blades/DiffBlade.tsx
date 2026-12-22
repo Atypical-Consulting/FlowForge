@@ -1,89 +1,92 @@
 import { Loader2 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
 import { getErrorMessage } from "../../../core/lib/errors";
 import { DiffContent } from "./components/DiffContent";
 import { DiffMarkdownPreview } from "./components/DiffMarkdownPreview";
 import { DiffToolbar } from "./components/DiffToolbar";
-import { StagingDiffNavigation } from "./components/StagingDiffNavigation";
 import { useDiffPreferences } from "./hooks/useDiffPreferences";
 import { useDiffQuery } from "./hooks/useDiffQuery";
 import { useHunkStaging } from "./hooks/useHunkStaging";
 import { useLineStaging } from "./hooks/useLineStaging";
-import type { DiffSource } from "./types";
+import type { DiffSource, FilePaneControls } from "./types";
+
+/** Under it, Monaco draws one column whatever was asked. */
+const SIDE_BY_SIDE_MIN_WIDTH = 600;
 
 interface DiffBladeProps {
   source: DiffSource;
+  /** Set by the Changes blade, which shows the diff beside its list. */
+  pane?: FilePaneControls;
 }
 
-export function DiffBlade({ source }: DiffBladeProps) {
+export function DiffBlade({ source, pane }: DiffBladeProps) {
   const {
     viewMode,
     collapseUnchanged,
     setDiffViewMode,
     setDiffCollapseUnchanged,
   } = useDiffPreferences();
-  const inline = viewMode === "inline";
+  const rootRef = useRef<HTMLDivElement>(null);
+  const isNarrow = useIsNarrow(rootRef);
+  // The pane can always make room, by expanding.
+  const isTooNarrow = !!pane && !pane.isExpanded && isNarrow;
+  const inline = viewMode === "inline" || isTooNarrow;
 
   const [showPreview, setShowPreview] = useState(false);
-  const isMarkdown =
-    source.filePath.toLowerCase().endsWith(".md") ||
-    source.filePath.toLowerCase().endsWith(".mdx");
+  const isMarkdown = /\.mdx?$/i.test(source.filePath);
+  const isPreviewShown = showPreview && isMarkdown;
 
   const { data: result, isLoading, error, refetch } = useDiffQuery(source);
 
-  const isStagingMode = source.mode === "staging";
+  const staged = source.mode === "staging" && source.staged;
+  // A file in conflict is resolved, not staged piece by piece.
+  const canStage =
+    source.mode === "staging" && (!pane || pane.onToggleStage !== undefined);
 
   const {
     hunks,
     hunksError,
     toggleHunk,
-    stageHunks,
-    unstageHunks,
     isOperationPending: isHunkStagingPending,
   } = useHunkStaging({
     filePath: source.filePath,
-    staged: isStagingMode ? source.staged : false,
-    enabled: isStagingMode,
+    staged,
+    enabled: canStage,
   });
 
-  const lineStagingResult = useLineStaging({
+  const lineSelection = useLineStaging({
     filePath: source.filePath,
-    staged: isStagingMode ? source.staged : false,
+    staged,
     hunks,
   });
 
   const isOperationPending =
-    isHunkStagingPending || lineStagingResult.isLineStagingPending;
+    isHunkStagingPending || lineSelection.isLineStagingPending;
 
-  const handleToggleInline = useCallback(() => {
+  const handleToggleInline = () => {
     setDiffViewMode(inline ? "side-by-side" : "inline");
-  }, [inline, setDiffViewMode]);
+    if (isTooNarrow) pane.onToggleExpand();
+  };
 
-  const handleToggleCollapse = useCallback(() => {
-    setDiffCollapseUnchanged(!collapseUnchanged);
-  }, [collapseUnchanged, setDiffCollapseUnchanged]);
+  const diff = result?.status === "ok" && !error ? result.data : null;
+  const isText = diff !== null && !diff.isBinary;
 
-  const allHunkIndices = useMemo(() => hunks.map((_, i) => i), [hunks]);
-
-  const handleStageAll = useCallback(() => {
-    stageHunks(allHunkIndices);
-  }, [stageHunks, allHunkIndices]);
-
-  const handleUnstageAll = useCallback(() => {
-    unstageHunks(allHunkIndices);
-  }, [unstageHunks, allHunkIndices]);
-
+  let content: ReactNode;
   if (isLoading) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
+    content = (
+      <Message>
         <Loader2 className="w-5 h-5 animate-spin text-ctp-overlay1" />
-      </div>
+      </Message>
     );
-  }
-
-  if (error || !result || result.status === "error") {
-    return (
+  } else if (!diff) {
+    content = (
       <BladeContentError
         message="Failed to load diff"
         detail={
@@ -94,51 +97,77 @@ export function DiffBlade({ source }: DiffBladeProps) {
         onRetry={() => refetch()}
       />
     );
-  }
-
-  const diff = result.data;
-
-  if (diff.isBinary) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
+  } else if (diff.isBinary) {
+    content = (
+      <Message>
         <p className="text-ctp-overlay1 text-sm">
           Binary file - diff not available
         </p>
-      </div>
+      </Message>
     );
-  }
-
-  return (
-    <div className="flex-1 flex flex-col overflow-hidden h-full">
-      <DiffToolbar
+  } else if (isPreviewShown) {
+    content = (
+      <DiffMarkdownPreview
+        content={diff.newContent}
+        filePath={source.filePath}
+      />
+    );
+  } else {
+    content = (
+      <DiffContent
+        original={diff.oldContent}
+        modified={diff.newContent}
+        language={diff.language}
         inline={inline}
-        onToggleInline={handleToggleInline}
+        forceSideBySide={pane?.isExpanded}
         collapseUnchanged={collapseUnchanged}
-        onToggleCollapse={handleToggleCollapse}
-        isMarkdown={isMarkdown}
-        showPreview={showPreview}
-        onTogglePreview={() => setShowPreview((v) => !v)}
-        trailing={
-          isStagingMode ? (
-            <StagingDiffNavigation
-              currentFilePath={source.filePath}
-              staged={source.staged}
-            />
-          ) : undefined
-        }
-        stagingActions={
-          isStagingMode
+        stagingSource={
+          canStage
             ? {
-                staged: source.staged,
-                hunkCount: hunks.length,
-                onStageAll: handleStageAll,
-                onUnstageAll: handleUnstageAll,
-                isPending: isOperationPending,
+                filePath: source.filePath,
+                staged,
+                hunks,
+                isOperationPending,
+                onToggleHunk: toggleHunk,
+                lineSelection,
               }
             : undefined
         }
       />
-      {hunksError && (
+    );
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      className="flex-1 min-h-0 flex flex-col overflow-hidden h-full"
+    >
+      {(pane || isText) && (
+        <DiffToolbar
+          pane={pane}
+          isStagingPending={isOperationPending}
+          preview={
+            isText && isMarkdown
+              ? {
+                  isShown: showPreview,
+                  onToggle: () => setShowPreview((v) => !v),
+                }
+              : undefined
+          }
+          view={
+            isText && !isPreviewShown
+              ? {
+                  inline,
+                  onToggleInline: handleToggleInline,
+                  collapseUnchanged,
+                  onToggleCollapse: () =>
+                    setDiffCollapseUnchanged(!collapseUnchanged),
+                }
+              : undefined
+          }
+        />
+      )}
+      {hunksError && isText && (
         <p
           role="alert"
           className="px-3 py-1.5 text-xs text-ctp-red bg-ctp-red/10"
@@ -146,32 +175,32 @@ export function DiffBlade({ source }: DiffBladeProps) {
           Hunks and lines cannot be staged: {hunksError}
         </p>
       )}
-      {showPreview && isMarkdown ? (
-        <DiffMarkdownPreview
-          content={diff.newContent}
-          filePath={source.filePath}
-        />
-      ) : (
-        <DiffContent
-          original={diff.oldContent}
-          modified={diff.newContent}
-          language={diff.language}
-          inline={inline}
-          collapseUnchanged={collapseUnchanged}
-          stagingSource={
-            isStagingMode
-              ? {
-                  filePath: source.filePath,
-                  staged: source.staged,
-                  hunks,
-                  isOperationPending,
-                  onToggleHunk: toggleHunk,
-                  lineSelection: lineStagingResult,
-                }
-              : undefined
-          }
-        />
-      )}
+      {content}
     </div>
   );
+}
+
+function Message({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
+      {children}
+    </div>
+  );
+}
+
+function useIsNarrow(ref: RefObject<HTMLElement | null>): boolean {
+  const [isNarrow, setIsNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => {
+      const { width } = element.getBoundingClientRect();
+      setIsNarrow(width > 0 && width < SIDE_BY_SIDE_MIN_WIDTH);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return isNarrow;
 }

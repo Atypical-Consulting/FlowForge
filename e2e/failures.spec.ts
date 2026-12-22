@@ -160,7 +160,7 @@ const showDiff = async (app: App) => {
 };
 const fullDiff = async (app: App) => {
   await showDiff(app);
-  await press(app, "Expand diff to full view");
+  await press(app, "Expand diff");
 };
 const conflictFile = async ({ page }: App, name: RegExp) =>
   page
@@ -219,31 +219,34 @@ const table: Record<string, Row> = {
     setup: changed,
     act: async (app) => {
       await app.page.getByText("README.md").first().hover();
-      await app.page.getByTitle("Stage", { exact: true }).first().click();
+      await app.page.getByTitle("Stage file", { exact: true }).first().click();
     },
   },
   unstage_files: {
     setup: staged,
     act: async (app) => {
       await app.page.getByText("README.md").first().hover();
-      await app.page.getByTitle("Unstage", { exact: true }).first().click();
+      await app.page
+        .getByTitle("Unstage file", { exact: true })
+        .first()
+        .click();
     },
   },
-  stage_all: { setup: changed, act: (app) => run(app, "Stage All") },
+  stage_all: { setup: changed, act: (app) => run(app, "Stage All Files") },
   get_file_diff: { setup: changed, act: showDiff },
   get_file_diff_hunks: { setup: changed, act: fullDiff },
   stage_hunks: {
     setup: changed,
     act: async (app) => {
       await fullDiff(app);
-      await app.page.getByText("Stage Hunk").first().click();
+      await app.page.getByText("Stage hunk").first().click();
     },
   },
   unstage_hunks: {
     setup: staged,
     act: async (app) => {
       await fullDiff(app);
-      await app.page.getByText("Unstage Hunk").first().click();
+      await app.page.getByText("Unstage hunk").first().click();
     },
   },
   create_commit: {
@@ -341,7 +344,7 @@ const table: Record<string, Row> = {
       await app.page.getByTitle("Delete branch").click();
     },
   },
-  get_branch_ahead_behind: { quiet: "the row shows no counts" },
+  get_branches_ahead_behind: { quiet: "the row shows no counts" },
   merge_branch: {
     setup: side,
     act: async (app) => {

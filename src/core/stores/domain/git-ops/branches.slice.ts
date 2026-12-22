@@ -1,7 +1,8 @@
 import type { StateCreator } from "zustand";
 import { gitHookBus } from "@/core/services/gitHookBus";
-import type { BranchInfo, GitError } from "../../../../bindings";
+import type { AheadBehind, BranchInfo, GitError } from "../../../../bindings";
 import { commands } from "../../../../bindings";
+import type { SyncOperation } from "../../../../extensions/sync/lib/syncMessages";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
 import { trackFailure, trackRepository } from "./trackRepository";
@@ -13,6 +14,15 @@ export interface BranchSlice {
   branchList: BranchInfo[];
   branchAllList: BranchInfo[];
   branchIsLoading: boolean;
+  /**
+   * The current branch against its upstream; null when there is nothing to
+   * compare (no commit, detached HEAD, no remote).
+   */
+  branchSync: AheadBehind | null;
+  /** The same for every local branch, by name. */
+  branchSyncs: Partial<Record<string, AheadBehind>>;
+  /** The running push, pull or fetch, if any. Set by `runSync` only. */
+  syncOperation: SyncOperation | null;
   /**
    * Last error of any branch operation, shown as the branch panel banner.
    * Reset whenever a list reload starts.
@@ -27,6 +37,7 @@ export interface BranchSlice {
    */
   branchMutationError: string | null;
 
+  /** Loads `branchSync` and `branchSyncs` too. */
   loadBranches: () => Promise<void>;
   loadAllBranches: (includeRemote: boolean) => Promise<void>;
   /** Reload both branch lists (sidebar + header/count) after a mutation. */
@@ -85,6 +96,9 @@ export const createBranchSlice: StateCreator<
     branchList: [],
     branchAllList: [],
     branchIsLoading: false,
+    branchSync: null,
+    branchSyncs: {},
+    syncOperation: null,
     branchError: null,
     branchMutationError: null,
 
@@ -102,6 +116,31 @@ export const createBranchSlice: StateCreator<
           { branchList: result.data, branchIsLoading: false },
           undefined,
           "gitOps:branch/loadOk",
+        );
+        // The current branch first: the header waits for it.
+        const head = result.data.find((b) => b.isHead)?.name;
+        const headSync = head ? await readSyncs([head]) : {};
+        const branchSync = head
+          ? await unlessNoRemote(headSync[head] ?? null)
+          : null;
+        if (!isSameRepository()) return;
+        set(
+          (s) => ({
+            branchSync,
+            branchSyncs: { ...s.branchSyncs, ...headSync },
+          }),
+          undefined,
+          "gitOps:branch/sync",
+        );
+        const others = result.data
+          .map((b) => b.name)
+          .filter((name) => name !== head);
+        const otherSyncs = others.length > 0 ? await readSyncs(others) : {};
+        if (!isSameRepository()) return;
+        set(
+          { branchSyncs: { ...headSync, ...otherSyncs } },
+          undefined,
+          "gitOps:branch/syncs",
         );
       } else {
         set({
@@ -216,6 +255,20 @@ export const createBranchSlice: StateCreator<
       ),
   };
 };
+
+async function readSyncs(names: string[]): Promise<BranchSlice["branchSyncs"]> {
+  const result = await commands.getBranchesAheadBehind(names);
+  return result.status === "ok" ? result.data : {};
+}
+
+/** Without an upstream and without a remote, there is nowhere to publish to. */
+async function unlessNoRemote(
+  sync: AheadBehind | null,
+): Promise<AheadBehind | null> {
+  if (!sync || sync.upstream) return sync;
+  const remotes = await commands.getRemotes();
+  return remotes.status === "ok" && remotes.data.length > 0 ? sync : null;
+}
 
 /**
  * Live current-branch name, shared by the toolbar branch indicator and the

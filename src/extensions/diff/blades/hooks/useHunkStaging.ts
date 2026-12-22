@@ -6,6 +6,7 @@ import { INDEX_SCOPE } from "@/core/lib/queryClient";
 import { toast } from "@/framework/stores/toast";
 import type { DiffHunkDetail } from "../../../../bindings";
 import { commands } from "../../../../bindings";
+import { hunksQuery } from "./useDiffQuery";
 
 /** Stable, so that "no hunks yet" is not a change on every render. */
 const NO_HUNKS: DiffHunkDetail[] = [];
@@ -50,11 +51,8 @@ export function useHunkStaging({
   enabled = true,
 }: UseHunkStagingOptions) {
   const hunkQuery = useQuery({
-    queryKey: ["fileDiffHunks", filePath, staged],
-    queryFn: () => commands.getFileDiffHunks(filePath, staged),
+    ...hunksQuery(filePath, staged),
     enabled,
-    staleTime: 2000,
-    refetchInterval: 2000,
   });
 
   const { invalidateAll, whenIdle, mutationKey } = usePartialStaging(filePath);

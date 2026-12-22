@@ -1,4 +1,4 @@
-import { FileText, History, Search } from "lucide-react";
+import { FileText, History, PenLine, Search } from "lucide-react";
 import { registerCommand } from "@/framework/command-palette/commandRegistry";
 import { usePaletteStore as useCommandPaletteStore } from "@/framework/command-palette/paletteStore";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
@@ -26,6 +26,18 @@ registerCommand({
   icon: FileText,
   action: () => {
     getNavigationActor().send({ type: "SWITCH_WORKFLOW", workflow: "staging" });
+  },
+  enabled: () => !!useRepositoryStore.getState().repoStatus,
+});
+
+registerCommand({
+  id: "write-commit-message",
+  title: "Write Commit Message",
+  description: "Go to the message of the next commit, in Changes",
+  category: "Navigation",
+  icon: PenLine,
+  action: () => {
+    document.dispatchEvent(new CustomEvent("focus-commit-message"));
   },
   enabled: () => !!useRepositoryStore.getState().repoStatus,
 });

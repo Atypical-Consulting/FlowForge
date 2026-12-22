@@ -15,7 +15,6 @@ import type {
   CoreBladeType,
   WorkflowType,
 } from "@/framework/layout/navigation/types";
-import type { FileChange } from "../../bindings";
 import { bladeTypeForFile } from "../lib/fileTypeUtils";
 
 export function useBladeNavigation() {
@@ -87,39 +86,6 @@ export function useBladeNavigation() {
     }
   }
 
-  /** Push a diff/viewer blade for a staging (working-tree) file */
-  function openStagingDiff(
-    file: FileChange,
-    section: "staged" | "unstaged" | "untracked",
-  ) {
-    const type = bladeTypeForFile(file.path);
-    const title = file.path.split("/").pop() || file.path;
-
-    if (type === "diff" || type === "viewer-markdown") {
-      openBlade(
-        "diff",
-        {
-          source: {
-            mode: "staging",
-            filePath: file.path,
-            staged: section === "staged",
-          },
-        },
-        title,
-      );
-    } else if (type === "viewer-image") {
-      openBlade("viewer-image", { filePath: file.path }, title);
-    } else {
-      actorRef.send({
-        type: "PUSH_BLADE",
-        bladeType: type,
-        title,
-        props: { filePath: file.path } as Record<string, unknown>,
-        from: originFor(type),
-      });
-    }
-  }
-
   /** Type-safe pushBlade for core blade types */
   function pushBlade<K extends CoreBladeType>(blade: {
     type: K;
@@ -175,7 +141,6 @@ export function useBladeNavigation() {
   return {
     openBlade,
     openDiff,
-    openStagingDiff,
     goBack,
     goToRoot: () => actorRef.send({ type: "RESET_STACK" }),
     pushBlade,

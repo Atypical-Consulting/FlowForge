@@ -12,6 +12,8 @@ export interface StagingSlice {
   /** Text the paths of the listed files must contain. */
   stagingFilter: string;
   stagingConflictsOnly: boolean;
+  /** The diff covers the list, the commit form and the sidebar. */
+  stagingDiffExpanded: boolean;
   stagingScrollPositions: Record<string, number>;
   stagingFileListScrollTop: number;
   selectFile: (
@@ -20,6 +22,7 @@ export interface StagingSlice {
   ) => void;
   setStagingViewMode: (mode: ViewMode) => void;
   setStagingFilter: (filter: string) => void;
+  setStagingDiffExpanded: (expanded: boolean) => void;
   setStagingConflictsOnly: (conflictsOnly: boolean) => void;
   saveStagingScrollPosition: (filePath: string, scrollTop: number) => void;
   setStagingFileListScrollTop: (top: number) => void;
@@ -38,6 +41,7 @@ export const createStagingSlice: StateCreator<
   stagingViewMode: "tree",
   stagingFilter: "",
   stagingConflictsOnly: false,
+  stagingDiffExpanded: false,
   stagingScrollPositions: {},
   stagingFileListScrollTop: 0,
   selectFile: (file, section) =>
@@ -50,6 +54,12 @@ export const createStagingSlice: StateCreator<
     set({ stagingViewMode: mode }, false, "uiState:staging/setViewMode"),
   setStagingFilter: (filter) =>
     set({ stagingFilter: filter }, false, "uiState:staging/setFilter"),
+  setStagingDiffExpanded: (expanded) =>
+    set(
+      { stagingDiffExpanded: expanded },
+      false,
+      "uiState:staging/setDiffExpanded",
+    ),
   setStagingConflictsOnly: (conflictsOnly) =>
     set(
       { stagingConflictsOnly: conflictsOnly },

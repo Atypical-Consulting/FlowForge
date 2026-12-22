@@ -3,6 +3,7 @@ import {
   type ToolbarAction,
   useToolbarRegistry,
 } from "@/framework/extension-system/toolbarRegistry";
+import { useToastStore } from "@/framework/stores/toast";
 import { useGitOpsStore } from "../../../stores/domain/git-ops";
 import {
   act,
@@ -156,6 +157,29 @@ describe("Toolbar state", () => {
     expect(button("Undo")).toBeInTheDocument();
   });
 
+  it("says what the action's status says, and follows it", () => {
+    useToolbarRegistry.getState().registerMany([
+      {
+        ...push,
+        when: undefined,
+        status: () => {
+          const ahead = useGitOpsStore.getState().branchSync?.ahead;
+          return ahead
+            ? { label: `Push ${ahead}`, highlight: true }
+            : { label: "Push" };
+        },
+      },
+    ]);
+    render(<Toolbar />);
+    expect(button("Push")).toBeInTheDocument();
+    act(() =>
+      useGitOpsStore.setState({
+        branchSync: { ahead: 3, behind: 0, upstream: "origin/main" },
+      }),
+    );
+    expect(button("Push 3")).toHaveTextContent("Push 3");
+  });
+
   it("does not run an action again while it is running", async () => {
     let finish = () => {};
     const execute = vi.fn(
@@ -197,4 +221,28 @@ describe("Toolbar state", () => {
     fireEvent.keyDown(screen.getByRole("toolbar"), { key: "End" });
     expect(button("Dark theme")).toHaveFocus();
   });
+});
+
+it("says so when an action fails", async () => {
+  const failing = (id: string, execute: () => void | Promise<void>) => ({
+    ...staging,
+    id,
+    label: id,
+    execute,
+  });
+  useToolbarRegistry.getState().registerMany([
+    failing("Rejects", () => Promise.reject(new Error("no disk"))),
+    failing("Throws", () => {
+      throw new Error("no memory");
+    }),
+  ]);
+  render(<Toolbar />);
+  for (const label of ["Rejects", "Throws"]) {
+    await act(async () => fireEvent.click(button(label) as HTMLElement));
+  }
+  expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+    "Rejects failed: no disk",
+    "Throws failed: no memory",
+  ]);
+  expect(button("Rejects")).toBeEnabled();
 });

@@ -9,10 +9,10 @@ interface FileListProps {
   files: FileChange[];
   section: "staged" | "unstaged" | "untracked";
   defaultExpanded?: boolean;
-  onStageAll?: () => void;
-  onUnstageAll?: () => void;
-  onBulkStage?: (files: FileChange[]) => void;
-  onBulkUnstage?: (files: FileChange[]) => void;
+  /** What the button of the header says: it takes every file of the list. */
+  actionLabel: string;
+  /** Stages, or unstages in the staged section, the given files */
+  onAction: (files: FileChange[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
@@ -21,10 +21,8 @@ export function FileList({
   files,
   section,
   defaultExpanded = true,
-  onStageAll,
-  onUnstageAll,
-  onBulkStage,
-  onBulkUnstage,
+  actionLabel,
+  onAction,
   partiallyStagedPaths,
 }: FileListProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
@@ -54,13 +52,9 @@ export function FileList({
   }, [selected.length, files]);
 
   const handleBulkAction = useCallback(() => {
-    if (section === "staged") {
-      onBulkUnstage?.(selected);
-    } else {
-      onBulkStage?.(selected);
-    }
+    onAction(selected);
     setSelectedPaths(new Set());
-  }, [selected, section, onBulkStage, onBulkUnstage]);
+  }, [selected, onAction]);
 
   if (files.length === 0) return null;
 
@@ -69,52 +63,33 @@ export function FileList({
 
   return (
     <div className="mb-2">
-      <button
-        type="button"
-        className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-ctp-surface0/30 w-full text-left"
-        onClick={() => setExpanded(!expanded)}
-      >
-        {expanded ? (
-          <ChevronDown className="w-4 h-4 text-ctp-overlay1" />
-        ) : (
-          <ChevronRight className="w-4 h-4 text-ctp-overlay1" />
-        )}
-        <span className="text-sm font-medium text-ctp-subtext1">{title}</span>
-        <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded">
-          {files.length}
-        </span>
+      <div className="flex items-center gap-2 pr-3 hover:bg-ctp-surface0/30">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-3 cursor-pointer text-left"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? (
+            <ChevronDown className="w-4 h-4 text-ctp-overlay1" />
+          ) : (
+            <ChevronRight className="w-4 h-4 text-ctp-overlay1" />
+          )}
+          <span className="text-sm font-medium text-ctp-subtext1">{title}</span>
+          <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded">
+            {files.length}
+          </span>
+        </button>
 
-        {section === "staged" && onUnstageAll && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onUnstageAll();
-            }}
-            className="ml-auto text-xs text-ctp-overlay1 hover:text-ctp-text"
-            title="Unstage all staged files"
-          >
-            Unstage All
-          </button>
-        )}
-        {section !== "staged" && onStageAll && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onStageAll();
-            }}
-            className="ml-auto text-xs text-ctp-overlay1 hover:text-ctp-text"
-            title={
-              section === "untracked"
-                ? "Stage all untracked files"
-                : "Stage all changed files"
-            }
-          >
-            Stage All
-          </button>
-        )}
-      </button>
+        <button
+          type="button"
+          onClick={() => onAction(files)}
+          className="text-xs text-ctp-subtext0 hover:text-ctp-text"
+          title={`${actionLabel} files`}
+        >
+          {actionLabel}
+        </button>
+      </div>
 
       {expanded && (
         <div className="border-l border-ctp-surface0 ml-3">
@@ -147,8 +122,8 @@ export function FileList({
                 }`}
               >
                 {section === "staged"
-                  ? `Unstage Selected (${selected.length})`
-                  : `Stage Selected (${selected.length})`}
+                  ? `Unstage selected (${selected.length})`
+                  : `Stage selected (${selected.length})`}
               </button>
             )}
           </div>

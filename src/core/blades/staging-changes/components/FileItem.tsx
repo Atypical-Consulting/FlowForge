@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, X } from "lucide-react";
+import { AlertTriangle, Minus, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { FileChange, FileStatus } from "../../../../bindings";
 import { FileTypeIcon } from "../../../components/icons/FileTypeIcon";
@@ -47,11 +47,15 @@ export function FileItem({
     stagingSelectedFile?.path === file.path &&
     stagingSelectedSection === section;
   const itemRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLButtonElement>(null);
 
   // Scroll into view when programmatically selected (keyboard navigation)
   useEffect(() => {
     if (isSelected) {
       itemRef.current?.scrollIntoView({ block: "nearest" });
+      // From row to row, the focus goes along.
+      if (document.activeElement?.hasAttribute("data-file-row"))
+        nameRef.current?.focus({ preventScroll: true });
     }
   }, [isSelected]);
 
@@ -77,7 +81,6 @@ export function FileItem({
     <div
       ref={itemRef}
       onClick={handleSelect}
-      onKeyDown={(e) => e.key === "Enter" && handleSelect()}
       className={cn(
         "flex items-center cursor-pointer group",
         "hover:bg-ctp-surface0/50 transition-colors",
@@ -138,9 +141,17 @@ export function FileItem({
           </span>
         )}
       </div>
-      <span className="flex-1 truncate text-sm text-ctp-text">
+      {/* For the keyboard and screen readers; a click bubbles to the row. */}
+      <button
+        ref={nameRef}
+        type="button"
+        data-file-row
+        onFocus={handleSelect}
+        aria-current={isSelected}
+        className="min-w-0 flex-1 truncate text-left text-sm text-ctp-text cursor-pointer"
+      >
         {displayName}
-      </span>
+      </button>
       {file.additions !== null && file.deletions !== null && (
         <span className="text-xs text-ctp-overlay0">
           <span className="text-ctp-green">+{file.additions}</span>{" "}
@@ -151,18 +162,18 @@ export function FileItem({
         type="button"
         onClick={handleAction}
         className={cn(
-          "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded transition-opacity",
+          "shrink-0 p-1 rounded text-ctp-overlay2 transition-colors",
           section === "staged"
-            ? "hover:bg-ctp-red/20 text-ctp-red"
-            : "hover:bg-ctp-green/20 text-ctp-green",
+            ? "group-hover:text-ctp-red hover:bg-ctp-red/20"
+            : "group-hover:text-ctp-green hover:bg-ctp-green/20",
         )}
-        title={section === "staged" ? "Unstage" : "Stage"}
+        title={section === "staged" ? "Unstage file" : "Stage file"}
         aria-label={`${section === "staged" ? "Unstage" : "Stage"} ${file.path}`}
       >
         {section === "staged" ? (
-          <X className="w-3 h-3" />
+          <Minus className="w-3.5 h-3.5" />
         ) : (
-          <Check className="w-3 h-3" />
+          <Plus className="w-3.5 h-3.5" />
         )}
       </button>
     </div>

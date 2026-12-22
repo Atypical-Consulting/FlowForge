@@ -216,11 +216,12 @@ export const commands = {
 	/** Get recently checked-out branches from the HEAD reflog. */
 	getRecentCheckouts: (limit: number | null, options?: InvokeOptions) => typedError<RecentCheckout[], GitError>(__TAURI_INVOKE("get_recent_checkouts", { limit }, options)),
 	/**
-	 * Get ahead/behind counts for a local branch relative to its upstream.
+	 * Ahead/behind counts of local branches against their upstreams, by name.
 	 * 
-	 * Returns `{ ahead: 0, behind: 0 }` when the branch has no upstream tracking branch.
+	 * 0/0 and no `upstream` for a branch that has none; a branch that cannot be
+	 * read is left out.
 	 */
-	getBranchAheadBehind: (branchName: string, options?: InvokeOptions) => typedError<AheadBehind, GitError>(__TAURI_INVOKE("get_branch_ahead_behind", { branchName }, options)),
+	getBranchesAheadBehind: (branchNames: string[], options?: InvokeOptions) => typedError<{ [key in string]: AheadBehind }, GitError>(__TAURI_INVOKE("get_branches_ahead_behind", { branchNames }, options)),
 	/** List all stash entries in the repository. */
 	listStashes: (options?: InvokeOptions) => typedError<StashEntry[], GitError>(__TAURI_INVOKE("list_stashes", undefined, options)),
 	/** Save current changes to stash. */
@@ -642,6 +643,8 @@ export type AheadBehind = {
 	ahead: number,
 	/**  Commits on upstream not yet on local */
 	behind: number,
+	/**  Short name of the upstream (`origin/main`), if the branch has one */
+	upstream?: string | null,
 };
 
 /**

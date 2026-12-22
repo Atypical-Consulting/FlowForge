@@ -22,7 +22,8 @@ const mockCommands = vi.hoisted(() => ({
   batchDeleteBranches: vi.fn(),
   getMergeStatus: vi.fn(),
   mergeBranch: vi.fn(),
-  getBranchAheadBehind: vi.fn(),
+  getBranchesAheadBehind: vi.fn(),
+  getRemotes: vi.fn(async () => ({ status: "ok", data: [] })),
 }));
 
 vi.mock("../../../../bindings", () => ({ commands: mockCommands }));
@@ -73,9 +74,9 @@ const main = createBranchInfo({ name: "main", isHead: true });
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockCommands.getBranchAheadBehind.mockResolvedValue({
+  mockCommands.getBranchesAheadBehind.mockResolvedValue({
     status: "ok",
-    data: { ahead: 0, behind: 0 },
+    data: {},
   });
   usePreferencesStore.setState({
     metaScopePreference: {},
@@ -295,13 +296,13 @@ describe("BranchList actions", () => {
   it("refetches ahead/behind counts whenever the branches are reloaded", async () => {
     const counts = (ahead: number) => ({
       status: "ok",
-      data: { ahead, behind: 0 },
+      data: { main: { ahead, behind: 0 } },
     });
-    mockCommands.getBranchAheadBehind.mockResolvedValue(counts(2));
+    mockCommands.getBranchesAheadBehind.mockResolvedValue(counts(2));
     await renderWith([main]);
     expect(screen.getByText("↑2")).toBeInTheDocument();
 
-    mockCommands.getBranchAheadBehind.mockResolvedValue(counts(0)); // pushed
+    mockCommands.getBranchesAheadBehind.mockResolvedValue(counts(0)); // pushed
     mockCommands.listAllBranches.mockResolvedValue({
       status: "ok",
       data: [{ ...main }],

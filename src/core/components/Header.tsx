@@ -1,4 +1,3 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { useSelector } from "@xstate/react";
 import { useCallback, useEffect, useState } from "react";
 import { openBlade } from "@/framework/layout/bladeOpener";
@@ -15,7 +14,9 @@ import { CloneForm } from "../../extensions/repository/components/CloneForm";
 import { RepoSwitcher } from "../../extensions/repository/components/RepoSwitcher";
 import { WorkflowNavigation } from "../blades/_shared";
 import { useRecentRepos } from "../hooks/useRecentRepos";
+import { pickFolder } from "../lib/pickFolder";
 import {
+  selectCurrentBranchName,
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useStashStore,
@@ -83,12 +84,8 @@ export function Header() {
   useEffect(() => {
     if (isWelcomeVisible) return;
     const onOpen = async () => {
-      const path = await open({
-        directory: true,
-        multiple: false,
-        title: "Open Git Repository",
-      });
-      if (typeof path !== "string") return;
+      const path = await pickFolder("Open Git Repository");
+      if (!path) return;
       const isRepo = await commands.isGitRepository(path);
       if (isRepo.status === "ok" && !isRepo.data) {
         if (getBladeRegistration("init-repo")) {
@@ -123,9 +120,8 @@ export function Header() {
           : await checkoutBranch(branchName);
 
         if (success) {
-          const localName = isRemote
-            ? branchName.replace(/^[^/]+\//, "")
-            : branchName;
+          // The name of a remote may contain slashes too: ask where HEAD is.
+          const localName = selectCurrentBranchName(useBranchStore.getState());
           if (status) {
             await navigationStore.addNavRecentBranch(
               status.repoPath,
@@ -210,10 +206,9 @@ export function Header() {
           {status && (
             <>
               <div className="shrink-0 w-px h-6 bg-ctp-surface1" />
-              <div className="min-w-9 max-w-56">
+              {/* Each name takes the width it needs while there is some. */}
+              <div className="grid min-w-0 grid-cols-[minmax(2.25rem,max-content)_minmax(2.25rem,max-content)] gap-2">
                 <RepoSwitcher onSelectRepo={handleRepoSwitch} />
-              </div>
-              <div className="min-w-9 max-w-64">
                 <BranchSwitcher onSelectBranch={handleBranchSwitch} />
               </div>
             </>

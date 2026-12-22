@@ -132,6 +132,10 @@ describe("git operations", () => {
   const toasts = () => useToastStore.getState().toasts;
 
   it("reports a refused stage-all instead of announcing success", async () => {
+    vi.spyOn(commands, "listConflictFiles").mockResolvedValue({
+      status: "ok",
+      data: [],
+    });
     vi.spyOn(commands, "stageAll").mockResolvedValue({
       status: "error",
       error: { type: "OperationFailed", message: "index is locked" },

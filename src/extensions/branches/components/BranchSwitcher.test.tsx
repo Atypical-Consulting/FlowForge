@@ -12,6 +12,7 @@ import {
 const mockCommands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(),
   listBranches: vi.fn(),
+  getBranchesAheadBehind: vi.fn(async () => ({ status: "ok", data: {} })),
   listAllBranches: vi.fn(),
   getRepositoryStatus: vi.fn(),
 }));

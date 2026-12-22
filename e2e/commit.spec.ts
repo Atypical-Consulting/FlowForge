@@ -1,5 +1,9 @@
 import { expect, test } from "./fixtures";
 
+const mod = () =>
+  test.info().project.use.userAgent?.includes("Mac") ? "Meta" : "Control";
+const lines = (n: number) => Array.from({ length: n }, (_, i) => `f${i}`);
+
 // Stop the UI's polling before the fixture stops the backend it polls.
 test.afterEach(({ page }) => page.close());
 
@@ -54,4 +58,48 @@ test("commits and pushes from the structured editor", async ({
   await expect
     .poll(() => remote.git("log", "-1", "--format=%s", "main"))
     .toMatch(/^feat.*: add things$/);
+});
+
+test("the form is in Changes, usable in a small window, and keeps its text", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  repo.commit(
+    "base",
+    Object.fromEntries(lines(20).map((n) => [`${n}.txt`, "a\n"])),
+  );
+  for (const n of lines(20)) repo.write(`${n}.txt`, "b\n");
+  await app.open(repo);
+  await expect(page.getByText("No staged changes to commit")).toBeVisible();
+  const message = page.getByPlaceholder("Commit message...");
+  const list = page.getByRole("region", { name: "Changed files" });
+  const height = async (l: typeof list) => (await l.boundingBox())?.height ?? 0;
+  const empty = await height(message);
+  await message.fill(lines(30).join("\n"));
+  // It grew, and both keep enough room.
+  expect(await height(message)).toBeGreaterThan(empty);
+  expect(await height(list)).toBeGreaterThan(200);
+  await expect(
+    page.getByRole("button", { name: "Commit", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(message).toHaveCount(0);
+
+  // Asking for the message, or for Amend, opens it where it is.
+  await page.keyboard.press(`${mod()}+k`);
+  await page.getByRole("combobox").fill("write commit");
+  await page.keyboard.press("Enter");
+  await expect(message).toBeFocused();
+  await expect(message).toHaveValue(lines(30).join("\n"));
+  await message.fill("");
+
+  await page.keyboard.press(`${mod()}+2`);
+  await expect(message).toHaveCount(0);
+  await page.keyboard.press(`${mod()}+Shift+m`);
+  await expect(message).toHaveValue(/^base\s*$/);
+  await expect(message).toBeFocused();
+  await expect(page.getByLabel("Amend last commit")).toBeChecked();
 });

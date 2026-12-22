@@ -11,6 +11,7 @@ import { useToastStore } from "@/framework/stores/toast";
 const mockCommands = vi.hoisted(() => ({
   listWorktrees: vi.fn(),
   listBranches: vi.fn(),
+  getBranchesAheadBehind: vi.fn(async () => ({ status: "ok", data: {} })),
   createWorktree: vi.fn(),
   deleteWorktree: vi.fn(),
 }));
