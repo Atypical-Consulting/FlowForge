@@ -25,6 +25,7 @@ vi.mock("../../../../core/hooks/useBladeNavigation", () => ({
   useBladeNavigation: () => ({ goBack: mocks.goBack }),
 }));
 
+import { useToastStore } from "@/framework/stores/toast";
 import { useGitOpsStore } from "../../../../core/stores/domain/git-ops";
 import { useConventionalStore } from "../../store";
 import { ConventionalCommitBlade } from "./ConventionalCommitBlade";
@@ -94,6 +95,19 @@ describe("ConventionalCommitBlade", () => {
 
     expect(amendBox()).not.toBeChecked();
     expect(description()).toHaveValue("mine");
+  });
+
+  it("says why the last commit cannot be amended", async () => {
+    mocks.getLastCommitMessage.mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "no commit yet" },
+    });
+    renderBlade();
+    fireEvent.click(amendBox());
+    await waitFor(() => expect(amendBox()).not.toBeChecked());
+    expect(useToastStore.getState().toasts.at(-1)?.message).toBe(
+      "Cannot amend the last commit: no commit yet",
+    );
   });
 
   it("stops amending when the branch changes, even while the form is closed", async () => {

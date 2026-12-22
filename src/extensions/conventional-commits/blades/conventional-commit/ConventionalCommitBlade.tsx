@@ -146,7 +146,11 @@ export function ConventionalCommitBlade({
       store.setState({ isAmend: true, replacedByAmend: ticked });
       const prefilled = await loadLastCommitParts();
       // Unticked, committed or left meanwhile: the form is not ours to fill.
-      if (!prefilled || store.getState().replacedByAmend !== ticked) return;
+      if (store.getState().replacedByAmend !== ticked) return;
+      if (!prefilled) {
+        store.setState({ isAmend: false, replacedByAmend: null });
+        return;
+      }
       store.setState({
         ...prefilled,
         replacedByAmend: {

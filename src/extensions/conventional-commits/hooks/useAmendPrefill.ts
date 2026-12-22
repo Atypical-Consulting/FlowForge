@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { confirm } from "@/framework/stores/confirm";
+import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
+import { getErrorMessage } from "../../../core/lib/errors";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import {
   type ConventionalMessageParts,
@@ -31,6 +33,16 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
 
   const originalMessage = lastMessage?.fullMessage ?? null;
 
+  /** The last commit message; null, and a toast saying why, on failure. */
+  const readLastMessage = useCallback(async () => {
+    const { data, error } = await refetchLastMessage();
+    if (!error && data?.status === "ok") return data.data;
+    const reason =
+      data?.status === "error" ? getErrorMessage(data.error) : String(error);
+    toast.error(`Cannot amend the last commit: ${reason}`);
+    return null;
+  }, [refetchLastMessage]);
+
   const toggleAmend = useCallback(
     async (
       checked: boolean,
@@ -41,10 +53,7 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
       },
     ) => {
       if (checked) {
-        const result = await refetchLastMessage();
-        const fetchedMessage =
-          result.data?.status === "ok" ? result.data.data : null;
-
+        const fetchedMessage = await readLastMessage();
         if (fetchedMessage) {
           if (!callbacks.hasContent) {
             callbacks.onPrefill?.(fetchedMessage.fullMessage);
@@ -62,15 +71,13 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
             }
             setAmend(true);
           }
-        } else {
-          setAmend(true);
         }
       } else {
         setAmend(false);
         callbacks.onClear?.();
       }
     },
-    [refetchLastMessage],
+    [readLastMessage],
   );
 
   /**
@@ -79,9 +86,9 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
    */
   const loadLastCommitParts =
     useCallback(async (): Promise<ConventionalMessageParts | null> => {
-      const result = await refetchLastMessage();
-      if (result.data?.status !== "ok") return null;
-      const { fullMessage } = result.data.data;
+      const lastMessage = await readLastMessage();
+      if (!lastMessage) return null;
+      const { fullMessage } = lastMessage;
       const parsed = parseConventionalMessage(fullMessage);
       if (parsed) return parsed;
       // Non-CC commit: subject as description, the rest as body
@@ -94,7 +101,7 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
         isBreaking: false,
         breakingDescription: "",
       };
-    }, [refetchLastMessage]);
+    }, [readLastMessage]);
 
   return {
     amend,
