@@ -56,6 +56,7 @@ export function MergeStrategySelector({
             key={strategy.value}
             className={cn(
               "flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors",
+              "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ctp-blue",
               isSelected
                 ? "border-ctp-blue bg-ctp-blue/5"
                 : "border-ctp-surface1 hover:border-ctp-surface2 hover:bg-ctp-surface0/30",
