@@ -1,0 +1,72 @@
+import { type App, expect, type Repo, test } from "./fixtures";
+
+const mod = () =>
+  test.info().project.use.userAgent?.includes("Mac") ? "Meta" : "Control";
+
+test.afterEach(({ page }) => page.close());
+
+async function run({ page }: App, command: string) {
+  await page.keyboard.press(`${mod()}+k`);
+  await page.getByLabel("Search commands").fill(command);
+  await page
+    .getByLabel("Commands", { exact: true })
+    .getByText(command, { exact: true })
+    .click();
+}
+
+/** A pull request being written, its title changed by hand. */
+async function writePullRequest(app: App, repo: Repo) {
+  repo.git("remote", "add", "origin", "https://github.com/o/r.git");
+  app.stubs.set("github_get_auth_status", () => ({
+    ok: {
+      authenticated: true,
+      username: "octocat",
+      avatarUrl: null,
+      scopes: ["repo"],
+    },
+  }));
+  app.stubs.set("github_check_rate_limit", () => ({
+    ok: { limit: 5000, remaining: 4999, reset: 0, used: 1 },
+  }));
+  app.stubs.set("github_get_branch_info_for_pr", () => ({
+    ok: {
+      currentBranch: "main",
+      suggestedTitle: "Suggested",
+      defaultBase: "main",
+      commitMessages: [],
+    },
+  }));
+  await app.open(repo);
+  await run(app, "Create Pull Request");
+  const title = app.page.getByLabel("Title");
+  await expect(title).toHaveValue("Suggested");
+  await title.fill("Typed by hand");
+  return title;
+}
+
+test("a pull request being written survives two blades opened on it", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.git("tag", "v1");
+  await page.setViewportSize({ width: 1700, height: 900 });
+  const title = await writePullRequest(app, repo);
+  await page.getByText("Tags", { exact: true }).click();
+  await page.getByText("v1", { exact: true }).click();
+  await page
+    .getByRole("region", { name: /^Commit / })
+    .getByText("util.ts")
+    .click();
+  await expect(page.getByRole("region", { name: "util.ts" })).toBeVisible();
+
+  await page
+    .getByRole("button", { name: /^Return to Create Pull Request/ })
+    .click();
+  await expect(title).toHaveValue("Typed by hand");
+  // And it is still known to be unsaved.
+  await page.getByRole("button", { name: "Close blade" }).last().click();
+  await expect(page.getByRole("dialog")).toContainText("Unsaved Changes");
+  await page.getByRole("button", { name: "Stay" }).click();
+  await expect(title).toHaveValue("Typed by hand");
+});
