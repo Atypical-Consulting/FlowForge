@@ -6,6 +6,7 @@ const mockCommands = vi.hoisted(() => ({
   listConflictFiles: vi.fn(),
   getConflictContent: vi.fn(),
   resolveConflictFile: vi.fn(),
+  getFileDiff: vi.fn(),
 }));
 
 const mockToast = vi.hoisted(() => ({
@@ -40,6 +41,9 @@ describe("conflict store", () => {
     mockCommands.listConflictFiles.mockResolvedValue(ok(["README.md"]));
     mockCommands.getConflictContent.mockResolvedValue(ok(README_CONFLICT));
     mockCommands.resolveConflictFile.mockResolvedValue(ok(null));
+    mockCommands.getFileDiff.mockResolvedValue(
+      err({ type: "NotFound", message: "" }),
+    );
   });
 
   describe("loadConflictFiles", () => {
@@ -255,6 +259,33 @@ describe("conflict store", () => {
       expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
       expect(mockToast.error).toHaveBeenCalled();
       expect(store.isFileFullyResolved("README.md")).toBe(false);
+    });
+  });
+
+  describe("manual edits", () => {
+    const MARKED = "a\n<<<<<<< HEAD\no\n=======\nt\n>>>>>>> x\nb\n";
+    const open = async (newContent: string) => {
+      mockCommands.getFileDiff.mockResolvedValue(
+        ok({ newContent, isBinary: false }),
+      );
+      await useConflictStore.getState().openConflictFile("README.md");
+      return useConflictStore.getState();
+    };
+
+    it("lets a conflict merged by hand be marked as resolved", async () => {
+      const store = await open(MARKED);
+      expect(store.isFileFullyResolved("README.md")).toBe(false);
+      store.updateResultContent("README.md", MARKED.replace("o\n", "o2\n"));
+      expect(store.isFileFullyResolved("README.md")).toBe(false);
+
+      store.updateResultContent("README.md", "a\no and t\nb\n");
+      expect(store.isFileFullyResolved("README.md")).toBe(true);
+    });
+
+    it("accepts a file already merged in another editor", async () => {
+      const store = await open("merged elsewhere\n");
+      expect(store.getActiveFile()?.resultContent).toBe("merged elsewhere\n");
+      expect(store.isFileFullyResolved("README.md")).toBe(true);
     });
   });
 });

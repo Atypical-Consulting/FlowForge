@@ -268,7 +268,7 @@ export function ConflictResolutionBlade({
                       title={
                         canResolve
                           ? "Write the result to disk and stage the file"
-                          : "Choose Ours, Theirs or Both for every conflict first"
+                          : "Choose a side or edit the result for every conflict first"
                       }
                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded font-medium transition-colors bg-ctp-green text-ctp-base hover:bg-ctp-green/80 disabled:opacity-40 disabled:cursor-not-allowed"
                       aria-label="Mark file as resolved and stage it"

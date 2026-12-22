@@ -63,6 +63,11 @@ export function parseConflictMarkers(content: string): ConflictHunk[] {
   return hunks;
 }
 
+/** Whether any part of a conflict marker is left, even a broken one. */
+export function hasConflictMarkers(content: string): boolean {
+  return /^(<{7}|>{7})(\s|$)/m.test(content);
+}
+
 /** Replace each resolved conflict of `content`, leaving the others marked. */
 export function buildResolvedContent(
   content: string,
@@ -74,7 +79,11 @@ export function buildResolvedContent(
     const markers = hunk.markers ?? "";
     const at = rest.indexOf(markers);
     result += rest.slice(0, at);
-    result += hunk.resolution ? resolvedText(hunk, hunk.resolution) : markers;
+    // A manual ("custom") resolution only exists in the edited text.
+    result +=
+      hunk.resolution && hunk.resolution !== "custom"
+        ? resolvedText(hunk, hunk.resolution)
+        : markers;
     rest = rest.slice(at + markers.length);
   }
   return result + rest;

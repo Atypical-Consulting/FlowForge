@@ -6,6 +6,7 @@ import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
 import {
   buildResolvedContent,
+  hasConflictMarkers,
   parseConflictMarkers,
   resolvedText,
 } from "./lib/conflictParser";
@@ -22,6 +23,31 @@ function deriveStatus(hunks: ConflictHunk[]): FileResolutionStatus {
   if (resolved === 0) return "unresolved";
   if (resolved === hunks.length) return "resolved";
   return "partially-resolved";
+}
+
+/**
+ * Bring the hunks in line with the result text: conflicts nobody chose a side
+ * for count as resolved ("custom") once the text was merged by hand, here or
+ * in another editor.
+ */
+function syncManualResolution(
+  file: ConflictFile,
+  resultContent: string,
+): Pick<ConflictFile, "hunks" | "resultContent" | "status"> {
+  const { oursFullContent: ours, theirsFullContent: theirs } = file;
+  const wholeFile = file.hunks.some((h) => h.markers === undefined);
+  const untouched =
+    resultContent === ours ||
+    // One side deleted the file: git left the other one, undecided.
+    ((!ours || !theirs) && resultContent === file.workingContent);
+  const manual =
+    !hasConflictMarkers(resultContent) && !(wholeFile && untouched);
+  const hunks = file.hunks.map((h) =>
+    h.resolution === null || h.resolution === "custom"
+      ? { ...h, resolution: manual ? ("custom" as const) : null }
+      : h,
+  );
+  return { hunks, resultContent, status: deriveStatus(hunks) };
 }
 
 function createPlaceholder(path: string): ConflictFile {
@@ -219,6 +245,7 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     };
 
     const files = new Map(get().files);
+    Object.assign(file, syncManualResolution(file, workingContent));
     files.set(path, file);
     set({
       files,
@@ -263,9 +290,10 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
     const updatedFile: ConflictFile = {
       ...file,
-      hunks: updatedHunks,
-      resultContent: newResultContent,
-      status: deriveStatus(updatedHunks),
+      ...syncManualResolution(
+        { ...file, hunks: updatedHunks },
+        newResultContent,
+      ),
       undoStack: [...file.undoStack, undoEntry],
     };
 
@@ -302,7 +330,7 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     const file = files.get(filePath);
     if (!file) return;
 
-    files.set(filePath, { ...file, resultContent: content });
+    files.set(filePath, { ...file, ...syncManualResolution(file, content) });
     set({ files });
   },
 
@@ -318,9 +346,10 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
     files.set(filePath, {
       ...file,
-      hunks: resetHunks,
-      resultContent: file.workingContent,
-      status: "unresolved" as const,
+      ...syncManualResolution(
+        { ...file, hunks: resetHunks },
+        file.workingContent,
+      ),
       undoStack: [],
     });
     set({ files });
@@ -384,7 +413,10 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
   isFileFullyResolved: (filePath: string) => {
     const file = get().files.get(filePath);
     if (!file || !file.loaded) return false;
-    return file.hunks.every((h) => h.resolution !== null);
+    return (
+      file.hunks.every((h) => h.resolution !== null) &&
+      !hasConflictMarkers(file.resultContent)
+    );
   },
 }));
 
