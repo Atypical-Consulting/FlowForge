@@ -1,3 +1,5 @@
+import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, type Repo, test } from "./fixtures";
 
@@ -105,5 +107,35 @@ test("a resolved conflict leaves the keyboard in its view", async ({
   await expect(page.getByText("No merge conflicts detected")).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Resolve Conflicts" }),
+  ).toBeFocused();
+});
+
+test("a push is started, then cancelled, from the keyboard", async ({
+  app,
+  page,
+  repo,
+  createRepo,
+}) => {
+  const server = createRepo("server", { bare: true });
+  repo.git("remote", "add", "origin", server.path);
+  repo.git("push", "-qu", "origin", "main");
+  repo.commit("ahead");
+  const hook = join(repo.path, ".git/hooks/pre-push");
+  writeFileSync(hook, "#!/bin/sh\nexec sleep 20\n");
+  chmodSync(hook, 0o755);
+  await app.open(repo);
+  const push = page.getByRole("button", { name: "Push 1" });
+  await push.focus();
+  await page.keyboard.press("Enter");
+  const cancel = page.getByRole("button", { name: "Cancel" });
+  await expect(cancel).toBeVisible();
+  await expect(push).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Cancelled the push").first()).toBeVisible();
+  await expect(cancel).toBeHidden();
+  await expect(
+    page.getByRole("toolbar").getByRole("button", { name: "Fetch" }),
   ).toBeFocused();
 });
