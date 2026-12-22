@@ -34,31 +34,6 @@ fn find_branch_with_prefix(
     Ok(None)
 }
 
-/// Check whether merging `source` into `target` would produce conflicts, without
-/// mutating the repository (no checkout, no index changes, no commits).
-///
-/// Used to detect a doomed develop merge before performing irreversible main/tag
-/// mutations in the finish flows.
-fn merge_would_conflict(
-    repo: &git2::Repository,
-    source_branch: &str,
-    target_branch: &str,
-) -> Result<bool, GitflowError> {
-    let source = repo
-        .find_branch(source_branch, BranchType::Local)?
-        .get()
-        .peel_to_commit()?;
-    let target = repo
-        .find_branch(target_branch, BranchType::Local)?
-        .get()
-        .peel_to_commit()?;
-
-    // merge_commits performs an in-memory three-way merge and returns the
-    // resulting index without touching the working tree or HEAD.
-    let merged_index = repo.merge_commits(&target, &source, None)?;
-    Ok(merged_index.has_conflicts())
-}
-
 /// Refuse to finish when the tag cannot be created, before anything is merged.
 fn ensure_tag_is_free(repo: &git2::Repository, tag_name: &str) -> Result<(), GitflowError> {
     match repo.find_reference(&format!("refs/tags/{tag_name}")) {
@@ -115,10 +90,6 @@ fn finish_into_main_and_develop(
     let (main, develop) = (&config.main_branch, &config.develop_branch);
     ensure_tag_is_free(repo, tag_name)?;
     restore_on_error(repo, branch, &[main, develop], || {
-        // Find a doomed merge before moving anything.
-        if merge_would_conflict(repo, branch, develop)? {
-            return Err(GitflowError::MergeConflict);
-        }
         let message = |target: &str| format!("Merge branch '{branch}' into {target}");
         merge_no_ff(repo, branch, main, &message(main))?;
 
@@ -570,56 +541,33 @@ mod tests {
         assert_eq!(resolve_main_branch(&repo), "master");
     }
 
+    /// A release that conflicts with develop leaves everything as it was. Whether
+    /// it does is for git to say, whose merge drivers can settle the conflict.
     #[test]
-    fn merge_would_conflict_detects_conflict() {
+    fn a_release_is_finished_with_the_merge_drivers_of_the_repository() {
+        use crate::gitflow::test_support::git;
         let (_dir, repo) = init_repo();
-        // Create develop from main.
-        let head = repo.head().unwrap().peel_to_commit().unwrap();
-        repo.branch("develop", &head, false).unwrap();
-
-        // Diverge develop: edit shared.txt one way.
+        commit_file(&repo, "shared.txt", "base\n", "base");
+        create_and_checkout(&repo, "develop");
+        create_and_checkout(&repo, "release/1.0.0");
+        commit_file(&repo, "shared.txt", "release\n", "release edit");
         checkout(&repo, "develop");
-        commit_file(&repo, "shared.txt", "from develop\n", "develop edit");
+        commit_file(&repo, "shared.txt", "develop\n", "develop edit");
+        checkout(&repo, "release/1.0.0");
+        let config = effective_config(&repo);
+        let finish = || finish_into_main_and_develop(&repo, "release/1.0.0", &config, "v1.0.0", "v1.0.0");
+        let refs = || git(&repo, &["for-each-ref"]);
 
-        // Diverge main into a feature branch: edit shared.txt the other way.
-        checkout(&repo, "main");
-        repo.branch("feature/x", &repo.head().unwrap().peel_to_commit().unwrap(), false)
-            .unwrap();
-        checkout(&repo, "feature/x");
-        commit_file(&repo, "shared.txt", "from feature\n", "feature edit");
+        let before = refs();
+        let err = finish().unwrap_err();
+        assert!(matches!(err, GitflowError::MergeConflict), "got {err:?}");
+        assert_eq!((refs(), current_branch(&repo)), (before, "release/1.0.0".to_string()));
 
-        // Merging feature into develop must conflict, and the check must NOT
-        // mutate the repo (we should still be on feature/x with a clean tree).
-        let conflict = merge_would_conflict(&repo, "feature/x", "develop").unwrap();
-        assert!(conflict, "expected conflicting merge to be detected");
-        assert_eq!(
-            repo.head().unwrap().shorthand().unwrap(),
-            "feature/x",
-            "dry-run merge must not move HEAD"
-        );
-        assert!(
-            !repo.index().unwrap().has_conflicts(),
-            "dry-run merge must not leave the on-disk index in a conflicted state"
-        );
-    }
-
-    #[test]
-    fn merge_would_conflict_clean_merge_returns_false() {
-        let (_dir, repo) = init_repo();
-        let head = repo.head().unwrap().peel_to_commit().unwrap();
-        repo.branch("develop", &head, false).unwrap();
-
-        // Feature edits a different file than develop -> no conflict.
-        checkout(&repo, "develop");
-        commit_file(&repo, "dev_only.txt", "dev\n", "develop edit");
-
-        checkout(&repo, "main");
-        repo.branch("feature/y", &repo.head().unwrap().peel_to_commit().unwrap(), false)
-            .unwrap();
-        checkout(&repo, "feature/y");
-        commit_file(&repo, "feat_only.txt", "feat\n", "feature edit");
-
-        assert!(!merge_would_conflict(&repo, "feature/y", "develop").unwrap());
+        git(&repo, &["config", "merge.keep.driver", "true"]);
+        std::fs::create_dir_all(repo.path().join("info")).unwrap();
+        std::fs::write(repo.path().join("info/attributes"), "shared.txt merge=keep\n").unwrap();
+        finish().unwrap();
+        assert_eq!(read_file(&repo, "shared.txt"), "develop\n");
     }
 
     // ------------------------------------------------------------------
