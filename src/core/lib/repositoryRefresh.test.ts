@@ -100,6 +100,18 @@ it("refreshes open commit searches when HEAD or a ref moves", () => {
   ).toBe(true);
 });
 
+it.each(["repoFile", "repoFiles", "fileDiff", "fileDiffHunks"])(
+  "reads an open %s again when the repository changes",
+  (key) => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData([key, "README.md"], "old");
+    invalidateRepositoryQueries(queryClient);
+    expect(queryClient.getQueryState([key, "README.md"])?.isInvalidated).toBe(
+      true,
+    );
+  },
+);
+
 it("refreshes the dirty flag of the header after a working-tree change", async () => {
   useGitOpsStore.setState({ repoStatus: createRepoStatus({ isDirty: false }) });
   mockCommands.getRepositoryStatus.mockResolvedValue(
