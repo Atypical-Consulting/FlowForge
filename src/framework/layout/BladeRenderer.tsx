@@ -29,7 +29,7 @@ export function BladeRenderer({
     // replaces it as soon as a workflow is registered, so this should only be
     // visible transiently — never render it as a blank panel.
     return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
+      <div className="flex-1 h-full flex flex-col items-center justify-center gap-4 p-8">
         <Puzzle className="w-10 h-10 text-ctp-overlay0 opacity-50" />
         <p className="text-sm text-ctp-subtext0 text-center">
           No workflow is available yet. Waiting for a workflow to be registered…
@@ -38,7 +38,7 @@ export function BladeRenderer({
     );
   if (!reg)
     return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
+      <div className="flex-1 h-full flex flex-col items-center justify-center gap-4 p-8">
         <Puzzle className="w-10 h-10 text-ctp-overlay0 opacity-50" />
         <p className="text-sm text-ctp-subtext0 text-center">
           This content requires an extension that is currently disabled.
