@@ -58,7 +58,7 @@
 }
 
 .VPNavBarTitle .title {
-  font-size: 1.3rem;
+  font-size: 1.2rem;
   font-weight: 800;
 }
 
@@ -73,6 +73,7 @@
 .home-page {
   --vp-c-bg: var(--desk);
   --vp-nav-bg-color: var(--desk);
+  --vp-nav-screen-bg-color: var(--desk);
   --vp-c-text-1: var(--case-deep);
   --vp-c-text-2: var(--case-deep);
   --vp-c-brand-1: var(--case);
@@ -86,15 +87,17 @@
 
 /* The page has its own colours: the switch would change nothing there. */
 .home-page .VPNavBarAppearance,
-.home-page .VPNavBarExtra,
+.home-page .VPNavBarExtra .group:has(.appearance),
 .home-page .VPNavBar .divider,
 .home-page .VPNavScreenAppearance {
   display: none;
 }
 
-.home-page .VPNavBarMenuLink {
-  font-size: 1.0625rem;
-  font-weight: 600;
+@media (min-width: 960px) {
+  .home-page .VPNavBarMenuLink {
+    font-weight: 600;
+    font-size: 1.0625rem;
+  }
 }
 
 .home-page .VPFooter {
