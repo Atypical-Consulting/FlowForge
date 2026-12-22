@@ -29,13 +29,23 @@ vi.mock(
 
 import { useConfirmStore } from "@/framework/stores/confirm";
 import { useGitOpsStore } from "../../../stores/domain/git-ops";
-import { createRepoStatus } from "../../../test-utils/mocks/tauri-commands";
+import {
+  createBranchInfo,
+  createRepoStatus,
+} from "../../../test-utils/mocks/tauri-commands";
 import { CommitForm } from "../CommitForm";
 
 const box = () => screen.getByPlaceholderText("Commit message...");
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const amendBox = () =>
   screen.getByRole("checkbox", { name: "Amend last commit" });
+
+const renderForm = () =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CommitForm />
+    </QueryClientProvider>,
+  );
 
 /** What the user typed is only ever cleared by the commit that used it. */
 describe("CommitForm message", () => {
@@ -50,11 +60,8 @@ describe("CommitForm message", () => {
       data: { fullMessage: "last commit" },
     });
     useGitOpsStore.setState({ repoStatus: createRepoStatus() });
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CommitForm />
-      </QueryClientProvider>,
-    );
+    renderForm();
+    type("");
   });
 
   it("keeps text typed while the commit was still running", async () => {
@@ -132,5 +139,21 @@ describe("CommitForm message", () => {
     );
     expect(amendBox()).not.toBeChecked();
     expect(box()).toHaveValue("my draft");
+  });
+  it("leaves amend when a commit arrives from outside", async () => {
+    const headAt = (lastCommitOid: string) =>
+      act(() =>
+        useGitOpsStore.setState({
+          branchList: [createBranchInfo({ isHead: true, lastCommitOid })],
+        }),
+      );
+    headAt("aaa");
+    fireEvent.click(amendBox());
+    await waitFor(() => expect(box()).toHaveValue("last commit"));
+    expect(amendBox()).toBeChecked();
+
+    headAt("bbb"); // `git commit` in a terminal
+    expect(amendBox()).not.toBeChecked();
+    expect(box()).toHaveValue("");
   });
 });

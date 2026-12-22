@@ -102,9 +102,14 @@ export function CommitForm() {
       hasContent: message.trim().length > 0,
     });
 
-  // On another branch "the last commit" is not the one that was loaded.
+  // Once HEAD moved, by a checkout here or a commit in a terminal, "the last
+  // commit" is not the one that was loaded.
+  const headOid = useGitOpsStore(
+    (s) => s.branchList.find((b) => b.isHead)?.lastCommitOid,
+  );
   const headKey =
-    repoStatus && `${repoStatus.repoPath}\n${repoStatus.branchName}`;
+    repoStatus &&
+    `${repoStatus.repoPath}\n${repoStatus.branchName}\n${headOid}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: headKey is the trigger
   useEffect(() => {
     if (amendPrefill.amend) toggleAmend(false);
