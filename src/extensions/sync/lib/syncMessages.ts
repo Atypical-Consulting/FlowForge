@@ -83,6 +83,9 @@ export function formatFetchSuccess(result: SyncResult): string {
   if (result.upToDate) {
     return `Fetched ${remote} — already up to date`;
   }
+  if (!result.commitsTransferred && !result.updatedRefs) {
+    return `Fetched ${remote}: tags updated or stale branches removed`;
+  }
   return `Fetched ${remote}: ${plural(result.commitsTransferred, "new commit")}, ${plural(result.updatedRefs, "updated branch", "updated branches")}`;
 }
 

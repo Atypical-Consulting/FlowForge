@@ -119,6 +119,12 @@ describe("formatFetchSuccess", () => {
     );
   });
 
+  it("does not count zero commits when only tags or stale branches changed", () => {
+    expect(formatFetchSuccess(result({ branch: null }))).toBe(
+      "Fetched origin: tags updated or stale branches removed",
+    );
+  });
+
   it("uses the remote the backend actually fetched", () => {
     expect(
       formatFetchSuccess(result({ remote: "upstream", upToDate: true })),
