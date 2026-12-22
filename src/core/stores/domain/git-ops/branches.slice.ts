@@ -19,6 +19,8 @@ export interface BranchSlice {
    * compare (no commit, detached HEAD, no remote).
    */
   branchSync: AheadBehind | null;
+  /** The same for every local branch, by name. */
+  branchSyncs: Partial<Record<string, AheadBehind>>;
   /** The running push, pull or fetch, if any. Set by `runSync` only. */
   syncOperation: SyncOperation | null;
   /**
@@ -35,7 +37,7 @@ export interface BranchSlice {
    */
   branchMutationError: string | null;
 
-  /** Loads `branchSync` too. */
+  /** Loads `branchSync` and `branchSyncs` too. */
   loadBranches: () => Promise<void>;
   loadAllBranches: (includeRemote: boolean) => Promise<void>;
   /** Reload both branch lists (sidebar + header/count) after a mutation. */
@@ -90,6 +92,7 @@ export const createBranchSlice: StateCreator<
     branchAllList: [],
     branchIsLoading: false,
     branchSync: null,
+    branchSyncs: {},
     syncOperation: null,
     branchError: null,
     branchMutationError: null,
@@ -109,13 +112,31 @@ export const createBranchSlice: StateCreator<
           undefined,
           "gitOps:branch/loadOk",
         );
+        // The current branch first: the header waits for it.
         const head = result.data.find((b) => b.isHead)?.name;
-        const branchSync = head ? await readBranchSync(head) : null;
-        const isStillHead =
-          get().branchList.find((b) => b.isHead)?.name === head;
-        if (isSameRepository() && isStillHead) {
-          set({ branchSync }, undefined, "gitOps:branch/sync");
-        }
+        const headSync = head ? await readSyncs([head]) : {};
+        const branchSync = head
+          ? await unlessNoRemote(headSync[head] ?? null)
+          : null;
+        if (!isSameRepository()) return;
+        set(
+          (s) => ({
+            branchSync,
+            branchSyncs: { ...s.branchSyncs, ...headSync },
+          }),
+          undefined,
+          "gitOps:branch/sync",
+        );
+        const others = result.data
+          .map((b) => b.name)
+          .filter((name) => name !== head);
+        const otherSyncs = others.length > 0 ? await readSyncs(others) : {};
+        if (!isSameRepository()) return;
+        set(
+          { branchSyncs: { ...headSync, ...otherSyncs } },
+          undefined,
+          "gitOps:branch/syncs",
+        );
       } else {
         set({
           branchError: getErrorMessage(result.error),
@@ -226,12 +247,18 @@ export const createBranchSlice: StateCreator<
   };
 };
 
-async function readBranchSync(branch: string): Promise<AheadBehind | null> {
-  const sync = await commands.getBranchAheadBehind(branch);
-  if (sync.status === "error") return null;
-  if (sync.data.upstream) return sync.data;
+async function readSyncs(names: string[]): Promise<BranchSlice["branchSyncs"]> {
+  const result = await commands.getBranchesAheadBehind(names);
+  return result.status === "ok" ? result.data : {};
+}
+
+/** Without an upstream and without a remote, there is nowhere to publish to. */
+async function unlessNoRemote(
+  sync: AheadBehind | null,
+): Promise<AheadBehind | null> {
+  if (!sync || sync.upstream) return sync;
   const remotes = await commands.getRemotes();
-  return remotes.status === "ok" && remotes.data.length > 0 ? sync.data : null;
+  return remotes.status === "ok" && remotes.data.length > 0 ? sync : null;
 }
 
 /**

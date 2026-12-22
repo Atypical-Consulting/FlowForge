@@ -1,9 +1,7 @@
 import { Check, GitBranch, GitMerge, Loader2, Pin, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useContextMenuRegistry } from "@/framework/extension-system/contextMenuRegistry";
 import { cn } from "@/framework/lib/utils";
-import type { AheadBehind } from "../../../bindings";
-import { commands } from "../../../bindings";
 import type {
   EnrichedBranch,
   GitflowBranchType,
@@ -24,22 +22,9 @@ const TYPE_ICON_COLORS: Record<GitflowBranchType, string> = {
 };
 
 function AheadBehindBadge({ branch }: { branch: EnrichedBranch }) {
-  const [counts, setCounts] = useState<AheadBehind | null>(null);
-
-  // `branch` is a new object after every reload of the branch lists (commit,
-  // push, fetch, pull, outside ref change), which is when counts can change.
-  useEffect(() => {
-    if (branch.isRemote) return;
-    let cancelled = false;
-    commands.getBranchAheadBehind(branch.name).then((result) => {
-      if (!cancelled && result.status === "ok") {
-        setCounts(result.data);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [branch]);
+  const counts = useGitOpsStore((s) =>
+    branch.isRemote ? undefined : s.branchSyncs[branch.name],
+  );
 
   if (!counts || (counts.ahead === 0 && counts.behind === 0)) return null;
 

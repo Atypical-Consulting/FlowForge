@@ -343,7 +343,7 @@ const table: Record<string, Row> = {
       await app.page.getByTitle("Delete branch").click();
     },
   },
-  get_branch_ahead_behind: { quiet: "the row shows no counts" },
+  get_branches_ahead_behind: { quiet: "the row shows no counts" },
   merge_branch: {
     setup: side,
     act: async (app) => {

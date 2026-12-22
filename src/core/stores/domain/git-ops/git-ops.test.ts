@@ -11,10 +11,7 @@ import { useGitOpsStore } from "./index";
 const mockCommands = vi.hoisted(() => ({
   listBranches: vi.fn(),
   getRemotes: vi.fn(),
-  getBranchAheadBehind: vi.fn(async () => ({
-    status: "ok",
-    data: { ahead: 0, behind: 0, upstream: "origin/main" },
-  })),
+  getBranchesAheadBehind: vi.fn(async () => ({ status: "ok", data: {} })),
   listAllBranches: vi.fn(),
   createBranch: vi.fn(),
   checkoutBranch: vi.fn(),
@@ -135,8 +132,8 @@ describe("useGitOpsStore", () => {
         mockCommands.listBranches.mockResolvedValueOnce(
           ok([createBranchInfo()]),
         );
-        mockCommands.getBranchAheadBehind.mockResolvedValueOnce(
-          ok(sync) as never,
+        mockCommands.getBranchesAheadBehind.mockResolvedValueOnce(
+          ok({ main: sync }) as never,
         );
         mockCommands.getRemotes.mockResolvedValue(ok(remotes));
 

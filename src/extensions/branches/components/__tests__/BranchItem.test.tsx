@@ -6,11 +6,7 @@ import { createBranchInfo } from "../../../../core/test-utils/mocks/tauri-comman
 import { BranchItem } from "../BranchItem";
 
 vi.mock("../../../../bindings", () => ({
-  commands: {
-    getBranchAheadBehind: vi
-      .fn()
-      .mockResolvedValue({ status: "ok", data: { ahead: 0, behind: 0 } }),
-  },
+  commands: {},
 }));
 
 vi.mock("@/core/services/gitHookBus", () => ({

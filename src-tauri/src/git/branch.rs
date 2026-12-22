@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -813,14 +813,15 @@ pub async fn batch_delete_branches(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
-/// Get ahead/behind counts for a local branch relative to its upstream.
+/// Ahead/behind counts of local branches against their upstreams, by name.
 ///
-/// Returns 0/0 and no `upstream` when the branch has no upstream tracking branch.
+/// 0/0 and no `upstream` for a branch that has none; a branch that cannot be
+/// read is left out.
 #[tauri::command]
-pub async fn get_branch_ahead_behind(
-    branch_name: String,
+pub async fn get_branches_ahead_behind(
+    branch_names: Vec<String>,
     state: State<'_, RepositoryState>,
-) -> Result<AheadBehind, GitError> {
+) -> Result<HashMap<String, AheadBehind>, GitError> {
     let repo_path = state
         .get_path()
         .await
@@ -828,45 +829,36 @@ pub async fn get_branch_ahead_behind(
 
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
-
-        let local_branch = repo
-            .find_branch(&branch_name, git2::BranchType::Local)
-            .map_err(|_| GitError::BranchNotFound(branch_name.clone()))?;
-
-        let local_oid = local_branch
-            .get()
-            .peel_to_commit()
-            .map(|c| c.id())
-            .map_err(|e| GitError::OperationFailed(e.message().to_string()))?;
-
-        // Try to get the upstream; if none exists, return 0/0
-        let upstream = match local_branch.upstream() {
-            Ok(up) => up,
-            Err(_) => {
-                return Ok(AheadBehind {
-                    ahead: 0,
-                    behind: 0,
-                    upstream: None,
-                })
-            }
-        };
-
-        let upstream_oid = upstream
-            .get()
-            .peel_to_commit()
-            .map(|c| c.id())
-            .map_err(|e| GitError::OperationFailed(e.message().to_string()))?;
-
-        let (ahead, behind) = repo.graph_ahead_behind(local_oid, upstream_oid)?;
-
-        Ok(AheadBehind {
-            ahead: ahead as u32,
-            behind: behind as u32,
-            upstream: upstream.name().ok().flatten().map(str::to_string),
-        })
+        Ok(branch_names
+            .into_iter()
+            .filter_map(|name| Some((name.clone(), ahead_behind(&repo, &name).ok()?)))
+            .collect())
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+fn ahead_behind(repo: &git2::Repository, name: &str) -> Result<AheadBehind, git2::Error> {
+    let branch = repo.find_branch(name, git2::BranchType::Local)?;
+    let Ok(upstream) = branch.upstream() else {
+        return Ok(AheadBehind {
+            ahead: 0,
+            behind: 0,
+            upstream: None,
+        });
+    };
+    let local = branch.get().peel_to_commit()?.id();
+    let remote = upstream.get().peel_to_commit()?.id();
+    let (ahead, behind) = if local == remote {
+        (0, 0)
+    } else {
+        repo.graph_ahead_behind(local, remote)?
+    };
+    Ok(AheadBehind {
+        ahead: ahead as u32,
+        behind: behind as u32,
+        upstream: upstream.name()?.map(str::to_string),
+    })
 }
 
 #[cfg(test)]
@@ -900,6 +892,22 @@ mod tests {
             .iter()
             .map(|s| (s.path().unwrap().to_string(), s.status()))
             .collect()
+    }
+
+    #[test]
+    fn counts_the_commits_of_a_branch_against_its_upstream() {
+        let (_dir, repo) = two_branch_repo();
+        let follow = |name, upstream| {
+            let mut branch = repo.find_branch(name, git2::BranchType::Local).unwrap();
+            branch.set_upstream(Some(upstream)).unwrap();
+        };
+        let count = |name| ahead_behind(&repo, name).map(|c| (c.ahead, c.behind, c.upstream));
+        assert_eq!(count("feature").unwrap(), (0, 0, None));
+        follow("feature", "main");
+        assert_eq!(count("feature").unwrap(), (2, 0, Some("main".into())));
+        follow("main", "feature");
+        assert_eq!(count("main").unwrap(), (0, 2, Some("feature".into())));
+        assert!(count("gone").is_err());
     }
 
     #[test]
