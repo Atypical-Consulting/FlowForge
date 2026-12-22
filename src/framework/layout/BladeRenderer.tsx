@@ -82,7 +82,7 @@ export function BladeRenderer({
       // workflow would stay on screen in the next.
       key={`${blade.id}:${blade.type}`}
       bladeTitle={title}
-      onBack={goBack}
+      onBack={blade.id === "root" ? undefined : goBack}
     >
       {content}
     </BladeErrorBoundary>
