@@ -128,3 +128,38 @@ test("a blade expands to the whole width, and its parent keeps its own", async (
   await list.getByText("second commit").first().click();
   await expect.poll(width).toBe(before - 32);
 });
+
+test("Alt and the arrows move the caret while typing, not the blades", async ({
+  app,
+  repo,
+  page,
+}) => {
+  repo.write("README.md", "# Changed\n");
+  repo.write("b.txt", "b\n");
+  await app.open(repo);
+  for (const field of [
+    page.getByLabel("Commit message"),
+    page.getByPlaceholder("Filter files..."),
+  ]) {
+    await field.fill(".");
+    for (const key of ["Left", "Right", "Up", "Down"]) {
+      await page.keyboard.press(`Alt+Arrow${key}`);
+      await expect(field).toBeFocused();
+    }
+    await expect(field).toHaveValue(".");
+    // The selected file stays too.
+    await expect(page.getByText("1 / 2")).toBeVisible();
+  }
+});
+
+test("a tool opened twice is there once", async ({ app, repo, page }) => {
+  await app.open(repo);
+  const settings = blade(page, "Settings");
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press(`${mod()}+,`);
+    await expect(settings).toHaveCount(1);
+  }
+  await page.getByRole("button", { name: "Close blade" }).click();
+  await expect(settings).toHaveCount(0);
+  await expect(blade(page, "Changes")).toBeVisible();
+});

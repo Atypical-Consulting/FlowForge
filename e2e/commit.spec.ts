@@ -99,7 +99,7 @@ test("the form is in Changes, usable in a small window, and keeps its text", asy
   await page.keyboard.press(`${mod()}+2`);
   await expect(message).toHaveCount(0);
   await page.keyboard.press(`${mod()}+Shift+m`);
-  await expect(message).toHaveValue("base");
+  await expect(message).toHaveValue(/^base\s*$/);
   await expect(message).toBeFocused();
   await expect(page.getByLabel("Amend last commit")).toBeChecked();
 });

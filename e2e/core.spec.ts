@@ -145,6 +145,7 @@ test("the header menu keeps the unfinished message when leaving is refused", asy
   await expect(page.getByPlaceholder(/description/i).first()).toHaveValue(
     "add a thing",
   );
+  await expect(page.getByPlaceholder(/description/i).first()).toBeFocused();
 });
 
 test("a failed 'Stash and Switch' says why and where the changes are", async ({
