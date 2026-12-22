@@ -46,7 +46,7 @@ export const createGitflowSlice: StateCreator<
       undefined,
       "gitOps:gitflow/refresh",
     );
-    const isSameRepository = trackRepository(get);
+    const isSameRepository = trackRepository(get, "gitflow");
     const result = await commands.getGitflowStatus();
     if (!isSameRepository()) return;
     if (result.status === "ok") {

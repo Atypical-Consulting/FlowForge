@@ -80,7 +80,7 @@ export const createBranchSlice: StateCreator<
         undefined,
         "gitOps:branch/load",
       );
-      const isSameRepository = trackRepository(get);
+      const isSameRepository = trackRepository(get, "branches");
       const result = await commands.listBranches();
       if (!isSameRepository()) return;
       if (result.status === "ok") {
@@ -103,7 +103,7 @@ export const createBranchSlice: StateCreator<
         undefined,
         "gitOps:branch/loadAll",
       );
-      const isSameRepository = trackRepository(get);
+      const isSameRepository = trackRepository(get, "allBranches");
       const result = await commands.listAllBranches(includeRemote);
       if (!isSameRepository()) return;
       if (result.status === "ok") {

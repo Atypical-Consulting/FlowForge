@@ -8,6 +8,7 @@ import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import { queryClient } from "../../../lib/queryClient";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface RepositorySlice {
@@ -145,9 +146,10 @@ export const createRepositorySlice: StateCreator<
     const { repoStatus } = get();
     if (!repoStatus) return;
 
+    const isCurrent = trackRepository(get, "status");
     try {
       const result = await commands.getRepositoryStatus();
-      if (get().repoStatus?.repoPath !== repoStatus.repoPath) return;
+      if (!isCurrent()) return;
       // Refreshed on every file change: keep the object when nothing moved, so
       // its many subscribers do not re-run for nothing.
       if (

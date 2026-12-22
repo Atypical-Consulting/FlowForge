@@ -49,7 +49,7 @@ export const createWorktreeSlice: StateCreator<
       undefined,
       "gitOps:worktree/load",
     );
-    const isSameRepository = trackRepository(get);
+    const isSameRepository = trackRepository(get, "worktrees");
     const result = await commands.listWorktrees();
     if (!isSameRepository()) return;
     if (result.status === "ok") {

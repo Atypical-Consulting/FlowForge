@@ -28,7 +28,7 @@ export const createTagSlice: StateCreator<
 
   loadTags: async () => {
     set({ tagIsLoading: true, tagError: null }, undefined, "gitOps:tag/load");
-    const isSameRepository = trackRepository(get);
+    const isSameRepository = trackRepository(get, "tags");
     const result = await commands.listTags();
     if (!isSameRepository()) return;
     if (result.status === "ok") {

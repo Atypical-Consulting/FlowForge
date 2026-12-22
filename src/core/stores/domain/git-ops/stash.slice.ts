@@ -52,7 +52,7 @@ export const createStashSlice: StateCreator<
         undefined,
         "gitOps:stash/load",
       );
-      const isSameRepository = trackRepository(get);
+      const isSameRepository = trackRepository(get, "stashes");
       const result = await commands.listStashes();
       if (!isSameRepository()) return;
       if (result.status === "ok") {

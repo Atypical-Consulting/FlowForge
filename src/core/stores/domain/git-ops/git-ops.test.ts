@@ -612,6 +612,34 @@ describe("useGitOpsStore", () => {
     });
   });
 
+  it.each([
+    ["loadBranches", "listBranches", "branchList"],
+    ["loadTags", "listTags", "tagList"],
+    ["loadStashes", "listStashes", "stashList"],
+    ["loadWorktrees", "listWorktrees", "worktreeList"],
+    ["refreshGitflow", "getGitflowStatus", "gitflowStatus"],
+    ["loadUndoInfo", "getUndoInfo", "undoInfo"],
+    ["refreshRepoStatus", "getRepositoryStatus", "repoStatus"],
+  ] as const)(
+    "%s keeps the newest reply, whatever the order",
+    async (load, command, field) => {
+      const older = { repoPath: "/a", age: "older" };
+      const newer = { repoPath: "/a", age: "newer" };
+      useGitOpsStore.setState({ repoStatus: { repoPath: "/a" } as never });
+      let answerFirst = (_: unknown) => {};
+      mockCommands[command]
+        .mockReturnValueOnce(new Promise((r) => (answerFirst = r)))
+        .mockResolvedValueOnce(ok(newer));
+
+      const first = useGitOpsStore.getState()[load]();
+      await useGitOpsStore.getState()[load]();
+      answerFirst(ok(older));
+      await first;
+
+      expect(useGitOpsStore.getState()[field]).toEqual(newer);
+    },
+  );
+
   describe("Undo slice", () => {
     it("says why an undo failed", async () => {
       useGitOpsStore.setState({
