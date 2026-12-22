@@ -4,6 +4,7 @@ use std::path::Path;
 use tauri::State;
 
 use crate::git::branch::{ensure_merged, head_commit};
+use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -242,9 +243,14 @@ pub fn create_worktree_internal(
         .find_branch(&branch_name, git2::BranchType::Local)
         .map_err(|_| GitError::BranchNotFound(branch_name.clone()))?;
 
-    let mut add_opts = git2::WorktreeAddOptions::new();
-    add_opts.reference(Some(branch.get()));
-    match repo.worktree(&name, path, Some(&add_opts)) {
+    let added = if git_available() {
+        add_with_git(&repo, &name, path, &branch_name)
+    } else {
+        let mut add_opts = git2::WorktreeAddOptions::new();
+        add_opts.reference(Some(branch.get()));
+        repo.worktree(&name, path, Some(&add_opts)).map_err(GitError::from)
+    };
+    match added {
         Ok(worktree) => get_worktree_info(&repo, &worktree),
         Err(e) => {
             // Leave nothing half-created: a stray entry in `.git/worktrees`
@@ -254,9 +260,33 @@ pub fn create_worktree_internal(
             if new_branch_tip.is_some() {
                 let _ = branch.delete();
             }
-            Err(e.into())
+            Err(e)
         }
     }
+}
+
+/// `git worktree add`, under the name that was asked for: git takes the name of
+/// the folder.
+fn add_with_git(
+    repo: &git2::Repository,
+    name: &str,
+    path: &Path,
+    branch: &str,
+) -> Result<git2::Worktree, GitError> {
+    let path_arg = path.to_string_lossy();
+    run_git(repo, &["worktree", "add", "--quiet", "--", &path_arg, branch], &[], &[])
+        .map_err(GitError::OperationFailed)?;
+    let io_error = |e: std::io::Error| GitError::OperationFailed(e.to_string());
+    let link = path.join(".git");
+    let text = std::fs::read_to_string(&link).map_err(io_error)?;
+    let entry = Path::new(text.trim_start_matches("gitdir:").trim());
+    let renamed = entry.with_file_name(name);
+    if entry != renamed {
+        // The link is relative to the worktree with `worktree.useRelativePaths`.
+        std::fs::rename(path.join(entry), path.join(&renamed)).map_err(io_error)?;
+        std::fs::write(&link, format!("gitdir: {}\n", renamed.display())).map_err(io_error)?;
+    }
+    Ok(repo.find_worktree(name)?)
 }
 
 /// Remove entries of `.git/worktrees` without a `gitdir` file, as `git worktree
@@ -391,7 +421,9 @@ pub async fn delete_worktree(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitflow::test_support::{commit_file, init_repo, write_file};
+    use crate::gitflow::test_support::{
+        commit_file, commit_filter, git, init_repo, read_file, write_file,
+    };
 
     fn options(path: &Path, branch: Option<&str>, create_branch: bool) -> CreateWorktreeOptions {
         CreateWorktreeOptions {
@@ -550,5 +582,25 @@ mod tests {
         delete_worktree_internal(&path, "wt", true, false).unwrap_err();
 
         assert!(path.exists());
+    }
+
+    #[test]
+    fn a_new_worktree_goes_through_the_filters_of_the_repository() {
+        let (dir, repo) = init_repo();
+        commit_filter(&repo);
+        commit_file(&repo, "a.up", "text\n", "add a");
+        let other = tempfile::TempDir::new().unwrap();
+        // Not the name of the folder, which is what git goes by.
+        let path = other.path().join("folder");
+
+        let created = create_worktree_internal(dir.path(), options(&path, None, false)).unwrap();
+
+        assert_eq!((created.name.as_str(), created.status), ("wt", WorktreeStatus::Clean));
+        let wt = git2::Repository::open(&path).unwrap();
+        assert_eq!(read_file(&wt, "a.up"), "TEXT\n");
+        assert_eq!(git(&wt, &["status", "--short"]), "");
+        assert!(git(&repo, &["worktree", "list", "--porcelain"]).contains("folder"));
+        delete_worktree_internal(dir.path(), "wt", false, true).unwrap();
+        assert!(!path.exists());
     }
 }
