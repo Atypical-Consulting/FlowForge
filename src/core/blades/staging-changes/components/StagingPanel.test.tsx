@@ -145,4 +145,20 @@ describe("StagingPanel lists", () => {
     expect(screen.getByText("src/removed.ts")).toBeInTheDocument();
     expect(screen.queryByText("src/index.ts")).not.toBeInTheDocument();
   });
+
+  it("forgets ticked files that left the list", async () => {
+    show(status);
+    renderPanel("flat");
+    fireEvent.click(await screen.findByLabelText("Select src/index.ts"));
+    fireEvent.click(screen.getByLabelText("Select src/removed.ts"));
+    show(createStagingStatus({ unstaged: [deletedFile, renamedFile] }));
+    await refresh();
+
+    fireEvent.click(await screen.findByText("Stage Selected (1)"));
+    await waitFor(() =>
+      expect(mockCommands.stageFiles).toHaveBeenLastCalledWith([
+        "src/removed.ts",
+      ]),
+    );
+  });
 });
