@@ -271,3 +271,31 @@ test("asks before the README typed for a new repository is lost", async ({
   await expect.poll(() => existsSync(join(dir, "README.md"))).toBe(true);
   expect(readFileSync(join(dir, "README.md"), "utf8")).toContain("long story");
 });
+
+test("a clone that is tried again does not still say it failed", async ({
+  app,
+  page,
+  createRepo,
+  tmp,
+}) => {
+  const origin = createRepo("origin");
+  origin.commit("first", { "a.txt": "a\n" });
+  const target = join(tmp, "clones");
+  mkdirSync(target);
+  await app.launch();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Clone Repository" })
+    .click();
+  const url = page.getByLabel("Repository URL");
+  await url.fill(join(tmp, "nowhere"));
+  app.dialogAnswers.push(target);
+  await page.getByRole("button", { name: "Choose folder" }).click();
+  const clone = page.getByRole("button", { name: "Clone", exact: true });
+  await clone.click();
+  await expect(page.getByText(/^Clone failed/)).toBeVisible();
+  await url.fill(origin.path);
+  await clone.click();
+  await expect(page.getByLabel("Repository: origin")).toBeVisible();
+  await expect(page.getByText(/^Clone failed/)).toHaveCount(0);
+});
