@@ -172,4 +172,17 @@ describe("StagingPanel lists", () => {
     await refresh();
     expect(await screen.findByText("src/index.ts")).toBeInTheDocument();
   });
+
+  it("shows a file replaced by a folder of the same name", async () => {
+    show(
+      createStagingStatus({
+        staged: [
+          createFileChange({ path: "docs", status: "deleted" }),
+          createFileChange({ path: "docs/intro.md", status: "added" }),
+        ],
+      }),
+    );
+    renderPanel("tree");
+    expect(await screen.findByText("intro.md")).toBeInTheDocument();
+  });
 });

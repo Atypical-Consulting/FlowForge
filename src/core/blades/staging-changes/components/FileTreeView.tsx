@@ -61,8 +61,11 @@ export function FileTreeView({
         const isLast = i === parts.length - 1;
         const fullPath = parts.slice(0, i + 1).join("/");
 
-        if (!current.children.has(part)) {
-          current.children.set(part, {
+        // A file and the folder that replaces it can share a name.
+        const key = isLast ? part : `${part}/`;
+
+        if (!current.children.has(key)) {
+          current.children.set(key, {
             name: part,
             path: fullPath,
             isDirectory: !isLast,
@@ -70,7 +73,7 @@ export function FileTreeView({
             file: isLast ? file : undefined,
           });
         }
-        const next = current.children.get(part);
+        const next = current.children.get(key);
         if (next) current = next;
       }
     }
@@ -88,9 +91,9 @@ export function FileTreeView({
 
   return (
     <div className="pl-1">
-      {Array.from(tree.children.values()).map((node) => (
+      {Array.from(tree.children, ([key, node]) => (
         <TreeNode
-          key={node.path}
+          key={key}
           node={node}
           section={section}
           depth={0}
@@ -156,7 +159,7 @@ function TreeNode({
     );
   }
 
-  const childNodes = Array.from(node.children.values());
+  const childNodes = Array.from(node.children);
 
   const handleStageFolder = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -233,10 +236,10 @@ function TreeNode({
       {/* Children with indent guide */}
       {expanded && childNodes.length > 0 && (
         <div style={{ marginLeft: `${GUIDE_INDENT}px` }}>
-          {childNodes.map((child, index) => {
+          {childNodes.map(([key, child], index) => {
             const isLastChild = index === childNodes.length - 1;
             return (
-              <ConnectorRow key={child.path} isLast={isLastChild}>
+              <ConnectorRow key={key} isLast={isLastChild}>
                 {child.isDirectory ? (
                   <TreeNode
                     node={child}
