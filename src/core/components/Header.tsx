@@ -55,7 +55,7 @@ export function Header() {
   const handleRepoSwitch = useCallback(
     async (path: string) => {
       try {
-        await openRepository(path);
+        if (!(await openRepository(path))) return;
         await addRecentRepo(path);
 
         const repoName = path.split(/[/\\]/).filter(Boolean).pop() || path;
