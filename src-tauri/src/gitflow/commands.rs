@@ -34,7 +34,8 @@ fn find_branch_with_prefix(
     Ok(None)
 }
 
-/// Refuse to finish when the tag cannot be created, before anything is merged.
+/// Refuse to start or finish when the tag cannot be created, before anything is
+/// done. Git-flow does so too.
 fn ensure_tag_is_free(repo: &git2::Repository, tag_name: &str) -> Result<(), GitflowError> {
     match repo.find_reference(&format!("refs/tags/{tag_name}")) {
         Ok(_) => Err(GitflowError::TagExists(tag_name.to_string())),
@@ -214,36 +215,39 @@ pub async fn start_release(
     }
 
     state
-        .with_index(move |repo| {
-            // Must be on develop
-            let current = get_current_branch_name(repo)?
-                .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
-
-            let config = effective_config(repo);
-            if current != config.develop_branch {
-                return Err(GitflowError::InvalidContext {
-                    expected: config.develop_branch,
-                    actual: current,
-                });
-            }
-
-            // Check no active release
-            if let Some(name) = find_branch_with_prefix(repo, &config.release_prefix)? {
-                return Err(GitflowError::ReleaseInProgress(name));
-            }
-
-            let branch_name = format!("{}{}", config.release_prefix, version);
-
-            // Check branch doesn't exist
-            if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
-                return Err(GitflowError::BranchExists(branch_name));
-            }
-
-            start_branch(repo, &branch_name)?;
-
-            Ok(branch_name)
-        })
+        .with_index(move |repo| start_release_in_repo(repo, &version))
         .await
+}
+
+fn start_release_in_repo(repo: &git2::Repository, version: &str) -> Result<String, GitflowError> {
+    // Must be on develop
+    let current = get_current_branch_name(repo)?
+        .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
+
+    let config = effective_config(repo);
+    if current != config.develop_branch {
+        return Err(GitflowError::InvalidContext {
+            expected: config.develop_branch,
+            actual: current,
+        });
+    }
+
+    // Check no active release
+    if let Some(name) = find_branch_with_prefix(repo, &config.release_prefix)? {
+        return Err(GitflowError::ReleaseInProgress(name));
+    }
+
+    ensure_tag_is_free(repo, &format!("{}{}", version_tag_prefix(repo), version))?;
+    let branch_name = format!("{}{}", config.release_prefix, version);
+
+    // Check branch doesn't exist
+    if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
+        return Err(GitflowError::BranchExists(branch_name));
+    }
+
+    start_branch(repo, &branch_name)?;
+
+    Ok(branch_name)
 }
 
 /// Finish the current release branch.
@@ -289,35 +293,46 @@ pub async fn start_hotfix(
     }
 
     state
-        .with_index(move |repo| {
-            // Must be on main/master
-            let current = get_current_branch_name(repo)?
-                .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
-
-            let config = effective_config(repo);
-            if current != config.main_branch {
-                return Err(GitflowError::InvalidContext {
-                    expected: config.main_branch,
-                    actual: current,
-                });
-            }
-
-            // Check no active hotfix
-            if let Some(name) = find_branch_with_prefix(repo, &config.hotfix_prefix)? {
-                return Err(GitflowError::HotfixInProgress(name));
-            }
-
-            let branch_name = format!("{}{}", config.hotfix_prefix, name);
-
-            if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
-                return Err(GitflowError::BranchExists(branch_name));
-            }
-
-            start_branch(repo, &branch_name)?;
-
-            Ok(branch_name)
-        })
+        .with_index(move |repo| start_hotfix_in_repo(repo, &name))
         .await
+}
+
+fn start_hotfix_in_repo(repo: &git2::Repository, name: &str) -> Result<String, GitflowError> {
+    // Must be on main/master
+    let current = get_current_branch_name(repo)?
+        .ok_or(GitflowError::Git("HEAD is detached".to_string()))?;
+
+    let config = effective_config(repo);
+    if current != config.main_branch {
+        return Err(GitflowError::InvalidContext {
+            expected: config.main_branch,
+            actual: current,
+        });
+    }
+
+    // Check no active hotfix
+    if let Some(name) = find_branch_with_prefix(repo, &config.hotfix_prefix)? {
+        return Err(GitflowError::HotfixInProgress(name));
+    }
+
+    ensure_tag_is_free(repo, &hotfix_tag(repo, name))?;
+    let branch_name = format!("{}{}", config.hotfix_prefix, name);
+
+    if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
+        return Err(GitflowError::BranchExists(branch_name));
+    }
+
+    start_branch(repo, &branch_name)?;
+
+    Ok(branch_name)
+}
+
+fn hotfix_tag(repo: &git2::Repository, name: &str) -> String {
+    if is_valid_version(name) {
+        format!("{}{}", version_tag_prefix(repo), name)
+    } else {
+        format!("hotfix-{name}")
+    }
 }
 
 /// Finish the current hotfix branch.
@@ -339,11 +354,7 @@ pub async fn finish_hotfix(
             else {
                 return Err(GitflowError::NotOnHotfixBranch);
             };
-            let tag_name = if is_valid_version(&hotfix_name) {
-                format!("{}{}", version_tag_prefix(repo), hotfix_name)
-            } else {
-                format!("hotfix-{}", hotfix_name)
-            };
+            let tag_name = hotfix_tag(repo, &hotfix_name);
             let message = tag_message.unwrap_or_else(|| format!("Hotfix {}", hotfix_name));
             finish_into_main_and_develop(repo, &current, &config, &tag_name, &message)?;
 
@@ -537,6 +548,22 @@ mod tests {
             .delete()
             .unwrap();
         assert_eq!(resolve_main_branch(&repo), "master");
+    }
+
+    /// Finishing it would be refused, once the work is done.
+    #[test]
+    fn no_release_or_hotfix_starts_for_a_version_that_has_its_tag() {
+        use crate::gitflow::test_support::git;
+        let (_dir, repo) = init_repo();
+        for tag in ["v1.0.0", "hotfix-urgent"] {
+            git(&repo, &["tag", tag]);
+        }
+        let hotfix = start_hotfix_in_repo(&repo, "urgent").unwrap_err();
+        assert!(matches!(hotfix, GitflowError::TagExists(tag) if tag == "hotfix-urgent"));
+        create_and_checkout(&repo, "develop");
+        let release = start_release_in_repo(&repo, "1.0.0").unwrap_err();
+        assert!(matches!(release, GitflowError::TagExists(tag) if tag == "v1.0.0"));
+        start_release_in_repo(&repo, "1.0.1").unwrap();
     }
 
     /// A release that conflicts with develop leaves everything as it was. Whether
