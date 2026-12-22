@@ -103,7 +103,10 @@ export function DiffBlade({ source }: DiffBladeProps) {
         onTogglePreview={() => setShowPreview((v) => !v)}
         trailing={
           isStagingMode ? (
-            <StagingDiffNavigation currentFilePath={source.filePath} />
+            <StagingDiffNavigation
+              currentFilePath={source.filePath}
+              staged={source.staged}
+            />
           ) : undefined
         }
         stagingActions={

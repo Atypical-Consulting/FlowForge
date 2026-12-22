@@ -41,8 +41,11 @@ export function FileItem({
   isPartiallyStaged = false,
 }: FileItemProps) {
   const { stageFile, unstageFile } = useStagingActions();
-  const { stagingSelectedFile, selectFile } = useStagingStore();
-  const isSelected = stagingSelectedFile?.path === file.path;
+  const { stagingSelectedFile, stagingSelectedSection, selectFile } =
+    useStagingStore();
+  const isSelected =
+    stagingSelectedFile?.path === file.path &&
+    stagingSelectedSection === section;
   const itemRef = useRef<HTMLDivElement>(null);
 
   // Scroll into view when programmatically selected (keyboard navigation)

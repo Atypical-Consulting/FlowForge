@@ -47,8 +47,14 @@ export function StagingChangesBlade() {
   }, [statusResult]);
 
   const currentIndex = useMemo(
-    () => allFiles.findIndex((item) => item.file.path === selectedFile?.path),
-    [allFiles, selectedFile?.path],
+    () =>
+      // A partially staged file is listed twice.
+      allFiles.findIndex(
+        (item) =>
+          item.file.path === selectedFile?.path &&
+          item.section === selectedSection,
+      ),
+    [allFiles, selectedFile?.path, selectedSection],
   );
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex < allFiles.length - 1;

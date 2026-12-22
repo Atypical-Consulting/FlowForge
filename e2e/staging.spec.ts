@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { expect, type Repo, test } from "./fixtures";
 
 test("leaves the diff views without an editor error", async ({
   app,
@@ -114,4 +114,33 @@ test("says so when staging fails", async ({ app, page, repo }) => {
   await page.getByText("README.md").first().hover();
   await page.getByTitle("Stage", { exact: true }).click();
   await expect(page.getByText(/Could not stage/)).toHaveCount(2);
+});
+
+/** a.txt is staged and changed again; b.txt comes after it. */
+function partiallyStaged(repo: Repo) {
+  repo.commit("base", { "a.txt": "a\n", "b.txt": "b\n" });
+  repo.write("a.txt", "a\nstaged\n");
+  repo.git("add", "a.txt");
+  repo.write("a.txt", "a\nstaged\nunstaged\n");
+  repo.write("b.txt", "b\nbb\n");
+}
+
+test("steps past a partially staged file", async ({ app, page, repo }) => {
+  partiallyStaged(repo);
+  await app.open(repo);
+  await expect(
+    page.locator(".view-line", { hasText: /^staged/ }),
+  ).toBeVisible();
+  const next = page.getByRole("button", { name: /next file/i });
+  await next.click();
+  await expect(
+    page.locator(".view-line", { hasText: "unstaged" }),
+  ).toBeVisible();
+  await next.click();
+  await expect(page.locator(".view-line", { hasText: "bb" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Expand diff to full view" }).click();
+  await expect(page.getByText("3 / 3")).toBeVisible();
+  await page.getByRole("button", { name: "Previous file" }).click();
+  await expect(page.getByText("2 / 3")).toBeVisible();
 });
