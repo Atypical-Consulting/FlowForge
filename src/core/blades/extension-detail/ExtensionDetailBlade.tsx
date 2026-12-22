@@ -27,8 +27,12 @@ import { getExtensionReadme } from "../../../extensions/extensionReadme";
 import { MarkdownRenderer } from "../../components/markdown/MarkdownRenderer";
 import { Button } from "../../components/ui/button";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
+import { useBladeNavigation } from "../../hooks/useBladeNavigation";
 import { cn } from "../../lib/utils";
-import { toggleExtension } from "../extension-manager/extensionActions";
+import {
+  toggleExtension,
+  uninstallExtension,
+} from "../extension-manager/extensionActions";
 
 interface ExtensionDetailBladeProps {
   extensionId: string;
@@ -71,6 +75,7 @@ export function ExtensionDetailBlade({
   extensionId,
 }: ExtensionDetailBladeProps) {
   const [isToggling, setIsToggling] = useState(false);
+  const { goBack } = useBladeNavigation();
   const { extensions } = useExtensionHost();
   const toolbarActions = useToolbarRegistry((s) => s.items);
   const contextMenuItems = useContextMenuRegistry((s) => s.items);
@@ -357,6 +362,9 @@ export function ExtensionDetailBlade({
           <Button
             variant="ghost"
             size="sm"
+            onClick={async () => {
+              if (await uninstallExtension(extensionId)) goBack();
+            }}
             className="text-ctp-red hover:text-ctp-red hover:bg-ctp-red/10 gap-1.5"
             aria-label={`Uninstall ${extension.name}`}
           >

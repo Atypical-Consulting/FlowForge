@@ -1,8 +1,16 @@
+import { commands } from "@/bindings";
 import { useExtensionHost } from "@/framework/extension-system/ExtensionHost";
 import type { ExtensionInfo } from "@/framework/extension-system/types";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { useToastStore } from "@/framework/stores/toast";
-import { fireEvent, render, screen, waitFor } from "../../../test-utils";
+import { useGitOpsStore } from "../../../stores/domain/git-ops";
+import {
+  createRepoStatus,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "../../../test-utils";
 import { ExtensionDetailBlade } from "../../extension-detail/ExtensionDetailBlade";
 import { ExtensionCard } from "../components/ExtensionCard";
 
@@ -44,4 +52,27 @@ it.each([
   const messages = useToastStore.getState().toasts.map((t) => t.message);
   expect(messages.join()).toContain("failed to activate");
   expect(messages.join()).not.toContain("enabled");
+});
+
+it("uninstalls from the extension's page and leaves it", async () => {
+  const uninstall = vi
+    .spyOn(commands, "extensionUninstall")
+    .mockResolvedValue({ status: "ok", data: null });
+  useExtensionHost.setState({ discoverExtensions: vi.fn(async () => {}) });
+  useGitOpsStore.setState({
+    repoStatus: createRepoStatus({ repoPath: "/repo" }),
+  });
+  const actor = getNavigationActor();
+  actor.send({
+    type: "PUSH_BLADE",
+    bladeType: "extension-detail",
+    title: "Demo",
+    props: { extensionId: "demo" },
+  });
+  render(<ExtensionDetailBlade extensionId="demo" />);
+  fireEvent.click(screen.getByRole("button", { name: "Uninstall Demo" }));
+  await waitFor(() =>
+    expect(actor.getSnapshot().context.bladeStack).toHaveLength(1),
+  );
+  expect(uninstall).toHaveBeenCalledWith("demo", "/repo/.flowforge/extensions");
 });
