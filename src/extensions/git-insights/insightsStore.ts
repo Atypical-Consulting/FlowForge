@@ -40,7 +40,12 @@ export const useInsightsStore = create<InsightsState>()(
 
       loadInsights: async () => {
         const token = ++loadToken;
-        set({ isLoading: true, error: null }, false, "insights/load-start");
+        // Data already on screen stays there while it is refreshed.
+        set(
+          { isLoading: !get().insights, error: null },
+          false,
+          "insights/load-start",
+        );
         try {
           const result = await commands.getRepoInsights(get().timeRange);
           if (token !== loadToken) return;
@@ -89,7 +94,11 @@ export const useInsightsStore = create<InsightsState>()(
       },
 
       setTimeRange: (range) => {
-        set({ timeRange: range }, false, "insights/set-time-range");
+        set(
+          { timeRange: range, insights: null },
+          false,
+          "insights/set-time-range",
+        );
         get().loadInsights();
       },
 

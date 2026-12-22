@@ -35,4 +35,16 @@ describe("insights store", () => {
     await Promise.resolve();
     expect(store().insights?.totalCommits).toBe(90);
   });
+
+  it("refreshes in the background without going back to the spinner", async () => {
+    mockCommands.getRepoInsights.mockResolvedValue(insights(1));
+    await store().loadInsights();
+
+    const refresh = store().loadInsights(); // a file was saved
+    expect(store().isLoading).toBe(false);
+    await refresh;
+
+    store().setTimeRange(90); // other data: do show that it is loading
+    expect(store().isLoading).toBe(true);
+  });
 });
