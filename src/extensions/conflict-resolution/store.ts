@@ -157,6 +157,8 @@ interface ConflictStore {
   activeFilePath: string | null;
   /** Path whose ours/theirs content is currently being fetched. */
   loadingPath: string | null;
+  /** Why the list could not be read, so that it is not taken for empty. */
+  listError: string | null;
 
   // Actions
   /**
@@ -197,6 +199,7 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
   files: new Map(),
   activeFilePath: null,
   loadingPath: null,
+  listError: null,
 
   loadConflictFiles: async () => {
     const isSameRepository = isStillOpen();
@@ -205,14 +208,17 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       result = await commands.listConflictFiles();
     } catch (error) {
       console.error("Failed to list conflict files:", error);
+      if (isSameRepository()) set({ listError: unknownErrorMessage(error) });
       return Array.from(get().files.keys());
     }
     if (result.status === "error") {
       console.error("Failed to list conflict files:", result.error);
+      if (isSameRepository()) set({ listError: getErrorMessage(result.error) });
       return Array.from(get().files.keys());
     }
 
     if (!isSameRepository()) return Array.from(get().files.keys());
+    if (get().listError) set({ listError: null });
     const paths = result.data;
     const current = get().files;
 
