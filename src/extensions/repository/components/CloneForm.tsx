@@ -3,7 +3,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, GitFork, Loader2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/framework/lib/utils";
 import { toast } from "@/framework/stores/toast";
 import {
@@ -73,8 +73,13 @@ export function CloneForm({ onCancel }: CloneFormProps) {
   const parent = pickedParent ?? (repoName ? defaultParent : "");
   const destination = parent && repoName ? joinPath(parent, repoName) : parent;
 
+  const cancelled = useRef(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+
   const cloneMutation = useMutation({
     mutationFn: async () => {
+      cancelled.current = false;
+      setIsCancelling(false);
       startClone();
 
       const channel = new Channel<CloneProgressType>();
@@ -100,6 +105,11 @@ export function CloneForm({ onCancel }: CloneFormProps) {
       }
     },
     onError: (error) => {
+      if (cancelled.current) {
+        reset();
+        toast.info("Clone cancelled");
+        return;
+      }
       setError(error.message);
       toast.error(`Clone failed: ${error.message}`);
     },
@@ -125,6 +135,18 @@ export function CloneForm({ onCancel }: CloneFormProps) {
     cloneMutation.mutate();
   };
 
+  const handleCancelClone = async () => {
+    cancelled.current = true;
+    setIsCancelling(true);
+    try {
+      await commands.cancelClone();
+    } catch (e) {
+      cancelled.current = false;
+      setIsCancelling(false);
+      toast.error(`Could not cancel the clone: ${String(e)}`);
+    }
+  };
+
   const handleCancel = () => {
     reset();
     onCancel?.();
@@ -138,6 +160,15 @@ export function CloneForm({ onCancel }: CloneFormProps) {
     return (
       <div className="space-y-4">
         <CloneProgress progress={progress} isCloning={isCloning} />
+        <Button
+          variant="outline"
+          onClick={handleCancelClone}
+          // The backend cannot stop writing the files, the last short step.
+          disabled={isCancelling || progress?.event === "checkout"}
+          className="w-full"
+        >
+          {isCancelling ? "Cancelling..." : "Cancel"}
+        </Button>
       </div>
     );
   }
