@@ -191,6 +191,33 @@ describe("conflict-resolution extension activation", () => {
       onDeactivate();
     });
 
+    it("forgets resolutions when another repository is opened directly", async () => {
+      useGitOpsStore.setState({
+        repoStatus: createRepoStatus({ repoPath: "/repo-a" }),
+      });
+      mockCommands.listConflictFiles.mockResolvedValue(ok(["README.md"]));
+      const { api } = createFakeApi();
+      await onActivate(api);
+      await waitFor(() =>
+        expect(useConflictStore.getState().conflictCount()).toBe(1),
+      );
+      const fromA = useConflictStore.getState().files.get("README.md");
+
+      act(() => {
+        useGitOpsStore.setState({
+          repoStatus: createRepoStatus({ repoPath: "/repo-b" }),
+        });
+      });
+      await waitFor(() =>
+        expect(useConflictStore.getState().conflictCount()).toBe(1),
+      );
+      expect(useConflictStore.getState().files.get("README.md")).not.toBe(
+        fromA,
+      );
+
+      onDeactivate();
+    });
+
     it("clears the conflict list when the repository is closed", async () => {
       useGitOpsStore.setState({ repoStatus: createRepoStatus() });
       mockCommands.listConflictFiles.mockResolvedValue(ok(["README.md"]));

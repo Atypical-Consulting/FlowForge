@@ -102,11 +102,14 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   unsubRepoWatch?.();
   unsubRepoWatch = useGitOpsStore.subscribe((state, prevState) => {
     if (state.repoStatus === prevState.repoStatus) return;
-    if (state.repoStatus) {
-      refresh();
-    } else {
+    // Another repository may have conflicts in files with the same names.
+    if (
+      prevState.repoStatus &&
+      state.repoStatus?.repoPath !== prevState.repoStatus.repoPath
+    ) {
       clearConflictFiles();
     }
+    if (state.repoStatus) refresh();
   });
   if (useGitOpsStore.getState().repoStatus) {
     refresh();
