@@ -26,7 +26,7 @@ function collectAllFiles(node: FileTreeNode): FileChange[] {
 interface FileTreeViewProps {
   files: FileChange[];
   section: "staged" | "unstaged" | "untracked";
-  onStageFolder?: (paths: string[]) => void;
+  onStageFolder?: (files: FileChange[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
@@ -117,7 +117,7 @@ interface TreeNodeProps {
   node: FileTreeNode;
   section: "staged" | "unstaged" | "untracked";
   depth: number;
-  onStageFolder?: (paths: string[]) => void;
+  onStageFolder?: (files: FileChange[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
@@ -147,8 +147,7 @@ function TreeNode({
 
   const handleStageFolder = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const allFiles = collectAllFiles(node);
-    onStageFolder?.(allFiles.map((f) => f.path));
+    onStageFolder?.(collectAllFiles(node));
   };
 
   return (
@@ -189,8 +188,7 @@ function TreeNode({
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   e.stopPropagation();
-                  const allFiles = collectAllFiles(node);
-                  onStageFolder(allFiles.map((f) => f.path));
+                  onStageFolder(collectAllFiles(node));
                 }
               }}
               className={cn(
