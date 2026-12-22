@@ -81,6 +81,7 @@ export const createNavigationSlice: StateCreator<
     const { navPinnedRepoPaths } = get();
     if (navPinnedRepoPaths.includes(path)) return;
     const updated = [...navPinnedRepoPaths, path];
+    set({ navPinnedRepoPaths: updated }, false, "preferences:nav/pinRepo");
     try {
       const store = await getStore();
       await store.set("nav-pinned-repos", updated);
@@ -88,12 +89,12 @@ export const createNavigationSlice: StateCreator<
     } catch (e) {
       console.error("Failed to persist pinned repos:", e);
     }
-    set({ navPinnedRepoPaths: updated }, false, "preferences:nav/pinRepo");
   },
 
   unpinRepo: async (path: string) => {
     const { navPinnedRepoPaths } = get();
     const updated = navPinnedRepoPaths.filter((p) => p !== path);
+    set({ navPinnedRepoPaths: updated }, false, "preferences:nav/unpinRepo");
     try {
       const store = await getStore();
       await store.set("nav-pinned-repos", updated);
@@ -101,7 +102,6 @@ export const createNavigationSlice: StateCreator<
     } catch (e) {
       console.error("Failed to persist pinned repos:", e);
     }
-    set({ navPinnedRepoPaths: updated }, false, "preferences:nav/unpinRepo");
   },
 
   isRepoPinned: (path: string) => {
@@ -114,6 +114,11 @@ export const createNavigationSlice: StateCreator<
     const filtered = existing.filter((b) => b !== branchName);
     const updated = [branchName, ...filtered].slice(0, MAX_RECENT_BRANCHES);
     const newMap = { ...navRecentBranchesPerRepo, [repoPath]: updated };
+    set(
+      { navRecentBranchesPerRepo: newMap },
+      false,
+      "preferences:nav/addRecentBranch",
+    );
     try {
       const store = await getStore();
       await store.set("nav-recent-branches", newMap);
@@ -121,11 +126,6 @@ export const createNavigationSlice: StateCreator<
     } catch (e) {
       console.error("Failed to persist recent branches:", e);
     }
-    set(
-      { navRecentBranchesPerRepo: newMap },
-      false,
-      "preferences:nav/addRecentBranch",
-    );
   },
 
   getNavRecentBranches: (repoPath: string) => {

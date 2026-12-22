@@ -408,6 +408,36 @@ describe("Preferences store", () => {
     });
   });
 
+  it("keeps both of two changes made in a row", async () => {
+    const store = () => usePreferencesStore.getState();
+    await store().unpinRepo("/a");
+    await store().unpinRepo("/b");
+    await Promise.all([
+      store().pinRepo("/a"),
+      store().pinRepo("/b"),
+      store().pinBranch("/r", "a"),
+      store().pinBranch("/r", "b"),
+      store().setDiffViewMode("side-by-side"),
+      store().setDiffCollapseUnchanged(false),
+      store().updateChecklistItems("feature", []),
+      store().updateChecklistItems("hotfix", []),
+    ]);
+    expect(mockStoreData.get("nav-pinned-repos")).toEqual(["/a", "/b"]);
+    expect(mockStoreData.get("branch-pinned")).toMatchObject({
+      "/r": ["a", "b"],
+    });
+    expect(mockStoreData.get("diff-preferences")).toMatchObject({
+      viewMode: "side-by-side",
+      collapseUnchanged: false,
+    });
+    expect(mockStoreData.get("review-checklist-items")).toMatchObject({
+      feature: [],
+      hotfix: [],
+    });
+    await store().resetChecklistToDefaults("feature");
+    await store().resetChecklistToDefaults("hotfix");
+  });
+
   describe("reset behavior", () => {
     it("preferences store is NOT registered for reset", () => {
       // Mutate state
