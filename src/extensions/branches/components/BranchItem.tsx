@@ -1,6 +1,5 @@
 import { Check, GitBranch, GitMerge, Loader2, Pin, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { gitHookBus } from "@/core/services/gitHookBus";
 import { useContextMenuRegistry } from "@/framework/extension-system/contextMenuRegistry";
 import { cn } from "@/framework/lib/utils";
 import type { AheadBehind } from "../../../bindings";
@@ -9,20 +8,15 @@ import type { EnrichedBranch } from "../../../core/lib/branchClassifier";
 import { BranchName } from "./BranchName";
 import { BranchTypeBadge } from "./BranchTypeBadge";
 
-function AheadBehindBadge({
-  branchName,
-  isRemote,
-}: {
-  branchName: string;
-  isRemote: boolean;
-}) {
+function AheadBehindBadge({ branch }: { branch: EnrichedBranch }) {
   const [counts, setCounts] = useState<AheadBehind | null>(null);
-  const [_tick, setTick] = useState(0);
 
+  // `branch` is a new object after every reload of the branch lists (commit,
+  // push, fetch, pull, outside ref change), which is when counts can change.
   useEffect(() => {
-    if (isRemote) return;
+    if (branch.isRemote) return;
     let cancelled = false;
-    commands.getBranchAheadBehind(branchName).then((result) => {
+    commands.getBranchAheadBehind(branch.name).then((result) => {
       if (!cancelled && result.status === "ok") {
         setCounts(result.data);
       }
@@ -30,22 +24,7 @@ function AheadBehindBadge({
     return () => {
       cancelled = true;
     };
-  }, [branchName, isRemote]);
-
-  // Re-fetch ahead/behind after push/fetch/pull
-  useEffect(() => {
-    if (isRemote) return;
-    const bump = () => setTick((t) => t + 1);
-    const unsubs = [
-      gitHookBus.onDid("push", bump, "ahead-behind-badge"),
-      gitHookBus.onDid("fetch", bump, "ahead-behind-badge"),
-      gitHookBus.onDid("pull", bump, "ahead-behind-badge"),
-    ];
-    return () =>
-      unsubs.forEach((u) => {
-        u();
-      });
-  }, [isRemote]);
+  }, [branch]);
 
   if (!counts || (counts.ahead === 0 && counts.behind === 0)) return null;
 
@@ -174,7 +153,7 @@ export function BranchItem({
           </span>
         )}
         <BranchTypeBadge branchType={branch.branchType} variant="dot" />
-        <AheadBehindBadge branchName={branch.name} isRemote={branch.isRemote} />
+        <AheadBehindBadge branch={branch} />
       </div>
       {/* Hover actions collapse to zero width when idle so they do not steal
           room from the branch name; they expand on hover or keyboard focus. */}

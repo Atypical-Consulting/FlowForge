@@ -253,4 +253,23 @@ describe("BranchList actions", () => {
     expect(screen.queryByText("Merge Result")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Merge" })).toBeInTheDocument();
   });
+
+  it("refetches ahead/behind counts whenever the branches are reloaded", async () => {
+    const counts = (ahead: number) => ({
+      status: "ok",
+      data: { ahead, behind: 0 },
+    });
+    mockCommands.getBranchAheadBehind.mockResolvedValue(counts(2));
+    await renderWith([main]);
+    expect(screen.getByText("↑2")).toBeInTheDocument();
+
+    mockCommands.getBranchAheadBehind.mockResolvedValue(counts(0)); // pushed
+    mockCommands.listAllBranches.mockResolvedValue({
+      status: "ok",
+      data: [{ ...main }],
+    });
+    await act(() => useGitOpsStore.getState().reloadBranchLists());
+
+    expect(screen.queryByText("↑2")).not.toBeInTheDocument();
+  });
 });
