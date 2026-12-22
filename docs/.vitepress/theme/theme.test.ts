@@ -1,4 +1,4 @@
-import { edges, finish, opening, start } from "./bench";
+import { finish, layout, opening, start } from "./bench";
 import { installers, type Release, targetOf } from "./release";
 
 const release = (tag: string, ...names: string[]): Release => ({
@@ -65,6 +65,7 @@ it.each([
 
 describe("the Gitflow graph", () => {
   it("merges a release into main, tagged, and into develop", () => {
+    expect(opening().commands).toEqual(finish(opening()).commands);
     const { commits, flow, version } = finish(opening());
     const [main, develop] = commits.slice(-2);
     expect(main).toMatchObject({ lane: "main", tag: "v1.1.0" });
@@ -91,7 +92,7 @@ describe("the Gitflow graph", () => {
 
   it("draws every parent", () => {
     const { commits } = finish(opening());
-    expect(edges(commits)).toHaveLength(
+    expect(layout(commits, 80, 60).edges).toHaveLength(
       commits.reduce((n, c) => n + c.parents.length, 0),
     );
   });

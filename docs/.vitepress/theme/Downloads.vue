@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { withBase } from "vitepress";
 import { currentInstallers } from "./current";
-import { releasesPage, type Target } from "./release";
+import { type Installer, releasesPage, type Target } from "./release";
 
-const { files, target } = currentInstallers();
+const { files } = currentInstallers();
 
 interface Row {
   target: Target;
@@ -12,7 +13,7 @@ const systems: { id: string; name: string; needs: string; rows: Row[] }[] = [
   {
     id: "macos",
     name: "macOS",
-    needs: "A Mac with an Apple chip (M1 or later)",
+    needs: "A Mac with an Apple chip, M1 or later",
     rows: [{ target: "mac", label: "Disk image" }],
   },
   {
@@ -27,7 +28,7 @@ const systems: { id: string; name: string; needs: string; rows: Row[] }[] = [
   {
     id: "linux",
     name: "Linux",
-    needs: "A distribution with GTK 3 and WebKitGTK 4.1",
+    needs: "GTK 3 and WebKitGTK 4.1",
     rows: [
       { target: "appimage", label: "AppImage" },
       { target: "deb", label: "Debian, Ubuntu" },
@@ -39,41 +40,39 @@ const systems: { id: string; name: string; needs: string; rows: Row[] }[] = [
   },
 ];
 
-const mine = (rows: Row[]) => rows.some((r) => r.target === target.value);
-const extension = (name: string) =>
-  name.endsWith("-setup.exe") ? ".exe" : name.slice(name.lastIndexOf("."));
+const latest = `${releasesPage}/latest`;
+const available = (rows: Row[]) =>
+  rows.flatMap((r) => {
+    const file: Installer | undefined = files.value[r.target];
+    return file ? [{ ...r, file }] : [];
+  });
 </script>
 
 <template>
   <div class="downloads">
-    <section
-      v-for="s in systems"
-      :key="s.id"
-      :class="{ mine: mine(s.rows) }"
-      :aria-labelledby="`download-${s.id}`"
-    >
-      <header>
-        <h3 :id="`download-${s.id}`">{{ s.name }}</h3>
-        <p>{{ s.needs }}</p>
-      </header>
+    <section v-for="s in systems" :key="s.id">
+      <a
+        class="key"
+        :href="available(s.rows)[0]?.file.url ?? latest"
+        :aria-label="`Download FlowForge for ${s.name}`"
+      >
+        <img
+          :src="withBase(`/keys/${s.id}.webp`)"
+          width="1200"
+          height="760"
+          loading="lazy"
+          alt=""
+        />
+      </a>
 
+      <p class="needs">{{ s.needs }}</p>
       <ul>
-        <template v-for="r in s.rows" :key="r.target">
-          <li v-if="files[r.target]">
-            <a :href="files[r.target]!.url">
-              <strong>{{ r.label }}</strong>
-              <span>
-                {{ extension(files[r.target]!.name) }},
-                {{ files[r.target]!.megabytes }} MB
-              </span>
-              <span class="version">{{ files[r.target]!.version }}</span>
-            </a>
-          </li>
-        </template>
-        <li v-if="!s.rows.some((r) => files[r.target])">
-          <a :href="`${releasesPage}/latest`">
-            <strong>Get it from the releases on GitHub</strong>
-          </a>
+        <li v-for="r in available(s.rows)" :key="r.target">
+          <a :href="r.file.url">{{ r.label }}</a>
+          <span>{{ r.file.version }}, {{ r.file.megabytes }} MB</span>
+        </li>
+        <li v-if="!available(s.rows).length">
+          <a :href="latest">Get it from GitHub</a>
         </li>
       </ul>
 
@@ -81,8 +80,8 @@ const extension = (name: string) =>
         <template v-if="s.id === 'macos'">
           <p>
             Drag FlowForge to Applications, then run this once in Terminal.
-            FlowForge is not notarized by Apple, so macOS says it is damaged
-            until you do.
+            Apple has not notarized it, so macOS says it is damaged until you
+            do.
           </p>
           <pre><code>xattr -cr /Applications/FlowForge.app</code></pre>
         </template>
@@ -101,94 +100,86 @@ const extension = (name: string) =>
 
 <style scoped>
 .downloads {
-  border-top: 2px solid var(--ink);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 3rem clamp(1.5rem, 4vw, 4rem);
 }
 
 section {
-  display: grid;
-  grid-template-columns: 1fr 1.35fr 1.35fr;
-  gap: 1rem 2.5rem;
-  padding: 1.75rem 0;
-  border-bottom: 1px solid var(--line);
+  min-width: 0;
 }
 
-/* The system of the visitor comes first */
-.downloads {
-  display: flex;
-  flex-direction: column;
+.key {
+  display: block;
+  margin: -6% -14% 0;
+  transition: transform 0.12s;
 }
 
-.mine {
-  order: -1;
+.key:hover {
+  transform: translateY(3px);
 }
 
-h3 {
-  margin: 0;
-  font-size: 1.75rem;
-  font-weight: 800;
-  font-stretch: 112%;
-  line-height: 1.2;
+.key:active {
+  transform: translateY(9px) scale(0.985);
 }
 
-header p,
-.first p {
-  margin: 0.4rem 0 0;
-  color: var(--ink-soft);
-  line-height: 1.5;
+.key img {
+  width: 100%;
+  height: auto;
+  mask-image:
+    linear-gradient(transparent, #000 15% 85%, transparent),
+    linear-gradient(90deg, transparent, #000 15% 85%, transparent);
+  mask-composite: intersect;
 }
 
-.first p {
-  margin-top: 0;
+.needs {
+  margin: 0 0 1rem;
+  font-weight: 700;
 }
 
 ul {
-  margin: 0;
+  margin: 0 0 1.5rem;
   padding: 0;
   list-style: none;
 }
 
 li {
-  margin: 0 0 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+  margin: 0;
+  padding: 0.55rem 0;
+  border-top: 1px solid color-mix(in srgb, currentcolor 35%, transparent);
 }
 
 li a {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.1rem 0.75rem;
-  padding: 0.75rem 1rem;
-  border: 2px solid var(--line);
-  border-radius: 4px;
-  background: var(--raised);
-  color: var(--ink);
-  text-decoration: none;
-  transition: border-color 0.15s;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
 }
 
 li a:hover {
-  border-color: var(--heat);
+  text-decoration-thickness: 4px;
 }
 
-.mine li:first-child a {
-  border-color: var(--heat);
-  background: var(--heat);
-  color: var(--on-heat);
+li span {
+  font-variant-numeric: tabular-nums;
 }
 
-.mine li:first-child a:hover {
-  background: var(--heat-hover);
-}
-
-.version {
-  margin-left: auto;
+.first p {
+  margin: 0;
+  line-height: 1.5;
 }
 
 pre {
-  margin: 0.75rem 0 0;
-  padding: 0.7rem 0.9rem;
-  border-radius: 4px;
-  background: var(--plate);
-  color: var(--plate-ink);
+  margin: 0.8rem 0 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background: var(--case-deep);
+  color: var(--cream);
   overflow-x: auto;
 }
 
@@ -197,17 +188,6 @@ pre code {
   background: none;
   color: inherit;
   font-family: var(--vp-font-family-mono);
-  font-size: 0.8125rem;
-}
-
-@media (max-width: 960px) {
-  section {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Beside the sidebar of the docs there is no room for three columns */
-.vp-doc section {
-  grid-template-columns: 1fr;
+  font-size: 0.75rem;
 }
 </style>

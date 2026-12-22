@@ -1,6 +1,6 @@
 import type { Theme } from "vitepress";
 import DefaultTheme from "vitepress/theme-without-fonts";
-import "@fontsource-variable/archivo/standard.css";
+import "@fontsource-variable/national-park";
 import "@fontsource-variable/jetbrains-mono";
 import "./style.css";
 import Downloads from "./Downloads.vue";

@@ -16,6 +16,8 @@ export interface Commit {
   lane: Lane;
   parents: number[];
   tag?: string;
+  /** The name of the branch it starts. */
+  branch?: string;
 }
 
 export interface Bench {
@@ -23,7 +25,8 @@ export interface Bench {
   flow: { kind: Kind; name: string } | null;
   version: [number, number, number];
   features: number;
-  /** What the last click would have been in a terminal. */
+  /** The key that `commands` replaces. */
+  key: Kind | "finish";
   commands: string[];
   said: string;
 }
@@ -52,14 +55,16 @@ export function start(bench: Bench, kind: Kind): Bench {
   }[kind];
   const base: Lane = kind === "hotfix" ? "main" : "develop";
   let commits = add(bench.commits, kind, [last(bench.commits, base)]);
+  commits[commits.length - 1].branch = `${kind}/${name}`;
   commits = add(commits, kind, [commits.length - 1]);
   return {
     ...bench,
     commits,
     flow: { kind, name },
+    key: kind,
     features: bench.features + (kind === "feature" ? 1 : 0),
     commands: [`git checkout ${base}`, `git checkout -b ${kind}/${name}`],
-    said: `${kind}/${name} starts from ${base}. You commit your work on it.`,
+    said: `${kind}/${name} starts from ${base}. Commit your work, then press Finish.`,
   };
 }
 
@@ -76,6 +81,7 @@ export function finish(bench: Bench): Bench {
       ...bench,
       commits: merge(bench.commits, "develop"),
       flow: null,
+      key: "finish",
       commands: [
         "git checkout develop",
         `git merge --no-ff ${branch}`,
@@ -87,6 +93,7 @@ export function finish(bench: Bench): Bench {
     ...bench,
     commits: merge(merge(bench.commits, "main", `v${name}`), "develop"),
     flow: null,
+    key: "finish",
     version: name.split(".").map(Number) as Bench["version"],
     commands: [
       "git checkout main",
@@ -109,22 +116,27 @@ export function opening(): Bench {
     flow: null,
     version: [1, 0, 0],
     features: 0,
+    key: "finish",
     commands: [],
     said: "",
   };
+  const ready = start(finish(start(empty, "feature")), "release");
   return {
-    ...start(finish(start(empty, "feature")), "release"),
-    said: "release/1.1.0 is ready. Finish it.",
+    ...ready,
+    key: "finish",
+    commands: finish(ready).commands,
+    said: "release/1.1.0 is ready. Press Finish.",
   };
 }
 
-export const step = 88;
-export const laneHeight = 54;
-
-export const position = (c: Commit) => ({
-  x: c.id * step,
-  y: lanes.indexOf(c.lane) * laneHeight,
-});
+/** `main` above, `develop` below, and the open branch between the two. */
+const rows: Record<Lane, number> = {
+  main: 0,
+  hotfix: 1,
+  release: 1,
+  feature: 1,
+  develop: 2,
+};
 
 export interface Edge {
   key: string;
@@ -134,23 +146,23 @@ export interface Edge {
   path: string;
 }
 
-/** Leaves its lane at once when it branches, at the last moment to merge. */
-export function edges(commits: Commit[]): Edge[] {
-  return commits.flatMap((commit) =>
-    commit.parents.map((id, i) => {
+/** Where things are drawn, for a distance between columns and rows. */
+export function layout(commits: Commit[], step: number, row: number) {
+  const position = (c: Commit) => ({ x: c.id * step, y: rows[c.lane] * row });
+  // Leaves its row at once when it branches, at the last moment to merge
+  const edges = commits.flatMap((commit) =>
+    commit.parents.map((id, i): Edge => {
       const parent = commits[id];
       const a = position(parent);
       const b = position(commit);
       const merges = i > 0;
-      const bend = step * 0.9;
+      const bend = step * 0.86;
       const curve = (from: number, to: number) =>
-        `C${from + bend * 0.55} ${a.y} ${to - bend * 0.55} ${b.y} ${to} ${b.y}`;
-      const path =
-        a.y === b.y
-          ? `M${a.x} ${a.y}H${b.x}`
-          : merges
-            ? `M${a.x} ${a.y}H${b.x - bend}${curve(b.x - bend, b.x)}`
-            : `M${a.x} ${a.y}${curve(a.x, a.x + bend)}H${b.x}`;
+        `C${from + bend * 0.5} ${a.y} ${to - bend * 0.5} ${b.y} ${to} ${b.y}`;
+      let path = `M${a.x} ${a.y}`;
+      if (a.y === b.y) path += `H${b.x}`;
+      else if (merges) path += `H${b.x - bend}${curve(b.x - bend, b.x)}`;
+      else path += `${curve(a.x, a.x + bend)}H${b.x}`;
       return {
         key: `${id}-${commit.id}`,
         at: commit.id,
@@ -159,4 +171,5 @@ export function edges(commits: Commit[]): Edge[] {
       };
     }),
   );
+  return { position, edges };
 }
