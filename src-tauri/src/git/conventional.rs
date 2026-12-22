@@ -52,23 +52,6 @@ impl CommitType {
             _ => None,
         }
     }
-
-    /// Convert to lowercase string.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Feat => "feat",
-            Self::Fix => "fix",
-            Self::Docs => "docs",
-            Self::Style => "style",
-            Self::Refactor => "refactor",
-            Self::Perf => "perf",
-            Self::Test => "test",
-            Self::Chore => "chore",
-            Self::Ci => "ci",
-            Self::Build => "build",
-            Self::Revert => "revert",
-        }
-    }
 }
 
 /// A parsed conventional commit.
@@ -278,21 +261,7 @@ pub fn validate_commit_message(message: &str) -> ValidationResult {
             // Check for warnings
 
             // Subject line length warning (> 50 chars)
-            let subject = format!(
-                "{}{}{}",
-                parsed.commit_type.as_str(),
-                parsed
-                    .scope
-                    .as_ref()
-                    .map(|s| format!("({})", s))
-                    .unwrap_or_default(),
-                if parsed.breaking && parsed.scope.is_none() {
-                    "!"
-                } else {
-                    ""
-                }
-            );
-            let full_subject_len = subject.len() + 2 + parsed.description.len(); // +2 for ": "
+            let full_subject_len = message.trim().lines().next().unwrap_or("").chars().count();
 
             if full_subject_len > 72 {
                 warnings.push(ValidationWarning {
@@ -315,13 +284,14 @@ pub fn validate_commit_message(message: &str) -> ValidationResult {
             // Body line length warning (> 72 chars)
             if let Some(body) = &parsed.body {
                 for (i, line) in body.lines().enumerate() {
-                    if line.len() > 72 {
+                    let length = line.chars().count();
+                    if length > 72 {
                         warnings.push(ValidationWarning {
                             code: "BODY_LINE_TOO_LONG".to_string(),
                             message: format!(
                                 "Body line {} is {} characters; wrap at 72",
                                 i + 1,
-                                line.len()
+                                length
                             ),
                         });
                     }
@@ -927,5 +897,17 @@ mod tests {
         ] {
             assert_eq!(parse_conventional_commit(message).unwrap_err().code, code, "{message}");
         }
+    }
+
+    #[test]
+    fn lengths_are_counted_in_characters() {
+        let subject = format!("feat(api)!: {}", "\u{e9}".repeat(38));
+        let message = format!("{subject}\n\n{}", "\u{4e2d}".repeat(70));
+        assert_eq!(subject.chars().count(), 50);
+
+        assert!(validate_commit_message(&message).warnings.is_empty());
+
+        let warning = &validate_commit_message(&format!("{subject}x")).warnings[0];
+        assert!(warning.message.contains("51 characters"), "{}", warning.message);
     }
 }
