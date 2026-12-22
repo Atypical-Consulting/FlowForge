@@ -29,8 +29,8 @@ Configure your global Git identity used for commits:
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| Editor | External editor command for opening files. | _(empty)_ |
-| Terminal | External terminal command for opening the repository folder. | _(empty)_ |
+| External editor | Editor used to open files from the diff view: pick one from the list or enter a custom path. | _(empty)_ |
+| External terminal | Terminal used to open a shell in the repository: pick one from the list or enter a custom path. | _(empty)_ |
 
 ## Review
 
@@ -46,4 +46,9 @@ Each section supports adding custom items, deleting items, and resetting to defa
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| Theme | Choose between Catppuccin flavors: Latte, Frappe, Macchiato, or Mocha. | `mocha` |
+| Theme | **Light** (Catppuccin Latte), **Dark** (Catppuccin Mocha), or **System** to follow your operating system. | System |
+| Window title bar | Whether FlowForge shows its own title bar. **Auto** hides it on Linux tiling compositors. | Auto |
+
+## Toolbar
+
+Choose which actions appear in the toolbar.
