@@ -50,3 +50,18 @@ describe("disabled extensions", () => {
     ]);
   });
 });
+
+it("does not disable a repository's extensions when the repository closes", async () => {
+  await host().registerBuiltIn(builtIn("linter"));
+  // Same lifecycle as an extension found in the repository
+  const info = host().extensions.get("linter");
+  if (!info) throw new Error("not registered");
+  useExtensionHost.setState({
+    extensions: new Map([["linter", { ...info, builtIn: false }]]),
+  });
+
+  await host().deactivateAll();
+
+  expect(status("linter")).toBe("discovered");
+  expect(saved.get("disabledExtensions") ?? []).toEqual([]);
+});

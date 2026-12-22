@@ -132,6 +132,18 @@ function updateExtension(
   }
 }
 
+/** Run an active extension's onDeactivate and remove all it registered. */
+async function unloadExtension(id: string): Promise<void> {
+  try {
+    await extensionModules.get(id)?.onDeactivate?.();
+  } catch (e) {
+    console.error(`Error during onDeactivate of extension "${id}":`, e);
+  }
+  extensionApis.get(id)?.cleanup();
+  extensionApis.delete(id);
+  extensionModules.delete(id);
+}
+
 // ---------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------
@@ -315,32 +327,9 @@ export const useExtensionHost = create<ExtensionHostState>()(
       // -------------------------------------------------------------------
 
       deactivateExtension: async (id: string) => {
-        const ext = get().extensions.get(id);
-        if (!ext || ext.status !== "active") return;
-
-        // Call onDeactivate if the extension exports it
-        const module = extensionModules.get(id);
-        if (module && typeof module.onDeactivate === "function") {
-          try {
-            await module.onDeactivate();
-          } catch (e) {
-            console.error(`Error during onDeactivate of extension "${id}":`, e);
-          }
-        }
-
-        // Clean up all registrations
-        const api = extensionApis.get(id);
-        if (api) {
-          api.cleanup();
-        }
-
-        // Remove from module-level Maps
-        extensionApis.delete(id);
-        extensionModules.delete(id);
-
+        if (get().extensions.get(id)?.status !== "active") return;
+        await unloadExtension(id);
         updateExtension(get, set, id, { status: "disabled" });
-
-        // Persist disabled state
         await persistDisabled(id, true);
       },
 
@@ -369,7 +358,9 @@ export const useExtensionHost = create<ExtensionHostState>()(
         const extensions = get().extensions;
         for (const [id, ext] of extensions) {
           if (ext.status === "active" && !ext.builtIn) {
-            await get().deactivateExtension(id);
+            // Closing the repository, not a choice of the user to remember
+            await unloadExtension(id);
+            updateExtension(get, set, id, { status: "discovered" });
           }
         }
       },
