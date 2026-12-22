@@ -115,7 +115,28 @@ fn restore_stash(
     drop_after: bool,
 ) -> Result<(), GitError> {
     let index = stash_index(repo, oid)?;
-    repo.stash_apply(index, None)?;
+    let mut in_the_way = std::collections::BTreeSet::new();
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout
+        .notify_on(git2::CheckoutNotificationType::CONFLICT)
+        .notify(|_, path, _, _, _| {
+            in_the_way.extend(path.map(|p| p.display().to_string()));
+            true
+        });
+    let mut opts = git2::StashApplyOptions::new();
+    opts.checkout_options(checkout);
+    let applied = repo.stash_apply(index, Some(&mut opts));
+    drop(opts);
+    if let Err(e) = applied {
+        return Err(if in_the_way.is_empty() {
+            e.into()
+        } else {
+            GitError::OperationFailed(format!(
+                "The stash changes files that you also changed: {}. Commit or stash them first.",
+                Vec::from_iter(in_the_way).join(", ")
+            ))
+        });
+    }
 
     let conflicts = crate::git::commit::conflicted_paths(&repo.index()?)?;
     if !conflicts.is_empty() {
@@ -229,5 +250,28 @@ mod tests {
         })
         .unwrap();
         assert_eq!(left, ["On main: second"]);
+    }
+
+    #[test]
+    fn a_refused_stash_names_the_files_in_the_way() {
+        let (_dir, mut repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        write_file(&repo, "a.txt", "stashed\n");
+        write_file(&repo, "new.txt", "stashed\n");
+        let stash = save_stash(&mut repo, None, true).unwrap();
+        for (file, back) in [("a.txt", "base\n"), ("new.txt", "stashed\n")] {
+            write_file(&repo, file, "mine\n");
+
+            let err = restore_stash(&mut repo, &stash, true).unwrap_err();
+
+            assert!(err.to_string().contains(&format!("changed: {file}.")), "{err}");
+            assert_eq!(read_file(&repo, file), "mine\n");
+            write_file(&repo, file, back);
+            if file == "new.txt" {
+                std::fs::remove_file(repo.workdir().unwrap().join(file)).unwrap();
+            }
+        }
+        restore_stash(&mut repo, &stash, true).unwrap();
+        assert_eq!(read_file(&repo, "new.txt"), "stashed\n");
     }
 }
