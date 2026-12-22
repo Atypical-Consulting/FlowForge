@@ -1,18 +1,17 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { openBlade } from "@/framework/layout/bladeOpener";
 import { getBladeRegistration } from "@/framework/layout/bladeRegistry";
-import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import { recordRecentRepo } from "../../../core/hooks/useRecentRepos";
 import { getErrorMessage } from "../../../core/lib/errors";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 
-/** Open the repository at `path`, leaving the blades of the current one. */
+/** Open the repository at `path`, unless the user prefers to stay. */
 export async function switchRepository(path: string): Promise<void> {
-  await useGitOpsStore.getState().openRepository(path);
-  getNavigationActor().send({ type: "RESET_STACK" });
-  await recordRecentRepo(path);
+  if (await useGitOpsStore.getState().openRepository(path)) {
+    await recordRecentRepo(path);
+  }
 }
 
 /**

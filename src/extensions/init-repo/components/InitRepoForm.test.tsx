@@ -1,5 +1,6 @@
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { useToastStore } from "@/framework/stores/toast";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import {
   fireEvent,
   render,
@@ -159,5 +160,23 @@ describe("InitRepoForm", () => {
       ).toHaveLength(1),
     );
     expect(mockCommands.openRepository).toHaveBeenCalledWith("/tmp/new");
+  });
+
+  it("writes nothing when the user stays on the open repository", async () => {
+    // The files would go into the repository that is still open.
+    const openRepository = vi.fn().mockResolvedValue(false);
+    const original = useGitOpsStore.getState().openRepository;
+    useGitOpsStore.setState({ openRepository });
+    render(<InitRepoForm />);
+    initialize();
+    expect(await screen.findByText(/is not open yet/)).toBeInTheDocument();
+    expect(mockCommands.writeInitFiles).not.toHaveBeenCalled();
+    expect(mockCommands.createCommit).not.toHaveBeenCalled();
+
+    openRepository.mockResolvedValue(true);
+    initialize();
+    await waitFor(() => expect(mockCommands.writeInitFiles).toHaveBeenCalled());
+    expect(mockCommands.gitInit).toHaveBeenCalledTimes(1);
+    useGitOpsStore.setState({ openRepository: original });
   });
 });

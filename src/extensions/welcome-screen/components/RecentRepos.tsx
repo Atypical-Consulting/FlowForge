@@ -52,7 +52,7 @@ export function RecentRepos({ onRepoOpened }: RecentReposProps) {
 
   const handleOpen = async (repo: RecentRepo) => {
     try {
-      await openRepository(repo.path);
+      if (!(await openRepository(repo.path))) return;
       await addRecentRepo(repo.path, repo.name);
       onRepoOpened?.();
     } catch (e) {
