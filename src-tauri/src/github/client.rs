@@ -13,6 +13,8 @@ use serde::Serialize;
 use super::error::GitHubError;
 use super::token;
 
+pub(super) const API: &str = "https://api.github.com";
+
 #[cfg(test)]
 tokio::task_local! {
     /// Address that tests answer at instead of GitHub.
@@ -36,7 +38,7 @@ pub async fn github_get(path: &str) -> Result<reqwest::Response, GitHubError> {
     let access_token = token::get_token().await?;
     let client = crate::git::cli::http_client();
 
-    let url = format!("https://api.github.com{}", path);
+    let url = format!("{}{}", server(API), path);
     let resp = client
         .get(&url)
         .header("Authorization", format!("Bearer {}", access_token))
@@ -66,9 +68,9 @@ pub async fn github_get_with_params(
         .join("&");
 
     let url = if query_string.is_empty() {
-        format!("https://api.github.com{}", path)
+        format!("{}{}", server(API), path)
     } else {
-        format!("https://api.github.com{}?{}", path, query_string)
+        format!("{}{}?{}", server(API), path, query_string)
     };
 
     let access_token = token::get_token().await?;
@@ -88,6 +90,15 @@ pub async fn github_get_with_params(
     check_response_status(resp).await
 }
 
+/// The JSON of an answer. A connection that ends halfway is a network failure:
+/// the sign-in tries again after one.
+pub(super) async fn read_json<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, GitHubError> {
+    let body = resp.bytes().await.map_err(|e| GitHubError::NetworkError(e.to_string()))?;
+    serde_json::from_slice(&body).map_err(|e| {
+        GitHubError::ApiError(format!("the answer of GitHub could not be understood ({e})"))
+    })
+}
+
 /// Fetch every page of a list endpoint.
 pub async fn github_get_all<T: DeserializeOwned>(path: &str) -> Result<Vec<T>, GitHubError> {
     let mut all = Vec::new();
@@ -97,10 +108,7 @@ pub async fn github_get_all<T: DeserializeOwned>(path: &str) -> Result<Vec<T>, G
         let params = [("per_page", "100"), ("page", number.as_str())];
         let resp = github_get_with_params(path, &params).await?;
         page = next_page(&resp);
-        let items: Vec<T> = resp
-            .json()
-            .await
-            .map_err(|e| GitHubError::ApiError(format!("Failed to parse {path}: {e}")))?;
+        let items: Vec<T> = read_json(resp).await?;
         all.extend(items);
     }
     Ok(all)
@@ -119,7 +127,7 @@ pub async fn github_post<T: Serialize>(path: &str, body: &T) -> Result<reqwest::
     let access_token = token::get_token().await?;
     let client = crate::git::cli::http_client();
 
-    let url = format!("https://api.github.com{}", path);
+    let url = format!("{}{}", server(API), path);
     let resp = client
         .post(&url)
         .header("Authorization", format!("Bearer {}", access_token))
@@ -142,7 +150,7 @@ pub async fn github_put<T: Serialize>(path: &str, body: &T) -> Result<reqwest::R
     let access_token = token::get_token().await?;
     let client = crate::git::cli::http_client();
 
-    let url = format!("https://api.github.com{}", path);
+    let url = format!("{}{}", server(API), path);
     let resp = client
         .put(&url)
         .header("Authorization", format!("Bearer {}", access_token))

@@ -10,7 +10,7 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use super::client::server;
+use super::client::{read_json, server};
 use super::error::GitHubError;
 use super::token;
 use super::types::{AuthResult, DeviceFlowResponse};
@@ -74,10 +74,7 @@ pub async fn github_start_device_flow(
         )));
     }
 
-    let raw: GitHubDeviceCodeResponse = resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::OAuthFailed(format!("Failed to parse response: {}", e)))?;
+    let raw: GitHubDeviceCodeResponse = read_json(resp).await?;
 
     Ok(DeviceFlowResponse {
         device_code: raw.device_code,
@@ -170,10 +167,7 @@ async fn granted_token(
         )));
     }
 
-    let data: GitHubTokenResponse = resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::OAuthFailed(format!("Failed to parse response: {}", e)))?;
+    let data: GitHubTokenResponse = read_json(resp).await?;
 
     // Check for error responses (control flow for polling)
     if let Some(error) = &data.error {
