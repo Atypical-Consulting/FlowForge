@@ -100,4 +100,15 @@ describe("MarkdownRenderer", () => {
     expect(openUrl).toHaveBeenCalledWith("mailto:security@example.test");
     expect(mockCommands.listRepoFiles).not.toHaveBeenCalled();
   });
+
+  it("shows images embedded as data URIs but no other data URI", () => {
+    const { container } = renderMarkdown(
+      "![dot](data:image/png;base64,iVBORw0KGgo=) [x](data:text/html,hi)",
+    );
+    expect(screen.getByRole("img", { name: "dot" })).toHaveAttribute(
+      "src",
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
+    expect(container.innerHTML).not.toContain("data:text/html");
+  });
 });
