@@ -6,6 +6,8 @@ import type {
   ValidationResult,
 } from "../../bindings";
 import { commands } from "../../bindings";
+import { useGitOpsStore } from "../../core/stores/domain/git-ops";
+import { trackRepository } from "../../core/stores/domain/git-ops/trackRepository";
 import { buildCommitMessage as buildMessage } from "./lib/conventional-utils";
 
 /**
@@ -160,9 +162,10 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
         activeTemplate: template,
       }),
     fetchScopeFrequencies: async () => {
+      const isSameRepository = trackRepository(useGitOpsStore.getState);
       try {
         const result = await commands.getScopeSuggestions(50);
-        if (result.status === "ok") {
+        if (result.status === "ok" && isSameRepository()) {
           set({ scopeFrequencies: result.data });
         }
       } catch (e) {
@@ -172,9 +175,10 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
 
     // Async actions
     fetchTypeSuggestion: async () => {
+      const isSameRepository = trackRepository(useGitOpsStore.getState);
       try {
         const result = await commands.suggestCommitType();
-        if (result.status === "ok") {
+        if (result.status === "ok" && isSameRepository()) {
           const suggestion = result.data;
           set({ typeSuggestion: suggestion });
           if (
@@ -191,9 +195,10 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
     },
 
     fetchScopeSuggestions: async () => {
+      const isSameRepository = trackRepository(useGitOpsStore.getState);
       try {
         const result = await commands.getScopeSuggestions(20);
-        if (result.status === "ok") {
+        if (result.status === "ok" && isSameRepository()) {
           set({ scopeSuggestions: result.data });
         }
       } catch (e) {
@@ -202,9 +207,10 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
     },
 
     fetchInferredScope: async () => {
+      const isSameRepository = trackRepository(useGitOpsStore.getState);
       try {
         const result = await commands.inferScopeFromStaged();
-        if (result.status === "ok") {
+        if (result.status === "ok" && isSameRepository()) {
           const scope = result.data;
           set({ inferredScope: scope });
           if (scope && !get().scope && isUntouched(get())) {
@@ -220,7 +226,9 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
       set({ isValidating: true });
       try {
         const result = await commands.validateConventionalCommit(message);
-        set({ validation: result, isValidating: false });
+        // The form may hold another message by now, or none.
+        if (get().buildCommitMessage() === message) set({ validation: result });
+        set({ isValidating: false });
       } catch (e) {
         console.error("Validation failed:", e);
         set({ isValidating: false });
