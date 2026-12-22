@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { devtools } from "zustand/middleware";
 import { registerStoreForReset } from "@/framework/stores/registry";
 import { commands } from "../../bindings";
+import { getErrorMessage } from "../../core/lib/errors";
 import type { BranchHealthInfo, RepoInsights, TimeRange } from "./types";
 
 interface InsightsState {
@@ -50,12 +51,8 @@ export const useInsightsStore = create<InsightsState>()(
           const result = await commands.getRepoInsights(get().timeRange);
           if (token !== loadToken) return;
           if (result.status === "error") {
-            const errMsg =
-              "message" in result.error
-                ? String(result.error.message)
-                : result.error.type;
             set(
-              { error: errMsg, isLoading: false },
+              { error: getErrorMessage(result.error), isLoading: false },
               false,
               "insights/load-error",
             );

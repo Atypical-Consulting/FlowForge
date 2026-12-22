@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
+import { getErrorMessage } from "../../../core/lib/errors";
 import { useInsightsStore } from "../insightsStore";
 import type { BranchHealthInfo } from "../types";
 
@@ -39,11 +40,7 @@ async function handleCheckout(name: string) {
   try {
     const result = await commands.checkoutBranch(name);
     if (result.status === "error") {
-      const errMsg =
-        "message" in result.error
-          ? String(result.error.message)
-          : result.error.type;
-      toast.error(`Checkout failed: ${errMsg}`);
+      toast.error(`Checkout failed: ${getErrorMessage(result.error)}`);
       return;
     }
     toast.success(`Checked out ${name}`);
@@ -59,11 +56,7 @@ async function handleDelete(name: string) {
   try {
     const result = await commands.deleteBranch(name, false);
     if (result.status === "error") {
-      const errMsg =
-        "message" in result.error
-          ? String(result.error.message)
-          : result.error.type;
-      toast.error(`Delete failed: ${errMsg}`);
+      toast.error(`Delete failed: ${getErrorMessage(result.error)}`);
       return;
     }
     toast.success(`Deleted branch ${name}`);
