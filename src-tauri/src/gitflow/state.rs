@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::gitflow::error::GitflowError;
-use crate::gitflow::init::get_gitflow_config;
+use crate::gitflow::init::{effective_config, get_gitflow_config, GitflowConfig};
 use crate::gitflow::machine::GitflowState;
-use crate::gitflow::policy::{is_develop_branch, is_main_branch, parse_branch_type, BranchType};
+use crate::gitflow::policy::{parse_branch_type, BranchType};
 
 /// Context about the repository's Gitflow state.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -23,22 +23,27 @@ pub struct GitflowContext {
     pub has_develop: bool,
     /// Whether the repository has Gitflow initialized (config in .git/config)
     pub is_initialized: bool,
+    /// Branch names and prefixes in effect: the stored configuration, or the
+    /// defaults matching the branches that exist
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub config: Option<GitflowConfig>,
 }
 
 impl GitflowContext {
     /// Build context from a git2 Repository.
     pub fn from_repo(repo: &Repository) -> Result<Self, GitflowError> {
         let current_branch = get_current_branch_name(repo)?.unwrap_or_default();
+        let config = effective_config(repo);
 
         let state = if current_branch.is_empty() {
             GitflowState::Idle
         } else {
-            reconstruct_state(&current_branch)
+            reconstruct_state(&current_branch, &config)
         };
 
-        let has_main = check_branch_exists(repo, "main") || check_branch_exists(repo, "master");
-        let has_develop =
-            check_branch_exists(repo, "develop") || check_branch_exists(repo, "development");
+        let has_main = check_branch_exists(repo, &config.main_branch);
+        let has_develop = check_branch_exists(repo, &config.develop_branch);
         let is_initialized = get_gitflow_config(repo).is_some();
 
         Ok(GitflowContext {
@@ -47,6 +52,7 @@ impl GitflowContext {
             has_main,
             has_develop,
             is_initialized,
+            config: Some(config),
         })
     }
 
@@ -59,20 +65,24 @@ impl GitflowContext {
 
     /// Check if currently on the main branch.
     pub fn on_main(&self) -> bool {
-        is_main_branch(&self.current_branch)
+        self.config
+            .as_ref()
+            .is_some_and(|c| c.main_branch == self.current_branch)
     }
 
     /// Check if currently on the develop branch.
     pub fn on_develop(&self) -> bool {
-        is_develop_branch(&self.current_branch)
+        self.config
+            .as_ref()
+            .is_some_and(|c| c.develop_branch == self.current_branch)
     }
 }
 
 /// Reconstruct Gitflow state from a branch name.
 ///
 /// This derives the workflow state based on branch naming conventions.
-pub fn reconstruct_state(branch_name: &str) -> GitflowState {
-    match parse_branch_type(branch_name) {
+pub fn reconstruct_state(branch_name: &str, config: &GitflowConfig) -> GitflowState {
+    match parse_branch_type(branch_name, config) {
         BranchType::Feature(name) => GitflowState::Feature { name },
         BranchType::Release(version) => GitflowState::Release { version },
         BranchType::Hotfix(name) => GitflowState::Hotfix { name },
@@ -113,6 +123,10 @@ fn check_branch_exists(repo: &Repository, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reconstruct_state(branch_name: &str) -> GitflowState {
+        super::reconstruct_state(branch_name, &GitflowConfig::default())
+    }
 
     #[test]
     fn test_reconstruct_state_main() {

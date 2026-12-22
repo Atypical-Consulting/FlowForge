@@ -1,4 +1,5 @@
 import { createActor, waitFor } from "xstate";
+import type { GitflowError } from "../../../bindings";
 import {
   gitflowErr,
   gitflowOk,
@@ -87,6 +88,21 @@ describe("gitflowMachine", () => {
       "Finished release 1.2.0 into main and develop, tagged v1.2.0",
     );
   });
+
+  it.each([
+    [{ type: "MergeConflict" }, /conflicts with develop or main.*resolve/s],
+    [{ type: "TagExists", data: "v1.2.0" }, /tag named 'v1\.2\.0' already/],
+    [{ type: "Git", data: "disk full" }, /^disk full$/],
+  ] as [GitflowError, RegExp][])(
+    "explains %o instead of naming the error variant",
+    async (error, message) => {
+      mockCommands.finishRelease.mockResolvedValue(gitflowErr(error));
+      const actor = startActor();
+
+      actor.send({ type: "FINISH", operation: "release", name: "1.2.0" });
+      expect((await settled(actor)).context.error).toMatch(message);
+    },
+  );
 
   it("toasts start and abort outcomes", async () => {
     mockCommands.startFeature.mockResolvedValue(gitflowOk("feature/payments"));

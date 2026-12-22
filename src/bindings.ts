@@ -499,7 +499,9 @@ export const commands = {
 	/**
 	 * Check if the user is authenticated and return their info.
 	 * Validates the stored token against the GitHub API.
-	 * If the token is invalid, auto-deletes it from the keychain.
+	 * If GitHub rejects the token, auto-deletes it from the keychain. Any other
+	 * failure (offline, outage, rate limit) says nothing about the token: it is
+	 * kept and the error returned.
 	 */
 	githubGetAuthStatus: (options?: InvokeOptions) => typedError<AuthResult, GitHubError>(__TAURI_INVOKE("github_get_auth_status", undefined, options)),
 	/** Sign out by deleting the token from the OS keychain. */
@@ -1194,6 +1196,11 @@ export type GitflowContext = {
 	hasDevelop: boolean,
 	/**  Whether the repository has Gitflow initialized (config in .git/config) */
 	isInitialized: boolean,
+	/**
+	 *  Branch names and prefixes in effect: the stored configuration, or the
+	 *  defaults matching the branches that exist
+	 */
+	config?: GitflowConfig | null,
 };
 
 /**  Gitflow operation errors that serialize across the IPC boundary. */
@@ -1228,6 +1235,8 @@ export type GitflowError =
 { type: "BranchNotFound"; data: string } | 
 /**  Branch already exists */
 { type: "BranchExists"; data: string } | 
+/**  The tag a finish would create already exists */
+{ type: "TagExists"; data: string } | 
 /**  Repository is not configured for Gitflow (missing main or develop) */
 { type: "NotGitflowRepo" } | 
 /**  Invalid branch name for Gitflow */
@@ -1244,6 +1253,8 @@ export type GitflowInitResult = {
 	 *  checked out, in which case the working tree was not touched)
 	 */
 	switchedToDevelop: boolean,
+	/**  Why pushing develop to origin failed, if it was requested and did */
+	pushError?: string | null,
 };
 
 /**  The current state of the Gitflow workflow. */

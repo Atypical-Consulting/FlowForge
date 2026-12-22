@@ -6,11 +6,14 @@
 //! - Validates branch names before storing
 //! - Switches to develop with a *safe* checkout (local changes are never discarded)
 
+use std::sync::Arc;
+
 use git2::{Branch, Repository};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
+use crate::git::remote::push_branch;
 use crate::git::repository::RepositoryState;
 use crate::gitflow::checkout::checkout_branch_safe;
 use crate::gitflow::error::GitflowError;
@@ -52,6 +55,10 @@ pub struct GitflowInitResult {
     /// Whether HEAD was moved to the develop branch (false if it was already
     /// checked out, in which case the working tree was not touched)
     pub switched_to_develop: bool,
+    /// Why pushing develop to origin failed, if it was requested and did
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub push_error: Option<String>,
 }
 
 /// Read existing Gitflow configuration from repository.
@@ -60,8 +67,12 @@ pub struct GitflowInitResult {
 pub fn get_gitflow_config(repo: &Repository) -> Option<GitflowConfig> {
     let config = repo.config().ok()?;
 
-    // Check if gitflow.branch.main exists - if not, Gitflow is not configured
-    let main_branch = config.get_string("gitflow.branch.main").ok()?;
+    // The git-flow CLI stores the production branch under `master`, whatever
+    // its name is. Neither key means Gitflow is not configured.
+    let main_branch = config
+        .get_string("gitflow.branch.main")
+        .or_else(|_| config.get_string("gitflow.branch.master"))
+        .ok()?;
 
     // Read all config values, using defaults for missing optional values
     Some(GitflowConfig {
@@ -79,6 +90,76 @@ pub fn get_gitflow_config(repo: &Repository) -> Option<GitflowConfig> {
             .get_string("gitflow.prefix.hotfix")
             .unwrap_or_else(|_| "hotfix/".to_string()),
     })
+}
+
+/// Resolve the configured develop branch name for this repository.
+///
+/// Prefers the name stored in `.git/config` (gitflow.branch.develop); falls back
+/// to whichever of `develop`/`development` actually exists, defaulting to `develop`.
+pub(crate) fn resolve_develop_branch(repo: &Repository) -> String {
+    if let Some(config) = get_gitflow_config(repo)
+        && repo
+            .find_branch(&config.develop_branch, git2::BranchType::Local)
+            .is_ok()
+    {
+        return config.develop_branch;
+    }
+    if repo.find_branch("development", git2::BranchType::Local).is_ok()
+        && repo.find_branch("develop", git2::BranchType::Local).is_err()
+    {
+        return "development".to_string();
+    }
+    "develop".to_string()
+}
+
+/// Resolve the configured main branch name for this repository.
+///
+/// Prefers the name stored in `.git/config` (gitflow.branch.main); falls back to
+/// whichever of `main`/`master` actually exists, defaulting to `main`.
+pub(crate) fn resolve_main_branch(repo: &Repository) -> String {
+    if let Some(config) = get_gitflow_config(repo)
+        && repo
+            .find_branch(&config.main_branch, git2::BranchType::Local)
+            .is_ok()
+    {
+        return config.main_branch;
+    }
+    if repo.find_branch("main", git2::BranchType::Local).is_ok() {
+        "main".to_string()
+    } else {
+        "master".to_string()
+    }
+}
+
+const DEFAULT_VERSION_TAG_PREFIX: &str = "v";
+
+/// Prefix of release tags (`gitflow.prefix.versiontag`).
+///
+/// Earlier versions of FlowForge stored an empty value but tagged `v1.0.0`, so
+/// an empty prefix is only meant when the git-flow CLI alone wrote the
+/// configuration.
+pub fn version_tag_prefix(repo: &Repository) -> String {
+    let get = |key: &str| repo.config().ok()?.get_string(key).ok();
+    match get("gitflow.prefix.versiontag") {
+        Some(prefix)
+            if !prefix.is_empty()
+                || (get("gitflow.branch.main").is_none()
+                    && get("gitflow.branch.master").is_some()) =>
+        {
+            prefix
+        }
+        _ => DEFAULT_VERSION_TAG_PREFIX.to_string(),
+    }
+}
+
+/// The branch names and prefixes to work with: the stored configuration, or
+/// the defaults adapted to the branches that exist.
+pub fn effective_config(repo: &Repository) -> GitflowConfig {
+    GitflowConfig {
+        main_branch: resolve_main_branch(repo),
+        develop_branch: resolve_develop_branch(repo),
+        ..get_gitflow_config(repo).unwrap_or_default()
+    }
 }
 
 /// Validate that a branch name is valid for git.
@@ -115,7 +196,8 @@ fn validate_prefix(prefix: &str, prefix_name: &str) -> Result<(), GitflowError> 
         )));
     }
 
-    Ok(())
+    // A prefix git cannot use in a branch name would make every start fail.
+    validate_branch_name(&format!("{prefix}x"))
 }
 
 /// Store Gitflow configuration in .git/config.
@@ -124,6 +206,7 @@ fn store_gitflow_config(repo: &Repository, config: &GitflowConfig) -> Result<(),
 
     // Store branch names
     git_config.set_str("gitflow.branch.main", &config.main_branch)?;
+    git_config.set_str("gitflow.branch.master", &config.main_branch)?;
     git_config.set_str("gitflow.branch.develop", &config.develop_branch)?;
 
     // Store prefixes
@@ -131,9 +214,16 @@ fn store_gitflow_config(repo: &Repository, config: &GitflowConfig) -> Result<(),
     git_config.set_str("gitflow.prefix.release", &config.release_prefix)?;
     git_config.set_str("gitflow.prefix.hotfix", &config.hotfix_prefix)?;
 
-    // Add support and versiontag for full git-flow CLI compatibility
-    git_config.set_str("gitflow.prefix.support", "support/")?;
-    git_config.set_str("gitflow.prefix.versiontag", "")?;
+    // Add support and versiontag for full git-flow CLI compatibility, unless
+    // the user already chose a value
+    for (key, value) in [
+        ("gitflow.prefix.support", "support/"),
+        ("gitflow.prefix.versiontag", DEFAULT_VERSION_TAG_PREFIX),
+    ] {
+        if git_config.get_string(key).is_err() {
+            git_config.set_str(key, value)?;
+        }
+    }
 
     Ok(())
 }
@@ -152,7 +242,7 @@ fn store_gitflow_config(repo: &Repository, config: &GitflowConfig) -> Result<(),
 ///    [`GitflowError::CheckoutWouldOverwriteChanges`]. Local work is never
 ///    discarded.
 /// 5. Stores configuration in .git/config for git-flow CLI compatibility
-/// 6. Optionally pushes a newly-created develop to origin (best-effort)
+/// 6. Optionally pushes develop to origin; a failure is reported in the result
 pub fn init_gitflow_in_repo(
     repo: &Repository,
     config: &GitflowConfig,
@@ -161,6 +251,11 @@ pub fn init_gitflow_in_repo(
     // Validate all branch names and prefixes
     validate_branch_name(&config.main_branch)?;
     validate_branch_name(&config.develop_branch)?;
+    if config.main_branch == config.develop_branch {
+        return Err(GitflowError::InvalidBranchName(
+            "Main and develop must be two different branches".to_string(),
+        ));
+    }
     validate_prefix(&config.feature_prefix, "Feature")?;
     validate_prefix(&config.release_prefix, "Release")?;
     validate_prefix(&config.hotfix_prefix, "Hotfix")?;
@@ -203,28 +298,33 @@ pub fn init_gitflow_in_repo(
     //
     //    `checkout_branch_safe` is a no-op when develop is already checked out
     //    and never forces the working tree.
-    let switched_to_develop = checkout_branch_safe(repo, &config.develop_branch)?;
+    let switched_to_develop =
+        checkout_branch_safe(repo, &config.develop_branch).inspect_err(|_| {
+            if develop_created
+                && let Ok(mut branch) =
+                    repo.find_branch(&config.develop_branch, git2::BranchType::Local)
+            {
+                let _ = branch.delete();
+            }
+        })?;
 
     // 4. Store config in .git/config
     store_gitflow_config(repo, config)?;
 
-    // 5. Optionally push develop to origin (fail silently if no remote)
-    if push_develop && develop_created {
-        // Try to push, but don't fail if it doesn't work
-        // This is best-effort - user can push manually if needed
-        if let Ok(mut remote) = repo.find_remote("origin") {
-            let refspec = format!(
-                "refs/heads/{}:refs/heads/{}",
-                config.develop_branch, config.develop_branch
-            );
-            // Ignore push errors - remote might not exist or be accessible
-            let _ = remote.push(&[&refspec], None);
-        }
-    }
+    // 5. Optionally push develop (checked out by now) to origin. Gitflow is
+    //    initialized either way, so a failure is reported, not returned.
+    let push_error = if push_develop && repo.find_remote("origin").is_ok() {
+        push_branch(repo, "origin", Arc::new(|_| {}))
+            .err()
+            .map(|e| e.to_string())
+    } else {
+        None
+    };
 
     Ok(GitflowInitResult {
         develop_created,
         switched_to_develop,
+        push_error,
     })
 }
 

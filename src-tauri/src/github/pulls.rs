@@ -113,11 +113,7 @@ pub async fn github_get_pull_request(
 
     // Fetch comments via issues endpoint (general discussion comments)
     let comments_path = format!("/repos/{}/{}/issues/{}/comments", owner, repo, number);
-    let comments_resp = client::github_get(&comments_path).await?;
-    let raw_comments: Vec<GitHubComment> = comments_resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(format!("Failed to parse PR comments: {}", e)))?;
+    let raw_comments: Vec<GitHubComment> = client::github_get_all(&comments_path).await?;
 
     let comments: Vec<CommentInfo> = raw_comments
         .into_iter()

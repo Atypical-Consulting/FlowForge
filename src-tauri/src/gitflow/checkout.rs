@@ -5,7 +5,7 @@
 //! staged and unstaged modifications, which is never acceptable for a user
 //! action that is not explicitly "discard my work".
 
-use git2::{BranchType, ErrorCode, Repository};
+use git2::{BranchType, ErrorCode, Repository, RepositoryState};
 
 use crate::gitflow::error::GitflowError;
 use crate::gitflow::state::get_current_branch_name;
@@ -35,6 +35,14 @@ pub fn checkout_branch_safe(repo: &Repository, branch: &str) -> Result<bool, Git
         .get()
         .peel_to_commit()?;
 
+    // HEAD cannot point at a branch another worktree uses. Find out before the
+    // files are switched, not from `set_head` after.
+    if checked_out_elsewhere(repo, branch) {
+        return Err(GitflowError::Git(format!(
+            "'{branch}' is checked out in another worktree: remove that worktree or switch its branch first"
+        )));
+    }
+
     repo.checkout_tree(
         commit.as_object(),
         Some(git2::build::CheckoutBuilder::new().safe()),
@@ -55,12 +63,39 @@ pub fn checkout_branch_safe(repo: &Repository, branch: &str) -> Result<bool, Git
     Ok(true)
 }
 
+/// Whether another worktree of this repository has `branch` checked out.
+/// The caller has already ruled out the current one.
+fn checked_out_elsewhere(repo: &Repository, branch: &str) -> bool {
+    let common = repo.commondir();
+    let main = Repository::open(common)
+        .is_ok_and(|main| !main.is_bare())
+        .then(|| common.join("HEAD"));
+    let linked = std::fs::read_dir(common.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path().join("HEAD"));
+    let wanted = format!("ref: refs/heads/{branch}");
+    main.into_iter()
+        .chain(linked)
+        .any(|head| std::fs::read_to_string(head).is_ok_and(|text| text.trim_end() == wanted))
+}
+
 /// Check that the working tree has no staged or unstaged changes to tracked
 /// files. Untracked and ignored files are allowed.
 ///
 /// Returns `Err(DirtyWorkingTree)` when there is anything a merge or reset
 /// could clobber.
 pub fn ensure_clean_working_tree(repo: &Repository) -> Result<(), GitflowError> {
+    // The tree can be clean in the middle of an operation (`merge -s ours`, a
+    // paused rebase), which moving HEAD would silently drop.
+    if repo.state() != RepositoryState::Clean {
+        return Err(GitflowError::Git(
+            "A merge, rebase or similar operation is in progress: complete or abort it first"
+                .to_string(),
+        ));
+    }
+
     let statuses = repo.statuses(Some(
         git2::StatusOptions::new()
             .include_untracked(false)

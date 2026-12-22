@@ -1,3 +1,4 @@
+import { useConfirmStore } from "@/framework/stores/confirm";
 import type { GitflowStatus } from "../../../bindings";
 import { queryClient } from "../../../core/lib/queryClient";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
@@ -230,6 +231,7 @@ describe("GitflowPanel", () => {
       });
       await waitFor(() => expect(abort).toBeEnabled());
       fireEvent.click(abort);
+      useConfirmStore.getState().settle(true);
 
       expect(await screen.findByRole("alert")).toHaveTextContent(
         DIRTY_TREE_MESSAGE,

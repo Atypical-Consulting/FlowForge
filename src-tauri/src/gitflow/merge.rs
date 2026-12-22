@@ -9,6 +9,7 @@ use crate::gitflow::error::GitflowError;
 ///
 /// This function implements the --no-ff merge behavior that git2-rs doesn't directly support.
 /// It always creates a merge commit with two parents, even when a fast-forward would be possible.
+/// If the target already contains the source, nothing is committed and the target tip is returned.
 ///
 /// The working tree must be clean (no staged or unstaged changes to tracked
 /// files); otherwise [`GitflowError::DirtyWorkingTree`] is returned before
@@ -47,26 +48,21 @@ pub fn merge_no_ff(
     let (analysis, _) = repo.merge_analysis(&[&annotated])?;
 
     if analysis.is_up_to_date() {
-        // Even when up-to-date, create a merge commit (true --no-ff behavior)
-        let tree_oid = repo.index()?.write_tree()?;
-        let tree = repo.find_tree(tree_oid)?;
-        let sig = repo.signature()?;
-        let commit_oid = repo.commit(
-            Some("HEAD"),
-            &sig,
-            &sig,
-            message,
-            &tree,
-            &[&target, &source],
-        )?;
-        return Ok(commit_oid);
+        // Nothing to merge: like `git merge --no-ff`, do not add an empty commit.
+        return Ok(target.id());
     }
 
     if analysis.is_unborn() {
         return Err(GitflowError::UnbornHead);
     }
 
-    // 6. Perform merge (this stages changes into index)
+    // 6. Perform merge (this stages changes into index). Get the signature
+    //    first: without an identity the merge could not be committed.
+    let sig = repo.signature().map_err(|_| {
+        GitflowError::Git(
+            "Git does not know who you are: set user.name and user.email first".to_string(),
+        )
+    })?;
     repo.merge(&[&annotated], None, None)?;
 
     // 7. Check for conflicts
@@ -85,7 +81,6 @@ pub fn merge_no_ff(
     let mut index = repo.index()?;
     let tree_oid = index.write_tree()?;
     let tree = repo.find_tree(tree_oid)?;
-    let sig = repo.signature()?;
 
     let commit_oid = repo.commit(
         Some("HEAD"),

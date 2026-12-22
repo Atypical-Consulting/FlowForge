@@ -29,40 +29,8 @@ export function FinishFlowDialog({ flowType, onClose }: FinishFlowDialogProps) {
   const needsTagMessage = flowType === "release" || flowType === "hotfix";
   const flowName = status?.activeFlow?.name || "";
 
-  const getDescription = () => {
-    switch (flowType) {
-      case "feature":
-        return (
-          <>
-            Merge{" "}
-            <code className="text-ctp-blue bg-ctp-surface0 px-1 rounded">
-              feature/{flowName}
-            </code>{" "}
-            into develop
-          </>
-        );
-      case "release":
-        return (
-          <>
-            Merge{" "}
-            <code className="text-ctp-blue bg-ctp-surface0 px-1 rounded">
-              release/{flowName}
-            </code>{" "}
-            into main and develop, create tag
-          </>
-        );
-      case "hotfix":
-        return (
-          <>
-            Merge{" "}
-            <code className="text-ctp-blue bg-ctp-surface0 px-1 rounded">
-              hotfix/{flowName}
-            </code>{" "}
-            into main and develop, create tag
-          </>
-        );
-    }
-  };
+  const { mainBranch = "main", developBranch = "develop" } =
+    status?.context.config ?? {};
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,7 +52,16 @@ export function FinishFlowDialog({ flowType, onClose }: FinishFlowDialogProps) {
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <DialogDescription>{getDescription()}</DialogDescription>
+          <DialogDescription>
+            Merge{" "}
+            <code className="text-ctp-blue bg-ctp-surface0 px-1 rounded">
+              {status?.currentBranch}
+            </code>{" "}
+            into{" "}
+            {flowType === "feature"
+              ? developBranch
+              : `${mainBranch} and ${developBranch}, create tag`}
+          </DialogDescription>
 
           <ReviewChecklist flowType={flowType} />
 

@@ -134,13 +134,15 @@ export function MergeConfirmDialog({
             Cancel
           </Button>
           <Button
-            onClick={() =>
+            onClick={() => {
+              // Like git: the first line is the title, the rest the body
+              const [title, ...body] = commitMessage.trim().split("\n");
               onMerge(
                 mergeMethod,
-                commitMessage || undefined,
-                commitMessage || undefined,
-              )
-            }
+                title || undefined,
+                body.join("\n").trim() || undefined,
+              );
+            }}
             disabled={isPending}
             loading={isPending}
             loadingText="Merging..."

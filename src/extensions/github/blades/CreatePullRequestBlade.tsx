@@ -2,6 +2,7 @@ import { GitPullRequestCreate } from "lucide-react";
 import { useEffect, useState } from "react";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
+import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { useCreatePullRequest } from "../hooks/useGitHubMutation";
@@ -29,6 +30,7 @@ export function CreatePullRequestBlade({
     (s) => s.repoStatus?.branchName ?? "",
   );
 
+  const { replaceBlade } = useBladeNavigation();
   const [title, setTitle] = useState("");
   const [base, setBase] = useState("main");
   const [body, setBody] = useState("");
@@ -68,21 +70,34 @@ export function CreatePullRequestBlade({
     };
   }, [currentBranch]);
 
-  const isSameBranch = currentBranch === base;
+  const isSameBranch = currentBranch === base.trim();
   const canSubmit =
-    title.trim().length > 0 && !isSameBranch && !mutation.isPending;
+    title.trim().length > 0 &&
+    base.trim().length > 0 &&
+    !isSameBranch &&
+    !mutation.isPending;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
 
-    mutation.mutate({
-      title: title.trim(),
-      head: currentBranch,
-      base,
-      body: body.trim() || undefined,
-      draft: isDraft || undefined,
-    });
+    mutation.mutate(
+      {
+        title: title.trim(),
+        head: currentBranch,
+        base: base.trim(),
+        body: body.trim() || undefined,
+        draft: isDraft || undefined,
+      },
+      {
+        onSuccess: (pr) =>
+          replaceBlade({
+            type: "ext:github:pull-request",
+            title: `#${pr.number} ${pr.title}`,
+            props: { owner, repo, number: pr.number },
+          }),
+      },
+    );
   };
 
   return (
@@ -97,6 +112,7 @@ export function CreatePullRequestBlade({
           <span>&rarr;</span>
           <input
             type="text"
+            aria-label="Base branch"
             value={base}
             onChange={(e) => setBase(e.target.value)}
             className="font-mono bg-ctp-mantle border border-ctp-surface1 rounded px-1.5 py-0.5 text-xs text-ctp-subtext1 w-24 focus:outline-none focus:border-ctp-blue"

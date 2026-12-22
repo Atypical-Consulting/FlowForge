@@ -32,15 +32,18 @@ export function InitGitflowDialog({
     clearGitflowError: clearError,
   } = useGitflowStore();
 
-  // Detect default main branch name
-  const defaultMainBranch = status?.context.hasMain ? "main" : "master";
+  // Prefer the names of the branches that exist
+  const detected = status?.context.config;
 
   const [config, setConfig] = useState<GitflowConfig>({
-    mainBranch: defaultMainBranch,
-    developBranch: "develop",
-    featurePrefix: "feature/",
-    releasePrefix: "release/",
-    hotfixPrefix: "hotfix/",
+    mainBranch:
+      (status?.context.hasMain
+        ? detected?.mainBranch
+        : status?.currentBranch) || "main",
+    developBranch: detected?.developBranch ?? "develop",
+    featurePrefix: detected?.featurePrefix ?? "feature/",
+    releasePrefix: detected?.releasePrefix ?? "release/",
+    hotfixPrefix: detected?.hotfixPrefix ?? "hotfix/",
   });
   const [pushDevelop, setPushDevelop] = useState(true);
 
@@ -72,6 +75,11 @@ export function InitGitflowDialog({
           ? `Gitflow initialized! Switched to ${config.developBranch} branch.`
           : `Gitflow initialized! Already on ${config.developBranch} branch.`,
       );
+      if (result.pushError) {
+        toast.error(
+          `${config.developBranch} was not pushed: ${result.pushError}`,
+        );
+      }
       handleClose();
     }
   };
@@ -104,8 +112,8 @@ export function InitGitflowDialog({
           <div className="flex items-start gap-2 p-3 mb-4 bg-ctp-yellow/10 border border-ctp-yellow/30 rounded-lg">
             <AlertTriangle className="w-4 h-4 text-ctp-yellow shrink-0 mt-0.5" />
             <p className="text-sm text-ctp-yellow">
-              A 'develop' branch already exists. It will be used as the develop
-              branch.
+              A '{detected?.developBranch ?? "develop"}' branch already exists.
+              It will be used as the develop branch.
             </p>
           </div>
         )}

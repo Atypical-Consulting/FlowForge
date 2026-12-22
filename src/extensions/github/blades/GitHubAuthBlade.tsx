@@ -71,6 +71,7 @@ export function GitHubAuthBlade() {
 
   // Store state
   const authStep = useGitHubStore((s) => s.authStep);
+  const isAuthenticating = useGitHubStore((s) => s.isAuthenticating);
   const userCode = useGitHubStore((s) => s.userCode);
   const verificationUri = useGitHubStore((s) => s.verificationUri);
   const expiresAt = useGitHubStore((s) => s.expiresAt);
@@ -161,6 +162,7 @@ export function GitHubAuthBlade() {
                 variant="default"
                 onClick={handleContinue}
                 disabled={!canContinue}
+                loading={isAuthenticating}
               >
                 Continue
               </Button>

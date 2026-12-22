@@ -13,29 +13,9 @@
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { commands } from "../../../bindings";
+import { toGitHubError } from "../githubStore";
 
 const PER_PAGE = 30;
-
-/**
- * Extract a human-readable error message from a GitHubError.
- */
-function extractErrorMessage(error: unknown): string {
-  if (error && typeof error === "object") {
-    if (
-      "message" in error &&
-      typeof (error as Record<string, unknown>).message === "string"
-    ) {
-      return (error as Record<string, string>).message;
-    }
-    if (
-      "type" in error &&
-      typeof (error as Record<string, unknown>).type === "string"
-    ) {
-      return (error as Record<string, string>).type;
-    }
-  }
-  return "Unknown GitHub error";
-}
 
 /**
  * Fetch a paginated list of pull requests for a repository.
@@ -59,7 +39,7 @@ export function usePullRequestList(
         PER_PAGE,
       );
       if (result.status === "error") {
-        throw new Error(extractErrorMessage(result.error));
+        throw toGitHubError(result.error);
       }
       return result.data;
     },
@@ -84,7 +64,7 @@ export function usePullRequestDetail(
     queryFn: async () => {
       const result = await commands.githubGetPullRequest(owner, repo, number);
       if (result.status === "error") {
-        throw new Error(extractErrorMessage(result.error));
+        throw toGitHubError(result.error);
       }
       return result.data;
     },
@@ -107,17 +87,23 @@ export function useIssueList(
   return useInfiniteQuery({
     queryKey: ["ext:github", "issues", owner, repo, state],
     queryFn: async ({ pageParam }) => {
-      const result = await commands.githubListIssues(
-        owner,
-        repo,
-        state,
-        pageParam,
-        PER_PAGE,
-      );
-      if (result.status === "error") {
-        throw new Error(extractErrorMessage(result.error));
+      let page = pageParam;
+      while (true) {
+        const result = await commands.githubListIssues(
+          owner,
+          repo,
+          state,
+          page,
+          PER_PAGE,
+        );
+        if (result.status === "error") {
+          throw toGitHubError(result.error);
+        }
+        // A page of pull requests only is empty but not the end of the list
+        const { items, nextPage } = result.data;
+        if (items.length > 0 || !nextPage) return result.data;
+        page = nextPage;
       }
-      return result.data;
     },
     getNextPageParam: (lastPage) =>
       lastPage.hasNextPage ? lastPage.nextPage : undefined,
@@ -136,7 +122,7 @@ export function useIssueDetail(owner: string, repo: string, number: number) {
     queryFn: async () => {
       const result = await commands.githubGetIssue(owner, repo, number);
       if (result.status === "error") {
-        throw new Error(extractErrorMessage(result.error));
+        throw toGitHubError(result.error);
       }
       return result.data;
     },

@@ -18,16 +18,9 @@ export function LabelPill({ name, color }: LabelPillProps) {
   const bgColor = `#${color}20`; // 12.5% opacity
   const borderColor = `#${color}40`; // 25% opacity
 
-  // Compute luminance to determine if text color needs adjustment
-  const r = parseInt(color.slice(0, 2), 16);
-  const g = parseInt(color.slice(2, 4), 16);
-  const b = parseInt(color.slice(4, 6), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-
-  // For very light colors (high luminance), the text may be hard to read
-  // on a dark background. Keep the original color -- it works well against
-  // the semi-transparent background in Catppuccin dark themes.
-  const textColor = luminance > 0.7 ? `#${color}` : `#${color}`;
+  // Keep the hue but move it towards the theme's text colour: pale labels are
+  // unreadable on a light theme, dark ones on a dark theme.
+  const textColor = `color-mix(in srgb, #${color} 20%, var(--ctp-text))`;
 
   return (
     <span
