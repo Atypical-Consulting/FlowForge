@@ -119,8 +119,9 @@ pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
 }
 
 /// How long to wait for another git, such as the one in the prompt of a shell, to
-/// let go of a file of `.git`. Most hold it for some milliseconds.
-const LOCK_PATIENCE: Duration = Duration::from_secs(3);
+/// let go of a file of `.git`. Most hold it for some milliseconds. Not longer: a
+/// crash leaves a lock for ever, and every click then waits this long, twice.
+const LOCK_PATIENCE: Duration = Duration::from_secs(1);
 
 /// Do what takes a lock in `.git`, again while something else has it. libgit2
 /// gives up at once.
@@ -140,11 +141,11 @@ pub(crate) fn patiently<T>(
 
 /// Wait until no other git is changing the index, for the commands that give up
 /// at once. A lock that stays is theirs to report.
-fn wait_for_index(repo: &git2::Repository) {
-    let _ = patiently(|| match repo.path().join("index.lock").exists() {
+fn wait_for_index(repo: &git2::Repository) -> Result<(), git2::Error> {
+    patiently(|| match repo.path().join("index.lock").exists() {
         true => Err(git2::Error::new(git2::ErrorCode::Locked, git2::ErrorClass::Index, "locked")),
         false => Ok(()),
-    });
+    })
 }
 
 /// Changes when another program writes the index. Writing a copy read before
@@ -594,9 +595,8 @@ impl RepositoryState {
         tokio::task::spawn_blocking(move || {
             let _guard = lock_index();
             let mut repo = git2::Repository::open(&path).map_err(GitError::from)?;
-            wait_for_index(&repo);
             // Failing here must not prevent the operation itself.
-            let _ = unhide_racy_edits(&repo);
+            let _ = wait_for_index(&repo).and_then(|()| unhide_racy_edits(&repo));
             f(&mut repo)
         })
         .await
