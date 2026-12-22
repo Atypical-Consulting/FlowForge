@@ -77,7 +77,7 @@ pub(crate) fn end(child: &mut Child) {
         killpg(child.id() as i32, SIGKILL);
     }
     #[cfg(windows)]
-    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
+    let _ = without_terminal("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
     let _ = child.kill();
 }
 
