@@ -4,8 +4,16 @@ import { useToastStore } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import { useGitOpsStore } from "../../stores/domain/git-ops";
 import { usePreferencesStore } from "../../stores/domain/preferences";
-import { createRepoStatus, fireEvent, render, waitFor } from "../../test-utils";
+import {
+  act,
+  createRepoStatus,
+  fireEvent,
+  render,
+  waitFor,
+} from "../../test-utils";
 import { useKeyboardShortcuts } from "../useKeyboardShortcuts";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 
 function Harness() {
   useKeyboardShortcuts();
@@ -125,5 +133,19 @@ describe("git operations", () => {
     await waitFor(() => expect(toasts()).toHaveLength(1));
     expect(toasts()[0].type).toBe("error");
     expect(toasts()[0].message).toContain("index is locked");
+  });
+
+  it("does not start a second push while one is running", async () => {
+    const push = vi
+      .spyOn(commands, "pushToRemote")
+      .mockReturnValue(new Promise(() => {}));
+    render(<Harness />);
+    const init = { ctrlKey: true, shiftKey: true };
+    press("u", "KeyU", init);
+    await waitFor(() => expect(push).toHaveBeenCalledOnce());
+    press("u", "KeyU", init);
+    press("u", "KeyU", init);
+    await act(async () => {});
+    expect(push).toHaveBeenCalledOnce();
   });
 });

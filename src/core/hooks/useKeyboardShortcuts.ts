@@ -179,6 +179,10 @@ export function useKeyboardShortcuts() {
     },
   });
 
+  // One sync at a time: holding the keys down repeats the shortcut.
+  const isSyncing =
+    pushMutation.isPending || pullMutation.isPending || fetchMutation.isPending;
+
   // Open repo shortcut - dispatches custom event
   useShortcut("mod+o", () => {
     document.dispatchEvent(new CustomEvent("open-repository-dialog"));
@@ -204,7 +208,7 @@ export function useKeyboardShortcuts() {
   useShortcut(
     "mod+shift+u",
     () => {
-      if (status) {
+      if (status && !isSyncing) {
         pushMutation.mutate();
       }
     },
@@ -215,7 +219,7 @@ export function useKeyboardShortcuts() {
   useShortcut(
     "mod+shift+l",
     () => {
-      if (status) {
+      if (status && !isSyncing) {
         pullMutation.mutate();
       }
     },
@@ -226,7 +230,7 @@ export function useKeyboardShortcuts() {
   useShortcut(
     "mod+shift+f",
     () => {
-      if (status) {
+      if (status && !isSyncing) {
         fetchMutation.mutate();
       }
     },
