@@ -311,7 +311,7 @@ pub async fn get_file_diff(
             get_staged_diff(&repo, &file_path, &mut diff_opts)?
         } else {
             // Unstaged diff: index -> workdir
-            get_unstaged_diff(&repo, &file_path, &mut diff_opts, &repo_path)?
+            get_unstaged_diff(&repo, &file_path, &mut diff_opts)?
         };
 
         Ok(FileDiff {
@@ -422,8 +422,12 @@ fn get_unstaged_diff(
     repo: &git2::Repository,
     file_path: &str,
     diff_opts: &mut git2::DiffOptions,
-    repo_path: &std::path::Path,
 ) -> Result<(String, String, Vec<DiffHunk>, bool), GitError> {
+    diff_opts
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .show_untracked_content(true)
+        .include_typechange(true);
     let diff = repo.diff_index_to_workdir(None, Some(diff_opts))?;
 
     let (hunks, _detailed, is_binary) = extract_hunks_from_diff(&diff, false)?;
@@ -439,21 +443,34 @@ fn get_unstaged_diff(
         if blob.is_binary() {
             return Ok((String::new(), String::new(), hunks, true));
         }
-        String::from_utf8_lossy(blob.content()).to_string()
+        blob.content().to_vec()
     } else {
-        String::new()
+        Vec::new()
     };
 
-    // Get new content from workdir
-    let workdir_file = repo_path.join(file_path);
-    let new_content = if workdir_file.exists() {
-        std::fs::read_to_string(&workdir_file)
-            .map_err(|e| GitError::Internal(format!("Failed to read file: {}", e)))?
-    } else {
-        String::new()
+    // The new content comes from the diff, not from reading the file: that would
+    // follow symbolic links and fail on anything that is not UTF-8.
+    let new_content = match file_patch(&diff, file_path)? {
+        // libgit2 has no text for a file turned into a link or back.
+        Some(patch) if patch.delta().status() == git2::Delta::Typechange => {
+            let file = repo.workdir().unwrap_or(repo.path()).join(file_path);
+            match std::fs::read_link(&file) {
+                Ok(target) => target.to_string_lossy().into_owned().into_bytes(),
+                Err(_) => std::fs::read(&file).map_err(|e| {
+                    GitError::OperationFailed(format!("Failed to read {file_path}: {e}"))
+                })?,
+            }
+        }
+        Some(patch) => apply_changes(&old_content, &patch, |_, _| true)?,
+        None => old_content.clone(),
     };
 
-    Ok((old_content, new_content, hunks, false))
+    Ok((
+        String::from_utf8_lossy(&old_content).to_string(),
+        String::from_utf8_lossy(&new_content).to_string(),
+        hunks,
+        false,
+    ))
 }
 
 /// Get the diff for a specific file at a given commit.
@@ -720,5 +737,73 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = resolve_within_repo(dir.path(), "does_not_exist.png").unwrap_err();
         assert!(matches!(err, GitError::PathNotFound(_)));
+    }
+
+    fn commit_all(repo: &git2::Repository) {
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "c", &tree, &[&parent])
+            .unwrap();
+    }
+
+    /// `(old, new, is_binary)` as the unstaged diff viewer gets them.
+    fn unstaged(repo: &git2::Repository, path: &str) -> (String, String, bool) {
+        let (old, new, _, binary) =
+            get_unstaged_diff(repo, path, &mut file_diff_options(path)).unwrap();
+        (old, new, binary)
+    }
+
+    #[test]
+    fn unstaged_diff_of_non_utf8_and_untracked_files() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let write = |name: &str, content: &[u8]| {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        };
+        write("latin1.txt", b"caf\xe9\n");
+        commit_all(&repo);
+        write("latin1.txt", b"caf\xe9\nnew\n");
+        write("logo.png", b"\x89PNG\0\0\xff");
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        write("sub/new.txt", b"hello");
+
+        let text = |s: &str| s.to_string();
+        assert_eq!(
+            unstaged(&repo, "latin1.txt"),
+            (text("caf\u{fffd}\n"), text("caf\u{fffd}\nnew\n"), false)
+        );
+        assert!(unstaged(&repo, "logo.png").2, "untracked image is binary");
+        assert_eq!(unstaged(&repo, "sub/new.txt"), (text(""), text("hello"), false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unstaged_diff_of_a_symlink_shows_its_target_path() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let link = dir.path().join("link");
+        std::fs::create_dir(dir.path().join("folder")).unwrap();
+        std::os::unix::fs::symlink("gone", &link).unwrap();
+        std::fs::write(dir.path().join("file"), "text\n").unwrap();
+        commit_all(&repo);
+        for target in ["folder", "missing"] {
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            assert_eq!(
+                unstaged(&repo, "link"),
+                ("gone".to_string(), target.to_string(), false)
+            );
+        }
+        // A file replaced by a link.
+        std::fs::remove_file(dir.path().join("file")).unwrap();
+        std::os::unix::fs::symlink("gone", dir.path().join("file")).unwrap();
+        assert_eq!(
+            unstaged(&repo, "file"),
+            ("text\n".to_string(), "gone".to_string(), false)
+        );
     }
 }
