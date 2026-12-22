@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
 test("leaves the diff views without an editor error", async ({
@@ -28,4 +29,26 @@ test("shows a change of indentation", async ({ app, page, repo }) => {
   await app.open(repo);
   await page.getByText("app.ts").first().click();
   await expect(page.locator(".line-insert").first()).toBeVisible();
+});
+
+const lines = (n: number) =>
+  Array.from({ length: n }, (_, i) => `line ${i + 1}`);
+const text = (l: string[]) => `${l.join("\n")}\n`;
+
+async function openDiff(page: Page, file: string) {
+  await page.getByText(file).first().click();
+  await page.getByRole("button", { name: "Expand diff to full view" }).click();
+  await expect(page.locator(".line-stage-checkbox").first()).toBeVisible();
+}
+
+test("stages one hunk with its button", async ({ app, page, repo }) => {
+  const old = lines(30);
+  repo.commit("base", { "a.txt": text(old) });
+  repo.write("a.txt", text(["top", ...old, "bottom"]));
+  await app.open(repo);
+  await openDiff(page, "a.txt");
+  await page.getByText("Stage Hunk").nth(1).click();
+  await expect
+    .poll(() => repo.git("show", ":a.txt"))
+    .toBe([...old, "bottom"].join("\n"));
 });

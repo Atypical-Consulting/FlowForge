@@ -130,6 +130,8 @@ export function StagingDiffEditor({
       // Create ViewZone for each hunk
       for (const hunk of hunks) {
         const domNode = document.createElement("div");
+        // Monaco lays its text layer over the zones, which swallows the clicks.
+        domNode.style.zIndex = "1";
         domNode.style.display = "flex";
         domNode.style.alignItems = "center";
         domNode.style.justifyContent = "space-between";
