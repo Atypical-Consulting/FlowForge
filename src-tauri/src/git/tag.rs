@@ -4,6 +4,7 @@ use specta_typescript::Number;
 use tauri::State;
 
 use crate::git::error::GitError;
+use crate::git::history::decode;
 use crate::git::repository::RepositoryState;
 
 /// Information about a git tag.
@@ -51,15 +52,15 @@ fn collect_tags(repo: &git2::Repository) -> Result<Vec<TagInfo>, GitError> {
             let tagger_info = tag.tagger().map(|sig: git2::Signature| {
                 format!(
                     "{} <{}>",
-                    sig.name().unwrap_or(""),
-                    sig.email().unwrap_or("")
+                    decode(sig.name_bytes()),
+                    decode(sig.email_bytes())
                 )
             });
             TagInfo {
                 name: name.to_string(),
                 oid: oid.to_string(),
                 target_oid: target.id().to_string(),
-                message: tag.message().ok().flatten().map(|m: &str| m.trim().to_string()),
+                message: tag.message_bytes().map(|m| decode(m).trim().to_string()),
                 tagger: tagger_info,
                 is_annotated: true,
                 created_at_ms: tag

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use tauri::State;
 
 use crate::git::error::GitError;
+use crate::git::history::decode;
 use crate::git::repository::RepositoryState;
 
 /// Daily commit count for a specific date.
@@ -155,8 +156,8 @@ pub async fn get_repo_insights(
 
             // Aggregate author stats
             let author = commit.author();
-            let name = author.name().unwrap_or("Unknown").to_string();
-            let email = author.email().unwrap_or("unknown").to_string();
+            let name = decode(author.name_bytes());
+            let email = decode(author.email_bytes());
 
             authors
                 .entry(email.clone())
@@ -273,7 +274,7 @@ pub async fn get_branch_health(
                 .map(|dt| dt.format("%Y-%m-%d").to_string())
                 .unwrap_or_else(|| "unknown".to_string());
             let last_commit_timestamp_ms = (ts as f64) * 1000.0;
-            let last_commit_message = commit.summary().ok().flatten().unwrap_or("").to_string();
+            let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
 
             // Compute ahead/behind vs HEAD
             let branch_oid = commit.id();

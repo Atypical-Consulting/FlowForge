@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use tauri::State;
 
 use crate::git::error::GitError;
+use crate::git::history::decode;
 use crate::git::repository::RepositoryState;
 
 /// Branch type classification for Gitflow-based coloring.
@@ -205,8 +206,8 @@ async fn get_commit_graph_impl(
                     nodes.push(GraphNode {
                         oid: oid.to_string(),
                         short_oid: oid.to_string()[..7].to_string(),
-                        message: commit.summary().ok().flatten().unwrap_or("").to_string(),
-                        author: author.name().unwrap_or("Unknown").to_string(),
+                        message: decode(commit.summary_bytes().unwrap_or_default()),
+                        author: decode(author.name_bytes()),
                         timestamp_ms: (commit.time().seconds() as f64) * 1000.0,
                         parents: parent_oids,
                         branch_type: BranchType::Other, // Will be set by ideological assignment

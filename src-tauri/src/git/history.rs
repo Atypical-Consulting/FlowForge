@@ -76,6 +76,14 @@ fn log_revwalk(repo: &git2::Repository) -> Result<Option<git2::Revwalk<'_>>, Git
     Ok(Some(revwalk))
 }
 
+/// Text of a commit field. Git does not enforce UTF-8, and what is not UTF-8 in
+/// practice is Latin-1 from an older or misconfigured client.
+pub(crate) fn decode(bytes: &[u8]) -> String {
+    std::str::from_utf8(bytes)
+        .map(str::to_string)
+        .unwrap_or_else(|_| bytes.iter().map(|&b| char::from(b)).collect())
+}
+
 fn commit_summary(repo: &git2::Repository, oid: git2::Oid) -> Option<CommitSummary> {
     let commit = repo.find_commit(oid).ok()?;
     let author = commit.author();
@@ -83,9 +91,9 @@ fn commit_summary(repo: &git2::Repository, oid: git2::Oid) -> Option<CommitSumma
     Some(CommitSummary {
         oid: oid.to_string(),
         short_oid: format!("{:.7}", oid),
-        message_subject: commit.summary().ok().flatten().unwrap_or("").to_string(),
-        author_name: author.name().unwrap_or("Unknown").to_string(),
-        author_email: author.email().unwrap_or("").to_string(),
+        message_subject: decode(commit.summary_bytes().unwrap_or_default()),
+        author_name: decode(author.name_bytes()),
+        author_email: decode(author.email_bytes()),
         timestamp_ms: (author.when().seconds() as f64) * 1000.0,
     })
 }
@@ -131,9 +139,7 @@ pub(crate) fn find_commits_by_message(
             let Ok(commit) = repo.find_commit(*oid) else {
                 return false;
             };
-            commit
-                .message()
-                .unwrap_or("")
+            decode(commit.message_bytes())
                 .to_lowercase()
                 .contains(&query_lower)
         })
@@ -254,12 +260,12 @@ fn commit_details(repo: &git2::Repository, oid: &str) -> Result<CommitDetails, G
     Ok(CommitDetails {
         oid: commit_oid.to_string(),
         short_oid: format!("{:.7}", commit_oid),
-        message: commit.message().unwrap_or("").to_string(),
-        author_name: author.name().unwrap_or("Unknown").to_string(),
-        author_email: author.email().unwrap_or("").to_string(),
+        message: decode(commit.message_bytes()),
+        author_name: decode(author.name_bytes()),
+        author_email: decode(author.email_bytes()),
         author_timestamp_ms: (author.when().seconds() as f64) * 1000.0,
-        committer_name: committer.name().unwrap_or("Unknown").to_string(),
-        committer_email: committer.email().unwrap_or("").to_string(),
+        committer_name: decode(committer.name_bytes()),
+        committer_email: decode(committer.email_bytes()),
         committer_timestamp_ms: (committer.when().seconds() as f64) * 1000.0,
         parent_oids,
         files_changed: files,
@@ -475,5 +481,22 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!((files[0].path.as_str(), files[0].status.as_str()), ("new.txt", "renamed"));
         assert_eq!((files[0].additions, files[0].deletions), (0, 0));
+    }
+
+    #[test]
+    fn latin1_commit_is_readable_and_searchable() {
+        let (_dir, repo) = init_repo();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut raw = format!("tree {}\nparent {}\n", head.tree_id(), head.id()).into_bytes();
+        raw.extend_from_slice(b"author Ren\xe9 <r@x> 1700000000 +0100\n");
+        raw.extend_from_slice(b"committer Ren\xe9 <r@x> 1700000000 +0100\n");
+        raw.extend_from_slice(b"encoding ISO-8859-1\n\nfix: caf\xe9\n");
+        let oid = repo.odb().unwrap().write(git2::ObjectType::Commit, &raw).unwrap();
+        repo.reference("refs/heads/main", oid, true, "").unwrap();
+
+        let commit = list_commit_history(&repo, 0, 1).unwrap().remove(0);
+        assert_eq!(commit.message_subject, "fix: caf\u{e9}");
+        assert_eq!(commit.author_name, "Ren\u{e9}");
+        assert_eq!(find_commits_by_message(&repo, "CAF\u{c9}", 5).unwrap().len(), 1);
     }
 }
