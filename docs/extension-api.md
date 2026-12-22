@@ -16,7 +16,12 @@ Source: `src/framework/extension-system/ExtensionAPI.ts`
 | `contributeStatusBar(config)` | requires-trust | Add a status bar widget |
 | `onDidGit(operation, handler)` | sandbox-safe | Listen for post-operation git events |
 | `onWillGit(operation, handler)` | sandbox-safe | Listen for pre-operation git events (can cancel) |
+| `onDidNavigate(handler)` | sandbox-safe | Listen for blades being opened and closed |
+| `events` | sandbox-safe | Send events to other extensions, and listen to theirs |
+| `settings` | sandbox-safe | Values kept for this extension across restarts |
 | `onDispose(disposable)` | sandbox-safe | Register cleanup callback |
+| `registerMachine(config)` | requires-trust | Start an XState machine, stopped with the extension |
+| `getMachineActor(id)`, `onMachineTransition(id, handler)` | requires-trust | Read and follow a registered machine |
 | `cleanup()` | internal | Remove all registrations (called by host) |
 
 Methods marked **requires-trust** accept React components, closures, or store references that cannot be serialized across a Worker boundary. Only `built-in` and `user-trusted` extensions may call these methods.
@@ -155,6 +160,44 @@ api.onWillGit("commit", (context) => {
 
 **Supported operations:** `onDidGit` fires for `commit`, `push`, `pull`, `fetch`, `checkout`, `merge`, `merge-abort`, `branch-create`, and `branch-delete`. `onWillGit` currently fires only for `commit`.
 **Sandbox safety:** sandbox-safe (serializable `GitHookContext` input/output)
+
+## Navigation
+
+```typescript
+api.onDidNavigate(({ action, blade, stackDepth }) => {
+  // action: "push" | "pop" | "replace" | "reset"
+  // blade: the one on top now, { type, props }
+});
+```
+
+Returns a function that stops listening. The extension stops listening by itself when it is deactivated.
+
+**Sandbox safety:** sandbox-safe (serializable `BladeNavigationEvent`)
+
+## Events and Settings
+
+```typescript
+api.events.emit("done", { count: 3 });          // sent as ext:{id}:done
+api.events.on("ext:other:done", (payload) => { /* ... */ });
+
+await api.settings.set("limit", 20);
+const limit = await api.settings.get("limit", 10);  // 10 when unset
+```
+
+**Sandbox safety:** sandbox-safe (serializable payloads and values)
+
+## State Machines
+
+```typescript
+const actor = api.registerMachine({
+  id: "my-flow",             // becomes ext:{id}:my-flow
+  machine: myMachine,        // XState machine, started at once
+});
+api.onMachineTransition("ext:{id}:my-flow", (snapshot) => { /* ... */ });
+```
+
+**Config interface:** `ExtensionMachineConfig`
+**Sandbox safety:** requires-trust (accepts an XState machine)
 
 ## Lifecycle
 
