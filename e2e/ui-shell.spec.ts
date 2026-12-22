@@ -57,7 +57,9 @@ test("Open and Clone Repository work while a repository is open", async ({
 
   app.dialogAnswers.push(app.home);
   await page.keyboard.press(`${mod()}+o`);
-  await expect(page.getByText(/is not a Git repository/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Initialize Repository" }),
+  ).toBeVisible();
 
   app.dialogAnswers.push(other.path);
   await page.getByRole("menuitem", { name: "File" }).click();

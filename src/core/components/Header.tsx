@@ -1,7 +1,11 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useSelector } from "@xstate/react";
 import { useCallback, useEffect, useState } from "react";
-import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
+import { openBlade } from "@/framework/layout/bladeOpener";
+import {
+  getBladeRegistration,
+  useBladeRegistry,
+} from "@/framework/layout/bladeRegistry";
 import { useNavigationActorRef } from "@/framework/layout/navigation/context";
 import { selectBladeStack } from "@/framework/layout/navigation/selectors";
 import { toast } from "@/framework/stores/toast";
@@ -87,7 +91,11 @@ export function Header() {
       if (typeof path !== "string") return;
       const isRepo = await commands.isGitRepository(path);
       if (isRepo.status === "ok" && !isRepo.data) {
-        toast.error(`${path} is not a Git repository`);
+        if (getBladeRegistration("init-repo")) {
+          openBlade("init-repo", { directoryPath: path });
+        } else {
+          toast.error(`${path} is not a Git repository`);
+        }
         return;
       }
       await handleRepoSwitch(path);

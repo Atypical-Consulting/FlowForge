@@ -1,4 +1,3 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
@@ -26,32 +25,6 @@ describe("repository extension, with a repository open", () => {
   });
 
   afterEach(() => api.cleanup());
-
-  it("opens another repository from the Open Repository command", async () => {
-    vi.mocked(open).mockResolvedValue("/b");
-    mockCommands.isGitRepository.mockResolvedValue({
-      status: "ok",
-      data: true,
-    });
-    mockCommands.openRepository.mockResolvedValue({
-      status: "ok",
-      data: { repoPath: "/b" },
-    });
-
-    document.dispatchEvent(new CustomEvent("open-repository-dialog"));
-
-    await vi.waitFor(() =>
-      expect(useGitOpsStore.getState().repoStatus?.repoPath).toBe("/b"),
-    );
-  });
-
-  it("offers the clone form from the Clone Repository command", async () => {
-    document.dispatchEvent(new CustomEvent("clone-repository-dialog"));
-
-    expect(
-      getNavigationActor().getSnapshot().context.bladeStack.at(-1)?.title,
-    ).toBe("Clone Repository");
-  });
 
   it("refreshes the status and header from the Refresh All button", async () => {
     mockCommands.getRepositoryStatus.mockResolvedValue({

@@ -158,7 +158,9 @@ test("stages files with the keyboard", async ({ app, page, repo }) => {
   await page.keyboard.press("Space");
   await expect.poll(staged).toBe("b.txt");
   // Still in the list after the row moved to the other section.
-  await expect(page.getByText("Staged Changes")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Unstage b.txt" }),
+  ).toBeAttached();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Space");
   await expect.poll(staged).toBe("a.txt\nb.txt");

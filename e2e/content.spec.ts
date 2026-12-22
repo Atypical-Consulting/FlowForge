@@ -86,10 +86,6 @@ test("clones a local repository while another one is open", async ({
   origin.commit("first", { "a.txt": "a\n" });
   const target = join(tmp, "clones");
   mkdirSync(target);
-  // The harness has no path plugin; only the home folder is asked for here
-  const invoke = app.invoke.bind(app);
-  app.invoke = async (cmd, args) =>
-    cmd.startsWith("plugin:path|") ? { ok: tmp } : invoke(cmd, args);
   await app.open(repo);
 
   await page.keyboard.press(`${await mod(page)}+Shift+o`);

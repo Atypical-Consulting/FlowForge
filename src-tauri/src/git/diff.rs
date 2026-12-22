@@ -459,7 +459,15 @@ fn get_unstaged_diff(
 
     // The new content comes from the diff, not from reading the file: that would
     // follow symbolic links and fail on anything that is not UTF-8.
+    let conflicted = index.conflict_get(Path::new(file_path)).is_ok();
     let new_content = match file_patch(&diff, file_path)? {
+        // Nor any for a conflicted file: its markers are only on disk.
+        _ if conflicted => match std::fs::read(repo.workdir().unwrap_or(repo.path()).join(file_path)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            content => content.map_err(|e| {
+                GitError::OperationFailed(format!("Failed to read {file_path}: {e}"))
+            })?,
+        },
         // libgit2 has no text for a file turned into a link or back.
         Some(patch) if patch.delta().status() == git2::Delta::Typechange => {
             let file = repo.workdir().unwrap_or(repo.path()).join(file_path);
@@ -707,6 +715,7 @@ fn get_blob_content(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gitflow::test_support::{checkout, commit_file, create_and_checkout, init_repo};
 
     #[test]
     fn resolve_within_repo_accepts_contained_file() {
@@ -775,6 +784,21 @@ mod tests {
         let (old, new, _, binary) =
             get_unstaged_diff(repo, path, &mut file_diff_options(path)).unwrap();
         (old, new, binary)
+    }
+
+    #[test]
+    fn unstaged_diff_of_a_conflicted_file_has_the_markers() {
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "a.txt", "theirs\n", "theirs");
+        checkout(&repo, "main");
+        commit_file(&repo, "a.txt", "ours\n", "ours");
+        crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
+
+        let (_, new, _, _) =
+            get_unstaged_diff(&repo, "a.txt", &mut file_diff_options("a.txt")).unwrap();
+        assert!(new.contains("<<<<<<<") && new.contains("theirs\n"), "{new}");
     }
 
     #[test]

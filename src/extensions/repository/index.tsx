@@ -8,7 +8,6 @@ import {
   isRepositoryOpen,
   useGitOpsStore as useRepositoryStore,
 } from "../../core/stores/domain/git-ops";
-import { pickAndSwitchRepository } from "./lib/switchRepository";
 
 /** Shared repo-open condition (same source as the welcome-screen switch). */
 const whenRepoOpen = isRepositoryOpen;
@@ -21,12 +20,6 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   const RepoBrowserBlade = lazy(() =>
     import("./blades/RepoBrowserBlade").then((m) => ({
       default: m.RepoBrowserBlade,
-    })),
-  );
-
-  const CloneRepositoryBlade = lazy(() =>
-    import("./blades/CloneRepositoryBlade").then((m) => ({
-      default: m.CloneRepositoryBlade,
     })),
   );
 
@@ -44,29 +37,6 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     renderTitleContent: (props: { path?: string }) => (
       <BladeBreadcrumb path={props.path || ""} />
     ),
-  });
-
-  api.registerBlade({
-    type: "clone-repository",
-    title: "Clone Repository",
-    component: CloneRepositoryBlade,
-    lazy: true,
-    singleton: true,
-  });
-
-  // ── Open / clone while a repository is open ─────────────────────────
-  // The welcome screen answers these events itself when none is.
-  const openDialog = () => {
-    if (isRepositoryOpen()) pickAndSwitchRepository();
-  };
-  const openCloneForm = () => {
-    if (isRepositoryOpen()) openBlade("ext:repository:clone-repository", {});
-  };
-  document.addEventListener("open-repository-dialog", openDialog);
-  document.addEventListener("clone-repository-dialog", openCloneForm);
-  api.onDispose(() => {
-    document.removeEventListener("open-repository-dialog", openDialog);
-    document.removeEventListener("clone-repository-dialog", openCloneForm);
   });
 
   // ── Commands ────────────────────────────────────────────────────────

@@ -49,6 +49,8 @@ class Backend {
         }
       },
     );
+    // The page can still call while the test is being torn down.
+    this.child.stdin?.on("error", () => {});
     this.child.on("exit", (code) => {
       for (const settle of this.pending.values())
         settle({ err: `backend exited (${code})\n${this.log}` });
@@ -164,6 +166,7 @@ export class App {
       case "plugin:dialog|save":
         return { ok: this.dialogAnswers.shift() ?? null };
     }
+    if (cmd === "plugin:path|resolve_directory") return { ok: this.home };
     if (cmd.startsWith("plugin:opener|")) {
       this.opened.push(args.url ?? args.path ?? args.paths);
       return { ok: null };
@@ -258,7 +261,7 @@ export const test = base.extend<Fixtures>({
       const response = await route.fetch();
       // tauri-build hashes the inline scripts of index.html the same way.
       const hashes = [
-        ...(await response.text()).matchAll(/<script>([\s\S]*?)<\/script>/g),
+        ...(await response.text()).matchAll(/<script>([\s\S]*?)<\/script>/gi),
       ].map(
         ([, code]) =>
           `'sha256-${createHash("sha256").update(code).digest("base64")}'`,

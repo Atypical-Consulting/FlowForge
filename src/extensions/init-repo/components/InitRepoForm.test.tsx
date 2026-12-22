@@ -36,6 +36,7 @@ describe("InitRepoForm", () => {
     for (const command of Object.values(mockCommands)) {
       command.mockResolvedValue(ok());
     }
+    mockCommands.openRepository.mockResolvedValue(ok({ repoPath: "/tmp/new" }));
     mockCommands.getStagingStatus.mockResolvedValue(
       ok({ staged: [], unstaged: [], untracked: [] }),
     );
