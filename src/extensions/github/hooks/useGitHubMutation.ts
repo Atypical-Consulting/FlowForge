@@ -21,7 +21,7 @@ interface MergePullRequestParams {
 /**
  * Mutation hook for merging a pull request.
  *
- * On success, invalidates both the PR detail and PR list queries.
+ * Invalidates both the PR detail and PR list queries, whatever the outcome.
  */
 export function useMergePullRequest(owner: string, repo: string) {
   const queryClient = useQueryClient();
@@ -44,6 +44,10 @@ export function useMergePullRequest(owner: string, repo: string) {
     },
     onSuccess: (_data, variables) => {
       toast.success(`Pull request #${variables.pullNumber} merged`);
+    },
+    // Also after a refusal: it often means that what is displayed is outdated
+    // (new commits, already merged), and a retry needs the new head.
+    onSettled: (_data, _error, variables) => {
       queryClient.invalidateQueries({
         queryKey: [
           "ext:github",

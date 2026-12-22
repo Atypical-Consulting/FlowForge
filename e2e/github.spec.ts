@@ -136,6 +136,37 @@ test("sends the merge message as a title and a body", async ({
   ]);
 });
 
+test("reloads a pull request whose head has moved", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  let headSha = "sha-1";
+  app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
+  app.stubs.set("github_get_pull_request", () => ({
+    ok: pull(1, { headSha }),
+  }));
+  app.stubs.set("github_merge_pull_request", (args) =>
+    args.sha === headSha
+      ? { ok: { merged: true, sha: "x", message: "" } }
+      : { err: { type: "HeadChanged", message: "Head branch was modified" } },
+  );
+  await run(app, "View Pull Requests");
+  await ui.getByText("Pull 1").click();
+  await expect(ui.getByRole("heading", { name: "Pull 1" })).toBeVisible();
+  headSha = "sha-2";
+  await ui.getByRole("button", { name: "Merge", exact: true }).click();
+  const loads = () => sent(app, "github_get_pull_request").length;
+  const before = loads();
+  const merge = ui.getByRole("button", { name: "Merge Pull Request" });
+  await merge.click();
+  await expect(ui.getByText(/Head branch was modified/)).toBeVisible();
+  await expect.poll(loads).toBeGreaterThan(before);
+  await merge.click();
+  await expect(ui.getByText("Pull request #1 merged")).toBeVisible();
+});
+
 test("names the remote selector", async ({ app, page: ui, repo }) => {
   repo.git("remote", "add", "fork", "https://github.com/me/r.git");
   await signedIn(app, repo);
