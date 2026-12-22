@@ -96,7 +96,9 @@ pub struct RemoteInfo {
     pub pushes_here: bool,
 }
 
-fn list_remotes(repo: &git2::Repository) -> Result<Vec<RemoteInfo>, GitError> {
+/// Where git pulls the branch checked out from, and where it pushes it to: names
+/// of remotes, or addresses.
+fn remotes_of_head(repo: &git2::Repository) -> Result<(Option<String>, Option<String>), GitError> {
     let config = repo.config()?.snapshot()?;
     let get = |key: &str| config.get_string(key).ok();
     let head = repo.find_reference("HEAD")?;
@@ -105,7 +107,16 @@ fn list_remotes(repo: &git2::Repository) -> Result<Vec<RemoteInfo>, GitError> {
     let pull = of_branch("remote");
     let push =
         of_branch("pushRemote").or_else(|| get("remote.pushDefault")).or_else(|| pull.clone());
+    Ok((pull, push))
+}
 
+/// Not the name of a remote, be it one that was removed.
+fn is_address(repo: &git2::Repository, remote: &str) -> bool {
+    remote.contains(['/', '\\', ':']) && repo.find_remote(remote).is_err()
+}
+
+fn list_remotes(repo: &git2::Repository) -> Result<Vec<RemoteInfo>, GitError> {
+    let (pull, push) = remotes_of_head(repo)?;
     let mut result = Vec::new();
     for name in repo.remotes()?.iter().filter_map(Result::ok) {
         if let Ok(remote) = repo.find_remote(name) {
@@ -261,9 +272,16 @@ pub fn push_branch(
     remote_name: &str,
     progress: ProgressSink,
 ) -> Result<SyncResult, GitError> {
-    let mut remote_obj = repo
-        .find_remote(remote_name)
-        .map_err(|_| GitError::RemoteNotFound(remote_name.to_string()))?;
+    // `gh pr checkout` gives the branch of a fork an address, not a remote. The
+    // caller only knows remotes, and pushing it to one of those is a mistake.
+    let address = remotes_of_head(repo)?.1.filter(|to| is_address(repo, to));
+    let remote_name = address.as_deref().unwrap_or(remote_name);
+    let mut remote_obj = match &address {
+        Some(address) => repo.remote_anonymous(address)?,
+        None => repo
+            .find_remote(remote_name)
+            .map_err(|_| GitError::RemoteNotFound(remote_name.to_string()))?,
+    };
 
     let (branch_name, local_oid) = current_branch(repo, "push")?;
     let (target, set_upstream) = push_target(repo, remote_name, &branch_name);
@@ -289,6 +307,8 @@ pub fn push_branch(
             }
             ahead as u32
         }
+        // Nothing is known of what is there.
+        None if address.is_some() => 0,
         None => count_new_commits(
             repo,
             &[local_oid],
@@ -491,13 +511,13 @@ fn untracked_source(
     let config = repo.config().ok()?.snapshot().ok()?;
     let get = |key: &str| config.get_string(&format!("branch.{branch_name}.{key}")).ok();
     let (remote, merge) = (get("remote")?, get("merge")?);
-    let tracked = if remote == remote_name {
-        repo.branch_upstream_name(&format!("refs/heads/{branch_name}")).is_ok()
+    let untracked = if remote == remote_name {
+        repo.branch_upstream_name(&format!("refs/heads/{branch_name}")).is_err()
     } else {
         // Another remote was asked for, unless this one has no name to ask for.
-        repo.find_remote(&remote).is_ok()
+        remote == "." || is_address(repo, &remote)
     };
-    (!tracked && git_available()).then_some((remote, merge))
+    (untracked && git_available()).then_some((remote, merge))
 }
 
 fn fetch_with_git(
@@ -1041,6 +1061,26 @@ mod tests {
             assert_eq!(fx.work.head().unwrap().target(), Some(new), "{remote} {merge}");
             assert_eq!(result.commits_transferred, 1);
         }
+    }
+
+    #[test]
+    fn a_branch_of_a_fork_without_a_name_is_pushed_to_the_fork() {
+        let fx = fixture();
+        let fork_path = fx._dir.path().join("fork.git");
+        let fork = git2::Repository::init_bare(&fork_path).unwrap();
+        let before = fx.work.head().unwrap().target().unwrap();
+        let mut config = fx.work.config().unwrap();
+        config.set_str("branch.main.remote", fork_path.to_str().unwrap()).unwrap();
+        config.set_str("branch.main.merge", "refs/heads/main").unwrap();
+        let new = commit_file(&fx.work, "b.txt", "b");
+
+        push_branch(&fx.work, "origin", noop_sink()).unwrap();
+
+        assert_eq!(fork.refname_to_id("refs/heads/main").unwrap(), new);
+        let origin = git2::Repository::open(&fx.bare).unwrap();
+        assert_eq!(origin.refname_to_id("refs/heads/main").unwrap(), before);
+        let remote = fx.work.config().unwrap().get_string("branch.main.remote").unwrap();
+        assert_eq!(remote, fork_path.to_str().unwrap());
     }
 
     #[test]
