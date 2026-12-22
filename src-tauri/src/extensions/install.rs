@@ -8,9 +8,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use tauri::ipc::Channel;
 
 use super::manifest::ExtensionManifest;
-use crate::git::credentials::create_credentials_callback;
+use crate::git::clone::clone_into;
 
 /// Validate an extension `id` before it is used to build a filesystem path.
 ///
@@ -87,16 +88,10 @@ pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchR
     let url_clone = git_url.clone();
     let path_clone = temp_path.clone();
 
-    // Clone the repository (blocking git2 operation)
+    // Clone the repository (blocking)
     tokio::task::spawn_blocking(move || {
-        let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.credentials(create_credentials_callback());
-        let mut options = git2::FetchOptions::new();
-        options.remote_callbacks(callbacks);
-        git2::build::RepoBuilder::new()
-            .fetch_options(options)
-            .clone(&url_clone, &path_clone)
-            .map_err(|e| format!("Failed to clone repository '{}': {}", url_clone, e))
+        clone_into(&url_clone, &path_clone, Channel::new(|_| Ok(())), || false)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("Clone task failed: {}", e))??;

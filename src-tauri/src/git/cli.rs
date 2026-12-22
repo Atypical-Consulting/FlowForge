@@ -3,7 +3,7 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use crate::git::error::GitError;
 
@@ -22,6 +22,19 @@ pub(crate) fn git_command() -> Command {
     command.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
     #[cfg(target_os = "macos")]
     command.env("PATH", search_path());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // ssh asks for passphrases on the terminal the app was started from,
+        // where nobody looks. Without one it fails, and says why.
+        // SAFETY: setsid is allowed between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                setsid();
+                Ok(())
+            });
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -29,6 +42,26 @@ pub(crate) fn git_command() -> Command {
         command.creation_flags(CREATE_NO_WINDOW);
     }
     command
+}
+
+#[cfg(unix)]
+unsafe extern "C" {
+    fn setsid() -> i32;
+    fn killpg(group: i32, signal: i32) -> i32;
+}
+
+/// End a `git_command` and the programs it started: ssh, hooks, filters.
+pub(crate) fn end(child: &mut Child) {
+    #[cfg(unix)]
+    // SAFETY: a plain system call. The child leads its own group, see above, and
+    // its number is not given to another process before `wait`.
+    unsafe {
+        const SIGKILL: i32 = 9;
+        killpg(child.id() as i32, SIGKILL);
+    }
+    #[cfg(windows)]
+    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
+    let _ = child.kill();
 }
 
 /// An app started from the Finder does not get the shell's PATH, where hooks
