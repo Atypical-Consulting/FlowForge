@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getStore } from "@/framework/stores/persistence/tauri";
+import { useGitOpsStore } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
 
 export interface RecentRepo {
@@ -50,16 +51,18 @@ export function recordRecentRepo(
   path: string,
   name?: string,
 ): Promise<RecentRepo[] | null> {
+  // The user may have picked a folder inside the repository that is now open.
+  const root = useGitOpsStore.getState().repoStatus?.repoPath ?? path;
   return changeRecentRepos((existing) => {
     const pinned = pinnedPaths();
-    const others = existing.filter((r) => r.path !== path);
+    const others = existing.filter((r) => r.path !== root && r.path !== path);
     // Drop the oldest entries over the limit, but never a pinned one
     const isPinned = (r: RecentRepo) => pinned.includes(r.path);
     let room = MAX_RECENT_REPOS - 1 - others.filter(isPinned).length;
     return [
       {
-        path,
-        name: name || path.split(/[/\\]/).filter(Boolean).pop() || path,
+        path: root,
+        name: name || root.split(/[/\\]/).filter(Boolean).pop() || root,
         lastOpened: Date.now(),
       },
       ...others.filter((r) => isPinned(r) || room-- > 0),

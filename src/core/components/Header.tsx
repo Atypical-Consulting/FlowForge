@@ -58,8 +58,8 @@ export function Header() {
         if (!(await openRepository(path))) return;
         await addRecentRepo(path);
 
-        const repoName = path.split(/[/\\]/).filter(Boolean).pop() || path;
-        toast.success(`Switched to ${repoName}`);
+        const { repoStatus } = useRepositoryStore.getState();
+        toast.success(`Switched to ${repoStatus?.repoName ?? path}`);
       } catch (e) {
         toast.error(
           `Failed to switch repository: ${e instanceof Error ? e.message : String(e)}`,

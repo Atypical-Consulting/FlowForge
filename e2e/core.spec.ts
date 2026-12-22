@@ -175,3 +175,30 @@ test("a failed 'Stash and Switch' says why and where the changes are", async ({
   await expect(page.getByText(/kept in the latest stash/)).toBeVisible();
   expect(repo.git("stash", "list")).toContain("before switching to develop");
 });
+
+test("opening a folder of a repository lists the repository once", async ({
+  app,
+  repo,
+  createRepo,
+  page,
+}) => {
+  const other = createRepo("other");
+  other.commit("feat: other", { "sub/a.txt": "a\n" });
+  const recent = () =>
+    ((app.settings["recent-repositories"] ?? []) as { path: string }[]).map(
+      (r) => r.path,
+    );
+  await app.launch();
+  await expect(page.getByText("Welcome to FlowForge")).toBeVisible();
+  for (const [folder, name] of [
+    [`${repo.path}/src`, "repo"],
+    [`${other.path}/sub`, "other"],
+    [repo.path, "repo"],
+  ]) {
+    app.dialogAnswers.push(folder);
+    await page.keyboard.press(`${mod()}+o`);
+    await expect(page.getByLabel(`Repository: ${name}`)).toBeVisible();
+    await expect.poll(() => recent()[0]).toMatch(new RegExp(`${name}$`));
+  }
+  expect(recent()).toEqual([repo.path, other.path]);
+});
