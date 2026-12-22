@@ -601,6 +601,18 @@ pub async fn stage_all(state: State<'_, RepositoryState>) -> Result<(), GitError
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Reset the index to HEAD and touch nothing else. `Repository::reset` would
+/// also drop MERGE_HEAD, turning the merge in progress into an ordinary commit.
+fn unstage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+    let mut index = repo.index()?;
+    match head_tree(repo)? {
+        Some(tree) => index.read_tree(&tree)?,
+        None => index.clear()?,
+    }
+    index.write()?;
+    Ok(())
+}
+
 /// Unstage all staged files.
 ///
 /// Resets the index to match HEAD, keeping workdir changes.
@@ -614,23 +626,7 @@ pub async fn unstage_all(state: State<'_, RepositoryState>) -> Result<(), GitErr
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        // Try to get HEAD commit
-        match repo.head() {
-            Ok(head_ref) => {
-                let head_commit = head_ref.peel_to_commit()?;
-                // Reset entire index to HEAD (mixed reset)
-                repo.reset(&head_commit.into_object(), git2::ResetType::Mixed, None)?;
-            }
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
-                // Fresh repo with no commits - clear the index
-                let mut index = repo.index()?;
-                index.clear()?;
-                index.write()?;
-            }
-            Err(e) => return Err(GitError::from(e)),
-        }
-
-        Ok(())
+        unstage_all_in_repo(&repo)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -1311,6 +1307,24 @@ mod tests {
         stage(&repo, "f");
         unstage_paths(&repo, &["f"]).unwrap();
         assert_eq!(git(&repo, &["status", "--porcelain"]), b"?? f\n");
+    }
+
+    #[test]
+    fn unstaging_everything_keeps_the_merge_in_progress() {
+        let (dir, repo) = repo_with("f", b"one\n");
+        git(&repo, &["checkout", "-qb", "topic"]);
+        fs::write(dir.path().join("new"), b"x\n").unwrap();
+        git(&repo, &["add", "new"]);
+        git(&repo, &["commit", "-qm", "topic"]);
+        git(&repo, &["checkout", "-q", "-"]);
+        git(&repo, &["merge", "--no-ff", "--no-commit", "topic"]);
+        let reflog = git(&repo, &["reflog"]);
+
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        unstage_all_in_repo(&repo).unwrap();
+        assert_eq!(git(&repo, &["status", "--porcelain"]), b"?? new\n");
+        assert_eq!(repo.state(), git2::RepositoryState::Merge);
+        assert_eq!(git(&repo, &["reflog"]), reflog);
     }
 
     /// Split `git diff` output into its file header and its hunks.
