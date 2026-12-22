@@ -7,6 +7,12 @@ import { SettingsField } from "./SettingsField";
 
 const GIT_CONFIG_DEBOUNCE_MS = 500;
 
+/**
+ * One write at a time: git locks its configuration file, and a slow write
+ * could put back what the next one replaced.
+ */
+let lastWrite: Promise<unknown> = Promise.resolve();
+
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 const inputClassName =
@@ -69,7 +75,9 @@ export function GitSettings() {
         setUserEmail(result.data.userEmail ?? "");
         setDefaultBranch(result.data.defaultBranch ?? "");
       } else {
-        setConfigError("Failed to load global git configuration.");
+        setConfigError(
+          `Failed to load global git configuration: ${getErrorMessage(result.error)}`,
+        );
       }
       setConfigLoading(false);
     }
@@ -95,7 +103,11 @@ export function GitSettings() {
     const save = async () => {
       pending.delete(key);
       setSaveStatus("saving");
-      const result = await commands.setGitGlobalConfig(key, value);
+      const write = lastWrite.then(() =>
+        commands.setGitGlobalConfig(key, value),
+      );
+      lastWrite = write.catch(() => {});
+      const result = await write;
       if (result.status === "ok") {
         setSaveStatus("saved");
       } else {
@@ -167,7 +179,9 @@ export function GitSettings() {
 
         {configError && (
           <div className="p-3 mb-4 bg-ctp-red/10 border border-ctp-red/30 rounded-md">
-            <p className="text-sm text-ctp-red">{configError}</p>
+            <p role="alert" className="text-sm text-ctp-red">
+              {configError}
+            </p>
           </div>
         )}
 

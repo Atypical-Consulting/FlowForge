@@ -4,7 +4,7 @@ import type { CreateWorktreeOptions, WorktreeInfo } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
-import { trackRepository } from "./trackRepository";
+import { trackFailure, trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface WorktreeSlice {
@@ -49,7 +49,7 @@ export const createWorktreeSlice: StateCreator<
       undefined,
       "gitOps:worktree/load",
     );
-    const isSameRepository = trackRepository(get);
+    const isSameRepository = trackRepository(get, "worktrees");
     const result = await commands.listWorktrees();
     if (!isSameRepository()) return;
     if (result.status === "ok") {
@@ -72,11 +72,13 @@ export const createWorktreeSlice: StateCreator<
       undefined,
       "gitOps:worktree/create",
     );
+    const belongsElsewhere = trackFailure(get);
     const result = await commands.createWorktree(options);
     if (result.status === "ok") {
       await get().loadWorktrees();
       return result.data;
     }
+    if (belongsElsewhere(result.error)) return null;
     set({
       worktreeMutationError: getErrorMessage(result.error),
       worktreeIsLoading: false,
@@ -90,11 +92,13 @@ export const createWorktreeSlice: StateCreator<
       undefined,
       "gitOps:worktree/delete",
     );
+    const belongsElsewhere = trackFailure(get);
     const result = await commands.deleteWorktree(name, force, deleteBranch);
     if (result.status === "ok") {
       await get().loadWorktrees();
       return true;
     }
+    if (belongsElsewhere(result.error)) return false;
     set({
       worktreeMutationError: getErrorMessage(result.error),
       worktreeIsLoading: false,

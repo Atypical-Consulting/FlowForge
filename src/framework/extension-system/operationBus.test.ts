@@ -38,6 +38,26 @@ describe("OperationBus", () => {
     expect(bHandler).toHaveBeenCalledTimes(1);
   });
 
+  it("delivers an operation that happens while the previous one is handled", async () => {
+    const bus = new OperationBus<TestOp, TestCtx>("TestBus");
+    const seen: unknown[] = [];
+    let finish = () => {};
+    bus.onDid(
+      "a",
+      (ctx) => {
+        seen.push(ctx);
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      },
+      "slow",
+    );
+    void bus.emitDid("a");
+    void bus.emitDid("a");
+    finish();
+    expect(seen).toHaveLength(2);
+  });
+
   it("suppresses nested re-entry of the SAME operation", async () => {
     const bus = new OperationBus<TestOp, TestCtx>("TestBus");
     const handler = vi.fn(async () => {

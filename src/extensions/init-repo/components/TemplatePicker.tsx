@@ -16,7 +16,7 @@ export function TemplatePicker() {
     setTemplateSource,
   } = useInitRepoStore();
 
-  const { data: templateList, isLoading } = useGitignoreTemplateList();
+  const { data: templateList, isLoading, error } = useGitignoreTemplateList();
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [focusIndex, setFocusIndex] = useState(-1);
@@ -144,6 +144,10 @@ export function TemplatePicker() {
               />
             ))}
           </div>
+        ) : error ? (
+          <p role="alert" className="px-3 py-4 text-sm text-ctp-red">
+            The templates could not be loaded: {error.message}
+          </p>
         ) : (
           <div
             ref={listRef}

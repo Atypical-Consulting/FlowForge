@@ -1,9 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ok = (data: unknown) => ({ status: "ok", data });
 const mocks = vi.hoisted(() => ({
+  goBack: vi.fn(),
   createCommit: vi.fn(),
   getLastCommitMessage: vi.fn(),
   getStagingStatus: vi.fn(),
@@ -15,13 +22,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../../../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("../../../../core/hooks/useBladeNavigation", () => ({
-  useBladeNavigation: () => ({ goBack: vi.fn() }),
+  useBladeNavigation: () => ({ goBack: mocks.goBack }),
 }));
-vi.mock("../../../../core/hooks/useBladeFormGuard", () => {
-  const guard = { markDirty: () => {}, markClean: () => {} };
-  return { useBladeFormGuard: () => guard };
-});
 
+import { useToastStore } from "@/framework/stores/toast";
+import { useGitOpsStore } from "../../../../core/stores/domain/git-ops";
 import { useConventionalStore } from "../../store";
 import { ConventionalCommitBlade } from "./ConventionalCommitBlade";
 
@@ -75,6 +80,54 @@ describe("ConventionalCommitBlade", () => {
     });
   });
 
+  it("keeps the draft when amend is unticked before the last commit is read", async () => {
+    let answer = () => {};
+    mocks.getLastCommitMessage.mockReturnValue(
+      new Promise((resolve) => {
+        answer = () => resolve(ok({ fullMessage: "fix(api): last commit" }));
+      }),
+    );
+    useConventionalStore.setState({ commitType: "feat", description: "mine" });
+    renderBlade();
+    fireEvent.click(amendBox());
+    fireEvent.click(amendBox());
+    await act(async () => answer());
+
+    expect(amendBox()).not.toBeChecked();
+    expect(description()).toHaveValue("mine");
+  });
+
+  it("says why the last commit cannot be amended", async () => {
+    mocks.getLastCommitMessage.mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "no commit yet" },
+    });
+    renderBlade();
+    fireEvent.click(amendBox());
+    await waitFor(() => expect(amendBox()).not.toBeChecked());
+    expect(useToastStore.getState().toasts.at(-1)?.message).toBe(
+      "Cannot amend the last commit: no commit yet",
+    );
+  });
+
+  it("stops amending when the branch changes, even while the form is closed", async () => {
+    const onBranch = (branchName: string) =>
+      useGitOpsStore.setState({
+        repoStatus: { repoPath: "/a", branchName } as never,
+      });
+    onBranch("main");
+    useConventionalStore.setState({ commitType: "feat", description: "mine" });
+    const { unmount } = renderBlade();
+    fireEvent.click(amendBox());
+    await waitFor(() => expect(description()).toHaveValue("last commit"));
+    unmount();
+    onBranch("side");
+    renderBlade();
+
+    await waitFor(() => expect(amendBox()).not.toBeChecked());
+    expect(description()).toHaveValue("mine");
+  });
+
   it("does not bring back a scope removed from a message in progress", async () => {
     mocks.inferScopeFromStaged.mockResolvedValue(ok("api"));
     useConventionalStore.setState({ commitType: "feat", description: "x" });
@@ -97,5 +150,42 @@ describe("ConventionalCommitBlade", () => {
       "aria-pressed",
       "true",
     );
+  });
+
+  describe("when the commit takes a while", () => {
+    let finish = () => {};
+    const commit = async () => {
+      mocks.createCommit.mockReturnValue(
+        new Promise((resolve) => {
+          finish = () => resolve(ok({}));
+        }),
+      );
+      useConventionalStore.setState({ commitType: "feat", description: "x" });
+      const blade = renderBlade();
+      const button = screen.getByRole("button", { name: "Commit" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => expect(mocks.createCommit).toHaveBeenCalled());
+      return blade;
+    };
+
+    it("keeps the next message typed meanwhile", async () => {
+      await commit();
+      fireEvent.change(description(), { target: { value: "next one" } });
+      finish();
+      await screen.findByRole("button", { name: "Commit" });
+      expect(description()).toHaveValue("next one");
+    });
+
+    it("does not close another panel once its own is gone", async () => {
+      const { unmount } = await commit();
+      vi.useFakeTimers();
+      unmount();
+      finish();
+      await vi.advanceTimersByTimeAsync(2000);
+      vi.useRealTimers();
+      expect(useConventionalStore.getState().description).toBe("");
+      expect(mocks.goBack).not.toHaveBeenCalled();
+    });
   });
 });

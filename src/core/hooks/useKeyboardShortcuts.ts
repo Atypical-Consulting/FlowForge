@@ -10,11 +10,13 @@ import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
 import { getErrorMessage } from "../lib/errors";
 import { showHistory } from "../lib/historyNavigation";
+import { INDEX_SCOPE } from "../lib/queryClient";
 import { runSync } from "../lib/syncRemote";
 import {
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useTopologyStore,
 } from "../stores/domain/git-ops";
+import { pinRepository } from "../stores/domain/git-ops/trackRepository";
 import { usePreferencesStore } from "../stores/domain/preferences";
 
 const ASCII = /^[ -~]$/;
@@ -97,7 +99,9 @@ export function useKeyboardShortcuts() {
 
   // Stage all mutation
   const stageAllMutation = useMutation({
-    mutationFn: async () => {
+    scope: INDEX_SCOPE,
+    mutationFn: async (pinned: () => void) => {
+      pinned();
       const result = await commands.stageAll();
       if (result.status === "error")
         throw new Error(getErrorMessage(result.error));
@@ -126,7 +130,7 @@ export function useKeyboardShortcuts() {
     "mod+shift+a",
     () => {
       if (status) {
-        stageAllMutation.mutate();
+        stageAllMutation.mutate(pinRepository(useRepositoryStore.getState));
       }
     },
     { enabled: !!status },

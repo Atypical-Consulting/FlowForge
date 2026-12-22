@@ -8,7 +8,9 @@ import { DiffEditor } from "../../../components/diff/DiffEditor";
 import { WholeFileDiffEditor } from "../../../components/diff/WholeFileDiffEditor";
 import { useMonacoTheme } from "../../../hooks/useMonacoTheme";
 import { prepareDiffContent } from "../../../lib/diffContent";
+import { getErrorMessage } from "../../../lib/errors";
 import "../../../lib/monacoTheme";
+import { BladeContentError } from "../../_shared/BladeContentError";
 
 interface InlineDiffViewerProps {
   filePath: string;
@@ -84,6 +86,7 @@ export function InlineDiffViewer({
     data: result,
     isLoading,
     error,
+    refetch,
   } = useQuery({
     queryKey: ["fileDiff", debouncedFilePath, debouncedStaged, 3],
     queryFn: () => commands.getFileDiff(debouncedFilePath, debouncedStaged, 3),
@@ -142,9 +145,15 @@ export function InlineDiffViewer({
 
   if (error || result?.status === "error") {
     return (
-      <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
-        <p className="text-ctp-red text-sm">Failed to load diff</p>
-      </div>
+      <BladeContentError
+        message="Failed to load diff"
+        detail={
+          result?.status === "error"
+            ? getErrorMessage(result.error)
+            : error?.message
+        }
+        onRetry={() => refetch()}
+      />
     );
   }
 

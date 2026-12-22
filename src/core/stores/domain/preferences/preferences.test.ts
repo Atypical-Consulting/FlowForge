@@ -145,6 +145,24 @@ describe("Preferences store", () => {
       });
     });
 
+    it("the last title bar mode chosen wins, however slow the first", async () => {
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd !== "get_default_window_decorations") return undefined;
+        await new Promise((resolve) => setTimeout(resolve));
+        return true;
+      });
+      const { setWindowDecorations } = usePreferencesStore.getState();
+
+      await Promise.all([
+        setWindowDecorations("auto"),
+        setWindowDecorations("never"),
+      ]);
+
+      expect(invoke).toHaveBeenLastCalledWith("set_window_decorations", {
+        enabled: false,
+      });
+    });
+
     it("updateSetting persists to store and updates state", async () => {
       await usePreferencesStore
         .getState()

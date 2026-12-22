@@ -8,6 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { lazy } from "react";
+import { copyText } from "@/core/lib/copyText";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { toast } from "@/framework/stores/toast";
@@ -159,8 +160,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     when: (ctx) => !!ctx.branchName,
     execute: async (ctx) => {
       if (!ctx.branchName) return;
-      await navigator.clipboard.writeText(ctx.branchName);
-      toast.success("Branch name copied to clipboard");
+      if (await copyText(ctx.branchName))
+        toast.success("Branch name copied to clipboard");
     },
   });
 

@@ -1,5 +1,11 @@
 import type { StateCreator } from "zustand";
+import {
+  isString,
+  listOf,
+  listsOf,
+} from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
+import { isRecentRepo } from "../../../hooks/useRecentRepos";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
 
@@ -135,13 +141,15 @@ export const createNavigationSlice: StateCreator<
   initNavigation: async () => {
     try {
       const store = await getStore();
-      let navPinnedRepoPaths =
-        (await store.get<string[]>("nav-pinned-repos")) || [];
+      let navPinnedRepoPaths = listOf(
+        await store.get("nav-pinned-repos"),
+        isString,
+      );
       // The welcome page used to keep pins of its own, on the recent entries.
-      const recents =
-        (await store.get<{ path: string; isPinned?: boolean }[]>(
-          "recent-repositories",
-        )) || [];
+      const recents = listOf(
+        await store.get("recent-repositories"),
+        isRecentRepo,
+      );
       if (recents.some((r) => r.isPinned)) {
         navPinnedRepoPaths = [
           ...new Set([
@@ -156,9 +164,10 @@ export const createNavigationSlice: StateCreator<
         );
         await store.save();
       }
-      const navRecentBranchesPerRepo =
-        (await store.get<Record<string, string[]>>("nav-recent-branches")) ||
-        {};
+      const navRecentBranchesPerRepo = listsOf(
+        await store.get("nav-recent-branches"),
+        isString,
+      );
       set(
         {
           navPinnedRepoPaths,

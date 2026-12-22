@@ -68,6 +68,17 @@ export function GitflowPanel() {
     if (confirmed) await abort();
   };
 
+  if (!status && error) {
+    return (
+      <div role="alert" className="p-3 text-ctp-red text-xs">
+        <p>{error}</p>
+        <button type="button" onClick={refresh} className="mt-2 underline">
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   if (!status) {
     return (
       <div className="p-3 text-ctp-overlay1 text-sm">

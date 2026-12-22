@@ -44,7 +44,7 @@ export const createThemeSlice: StateCreator<
     try {
       const store = await getStore();
       const saved = await store.get<Theme>("theme");
-      const theme = saved ?? "system";
+      const theme = saved === "light" || saved === "dark" ? saved : "system";
 
       const resolved = resolveTheme(theme);
       applyTheme(resolved);

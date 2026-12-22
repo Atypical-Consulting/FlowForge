@@ -1,4 +1,4 @@
-import { type PointerEvent, useState } from "react";
+import { type PointerEvent, useEffect, useState } from "react";
 import { cn } from "../lib/utils";
 
 const STEP = 24;
@@ -25,6 +25,8 @@ export function BladeResizer({
   onResize,
 }: BladeResizerProps) {
   const [drag, setDrag] = useState<{ x: number; width: number } | null>(null);
+  // Closed in the middle of a drag, no pointer event will end it.
+  useEffect(() => () => onPreview(null), [onPreview]);
   const clamp = (value: number) =>
     Math.round(Math.max(min, Math.min(value, max)));
   const at = (e: PointerEvent) =>

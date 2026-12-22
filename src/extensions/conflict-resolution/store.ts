@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { getErrorMessage } from "@/core/lib/errors";
 import { invalidateRepositoryQueries } from "@/core/lib/repositoryRefresh";
+import { useGitOpsStore } from "@/core/stores/domain/git-ops";
+import { trackRepository } from "@/core/stores/domain/git-ops/trackRepository";
 import { registerStoreForReset } from "@/framework/stores/registry";
 import { toast } from "@/framework/stores/toast";
 import { type ConflictSide, commands } from "../../bindings";
@@ -93,11 +95,30 @@ function unknownErrorMessage(error: unknown): string {
   return String(error ?? "Unknown error");
 }
 
+const isStillOpen = () => trackRepository(useGitOpsStore.getState);
+
+/** Files being written, so a double click does not resolve one twice. */
+const resolving = new Set<string>();
+
 /** Resolve one file in the repository, then drop it from the list. */
 async function finishResolving(
   filePath: string,
   resolve: () => ReturnType<typeof commands.resolveConflictFile>,
 ): Promise<boolean> {
+  if (resolving.has(filePath)) return false;
+  resolving.add(filePath);
+  try {
+    return await writeResolution(filePath, resolve);
+  } finally {
+    resolving.delete(filePath);
+  }
+}
+
+async function writeResolution(
+  filePath: string,
+  resolve: () => ReturnType<typeof commands.resolveConflictFile>,
+): Promise<boolean> {
+  const isSameRepository = isStillOpen();
   let result: Awaited<ReturnType<typeof resolve>>;
   try {
     result = await resolve();
@@ -114,6 +135,8 @@ async function finishResolving(
     return false;
   }
 
+  toast.success(`${filePath} resolved and staged`);
+  if (!isSameRepository()) return true;
   useConflictStore.setState((state) => {
     const files = new Map(state.files);
     files.delete(filePath);
@@ -126,7 +149,6 @@ async function finishResolving(
   // The file left the index conflict set and is now staged: refresh the
   // staging blade, repo status and the conflict list query.
   invalidateRepositoryQueries();
-  toast.success(`${filePath} resolved and staged`);
   return true;
 }
 
@@ -135,6 +157,8 @@ interface ConflictStore {
   activeFilePath: string | null;
   /** Path whose ours/theirs content is currently being fetched. */
   loadingPath: string | null;
+  /** Why the list could not be read, so that it is not taken for empty. */
+  listError: string | null;
 
   // Actions
   /**
@@ -175,20 +199,26 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
   files: new Map(),
   activeFilePath: null,
   loadingPath: null,
+  listError: null,
 
   loadConflictFiles: async () => {
+    const isSameRepository = isStillOpen();
     let result: Awaited<ReturnType<typeof commands.listConflictFiles>>;
     try {
       result = await commands.listConflictFiles();
     } catch (error) {
       console.error("Failed to list conflict files:", error);
+      if (isSameRepository()) set({ listError: unknownErrorMessage(error) });
       return Array.from(get().files.keys());
     }
     if (result.status === "error") {
       console.error("Failed to list conflict files:", result.error);
+      if (isSameRepository()) set({ listError: getErrorMessage(result.error) });
       return Array.from(get().files.keys());
     }
 
+    if (!isSameRepository()) return Array.from(get().files.keys());
+    if (get().listError) set({ listError: null });
     const paths = result.data;
     const current = get().files;
 
@@ -227,6 +257,7 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       loadingPath: existing?.loaded ? get().loadingPath : path,
     });
 
+    const isSameRepository = isStillOpen();
     const finishLoading = () => {
       if (get().loadingPath === path) set({ loadingPath: null });
     };
@@ -285,6 +316,7 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       blocked = "Both branches removed or renamed this file.";
     }
 
+    if (!isSameRepository()) return null;
     const file: ConflictFile = {
       path,
       loaded: true,
@@ -434,7 +466,11 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       return false;
     }
 
+    const isSameRepository = isStillOpen();
     const onDisk = await readWorkingFile(filePath);
+    // Resolved by a first click, or the repository open now is another one,
+    // which may well have a file of the same name.
+    if (!isSameRepository() || !get().files.has(filePath)) return false;
     if (onDisk !== null && onDisk !== file.workingContent) {
       const files = new Map(get().files);
       const updated = {

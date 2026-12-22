@@ -1,4 +1,5 @@
 import { Copy, Tag, Trash2 } from "lucide-react";
+import { copyText } from "@/core/lib/copyText";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { toast } from "@/framework/stores/toast";
 import { isRepositoryOpen } from "../../core/stores/domain/git-ops";
@@ -41,8 +42,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     when: (ctx) => !!ctx.tagName,
     execute: async (ctx) => {
       if (!ctx.tagName) return;
-      await navigator.clipboard.writeText(ctx.tagName);
-      toast.success("Tag name copied to clipboard");
+      if (await copyText(ctx.tagName))
+        toast.success("Tag name copied to clipboard");
     },
   });
 

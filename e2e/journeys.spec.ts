@@ -475,7 +475,7 @@ test("gitflow: a feature that conflicts is finished from the UI", async ({
   expect(repo.git("branch", "--list", "feature/x")).toBe("");
 });
 
-test("a conventional message in progress is not left by accident", async ({
+test("a conventional message survives leaving its form, and is not lost with the repository", async ({
   app,
   page,
   repo,
@@ -488,7 +488,12 @@ test("a conventional message in progress is not left by accident", async ({
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Description *")).toBeVisible();
   await run(page, "Show Changes");
+  await expect(page.getByLabel("Description *")).toBeHidden();
+
+  await run(page, "Close Repository");
   await page.getByRole("button", { name: "Stay" }).click();
+  await expect(page.getByRole("alertdialog")).toBeHidden();
+  await run(page, "Open Conventional Commit Composer");
   await expect(page.getByLabel("Description *")).toHaveValue(
     "work in progress",
   );

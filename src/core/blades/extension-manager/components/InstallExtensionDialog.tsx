@@ -271,7 +271,9 @@ export function InstallExtensionDialog({
           <div className="space-y-4">
             <div className="flex flex-col items-center py-6 gap-3">
               <XCircle className="w-10 h-10 text-ctp-red" />
-              <p className="text-sm text-ctp-red">{errorMessage}</p>
+              <p role="alert" className="text-sm text-ctp-red">
+                {errorMessage}
+              </p>
             </div>
             <DialogFooter>
               <Button variant="ghost" onClick={handleClose}>

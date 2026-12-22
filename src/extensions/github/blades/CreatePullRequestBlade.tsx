@@ -1,5 +1,5 @@
 import { GitPullRequestCreate } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBlade } from "@/framework/layout/bladeContext";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
@@ -45,11 +45,17 @@ export function CreatePullRequestBlade({
   const [isDetached, setIsDetached] = useState(false);
   const [infoError, setInfoError] = useState<string | null>(null);
 
+  // Fields filled in by hand: a suggestion arriving later leaves them alone.
+  const typedFields = useRef(new Set<string>());
+
   const mutation = useCreatePullRequest(owner, repo);
 
   // Auto-fill from branch info on mount
   useEffect(() => {
     let cancelled = false;
+    const suggest = (field: string, apply: () => void) => {
+      if (!typedFields.current.has(field)) apply();
+    };
 
     async function loadBranchInfo() {
       try {
@@ -61,16 +67,20 @@ export function CreatePullRequestBlade({
         setInfoError(null);
         setIsDetached(result.data.currentBranch === "HEAD");
         if (result.data.currentBranch === "HEAD") return;
-        setTitle(result.data.suggestedTitle);
-        setBase(result.data.defaultBase);
-        if (result.data.commitMessages.length > 0) {
-          setBody(result.data.commitMessages.map((m) => `- ${m}`).join("\n"));
+        const { suggestedTitle, defaultBase, commitMessages } = result.data;
+        suggest("pr-title", () => setTitle(suggestedTitle));
+        suggest("pr-base", () => setBase(defaultBase));
+        if (commitMessages.length > 0) {
+          suggest("pr-body", () =>
+            setBody(commitMessages.map((m) => `- ${m}`).join("\n")),
+          );
         }
       } catch (error) {
         if (cancelled) return;
         setInfoError(error instanceof Error ? error.message : String(error));
         // Fallback to branch name parsing
-        if (currentBranch) setTitle(branchToTitle(currentBranch));
+        if (currentBranch)
+          suggest("pr-title", () => setTitle(branchToTitle(currentBranch)));
       } finally {
         if (!cancelled) setIsLoadingInfo(false);
       }
@@ -120,7 +130,10 @@ export function CreatePullRequestBlade({
       <form
         onSubmit={handleSubmit}
         // What is typed is only kept here: ask before it is closed.
-        onChange={markDirty}
+        onChange={(e) => {
+          markDirty();
+          typedFields.current.add((e.target as HTMLElement).id);
+        }}
         className="px-4 py-4 space-y-4"
       >
         {/* Branch info bar */}
@@ -131,6 +144,7 @@ export function CreatePullRequestBlade({
           </span>
           <span>&rarr;</span>
           <input
+            id="pr-base"
             type="text"
             aria-label="Base branch"
             value={base}

@@ -613,6 +613,24 @@ describe("useGitOpsStore", () => {
       expect(store().graphCommits).toHaveLength(500);
     });
 
+    it("a failed refresh keeps the commits already shown", async () => {
+      mockCommands.getCommitGraph.mockResolvedValueOnce(
+        page(makeCommits(3, "c")),
+      );
+      await store().loadGraph();
+      mockCommands.getCommitGraph.mockResolvedValueOnce(
+        err({ type: "Internal", message: "disk gone" }),
+      );
+
+      await store().loadGraph();
+
+      expect(store().topologyError).toBeNull();
+      expect(store().graphCommits).toHaveLength(3);
+      expect(useToastStore.getState().toasts.at(-1)?.message).toBe(
+        "Could not refresh the graph: disk gone",
+      );
+    });
+
     it("a failed page keeps the commits already shown, and is not asked for again by itself", async () => {
       mockCommands.getCommitGraph.mockResolvedValueOnce(
         page(makeCommits(100, "c")),
@@ -633,6 +651,93 @@ describe("useGitOpsStore", () => {
       ]);
     });
   });
+
+  it.each([
+    ["loadBranches", "listBranches", "branchList"],
+    ["loadTags", "listTags", "tagList"],
+    ["loadStashes", "listStashes", "stashList"],
+    ["loadWorktrees", "listWorktrees", "worktreeList"],
+    ["refreshGitflow", "getGitflowStatus", "gitflowStatus"],
+    ["loadUndoInfo", "getUndoInfo", "undoInfo"],
+    ["refreshRepoStatus", "getRepositoryStatus", "repoStatus"],
+  ] as const)(
+    "%s keeps the newest reply, whatever the order",
+    async (load, command, field) => {
+      const older = { repoPath: "/a", age: "older" };
+      const newer = { repoPath: "/a", age: "newer" };
+      useGitOpsStore.setState({ repoStatus: { repoPath: "/a" } as never });
+      let answerFirst = (_: unknown) => {};
+      mockCommands[command]
+        .mockReturnValueOnce(new Promise((r) => (answerFirst = r)))
+        .mockResolvedValueOnce(ok(newer));
+
+      const first = useGitOpsStore.getState()[load]();
+      await useGitOpsStore.getState()[load]();
+      answerFirst(ok(older));
+      await first;
+
+      expect(useGitOpsStore.getState()[field]).toEqual(newer);
+    },
+  );
+
+  it("takes back the offer to push when another repository opens", async () => {
+    useGitOpsStore.setState({ repoStatus: { repoPath: "/a" } as never });
+    mockCommands.openRepository.mockResolvedValue(ok({ repoPath: "/b" }));
+    const onClick = vi.fn();
+    useToastStore.setState({ toasts: [] });
+    const { addToast } = useToastStore.getState();
+    addToast({ type: "success", message: "Committed" });
+    addToast({
+      type: "success",
+      message: "Committed",
+      action: { label: "Push now", onClick },
+    });
+
+    await useGitOpsStore.getState().openRepository("/b");
+
+    expect(useToastStore.getState().toasts).toHaveLength(1);
+    expect(useToastStore.getState().toasts[0].action).toBeUndefined();
+  });
+
+  it.each([
+    ["deleteBranch", "deleteBranch"],
+    ["checkoutBranch", "checkoutBranch"],
+    ["createBranch", "createBranch"],
+    ["deleteTag", "deleteTag"],
+    ["dropStash", "stashDrop"],
+    ["saveStash", "stashSave"],
+    ["deleteWorktree", "deleteWorktree"],
+    ["initGitflow", "initGitflow"],
+  ] as const)(
+    "a late failure of %s does not appear as one of the new repository",
+    async (mutate, command) => {
+      useGitOpsStore.setState({
+        ...useGitOpsStore.getInitialState(),
+        repoStatus: { repoPath: "/a", repoName: "a" } as never,
+      });
+      useToastStore.setState({ toasts: [] });
+      mockCommands[command].mockImplementation(async () => {
+        useGitOpsStore.setState({ repoStatus: { repoPath: "/b" } as never });
+        return err({ type: "OperationFailed", message: "locked" });
+      });
+
+      const run = useGitOpsStore.getState()[mutate] as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      expect(await run("x", false)).toBeFalsy();
+
+      const state = useGitOpsStore.getState();
+      expect([
+        state.branchError,
+        state.branchMutationError,
+        state.tagError,
+        state.stashError,
+        state.worktreeMutationError,
+        state.gitflowError,
+      ]).toEqual([null, null, null, null, null, null]);
+      expect(useToastStore.getState().toasts[0].message).toContain("a: ");
+    },
+  );
 
   describe("Undo slice", () => {
     it("says why an undo failed", async () => {

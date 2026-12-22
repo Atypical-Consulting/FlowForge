@@ -13,7 +13,6 @@ import {
   unregisterBlade,
 } from "../layout/bladeRegistry";
 import { getNavigationActor } from "../layout/navigation/context";
-import type { LastAction } from "../layout/navigation/types";
 import { useSidebarPanelRegistry } from "../layout/sidebarPanelRegistry";
 import {
   type ContextMenuContext,
@@ -326,13 +325,13 @@ export class ExtensionAPI {
    */
   onDidNavigate(handler: (event: BladeNavigationEvent) => void): () => void {
     const actor = getNavigationActor();
-    let prevLastAction: LastAction = actor.getSnapshot().context.lastAction;
+    // Every navigation makes a new stack, even one of the same kind as before.
+    let previousStack = actor.getSnapshot().context.bladeStack;
 
     const subscription = actor.subscribe((snapshot) => {
       const { lastAction, bladeStack } = snapshot.context;
-      // Only fire when lastAction actually changes to a navigation action
-      if (lastAction === prevLastAction) return;
-      prevLastAction = lastAction;
+      if (bladeStack === previousStack) return;
+      previousStack = bladeStack;
 
       if (
         lastAction === "push" ||

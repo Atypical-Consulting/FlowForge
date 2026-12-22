@@ -1,5 +1,6 @@
 import { Copy, GitCommitHorizontal, PanelRightOpen } from "lucide-react";
 import { lazy } from "react";
+import { copyText } from "@/core/lib/copyText";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
@@ -45,8 +46,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     when: (ctx) => !!ctx.commitOid,
     execute: async (ctx) => {
       if (!ctx.commitOid) return;
-      await navigator.clipboard.writeText(ctx.commitOid);
-      toast.success("SHA copied to clipboard");
+      if (await copyText(ctx.commitOid))
+        toast.success("SHA copied to clipboard");
     },
   });
 
@@ -67,8 +68,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
         );
         return;
       }
-      await navigator.clipboard.writeText(result.data.message.trimEnd());
-      toast.success("Message copied to clipboard");
+      if (await copyText(result.data.message.trimEnd()))
+        toast.success("Message copied to clipboard");
     },
   });
 }

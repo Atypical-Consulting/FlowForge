@@ -1,4 +1,11 @@
 import type { StateCreator } from "zustand";
+import {
+  isNumber,
+  isString,
+  listOf,
+  recordOf,
+  withDefaults,
+} from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import { toast } from "@/framework/stores/toast";
 import type { GraphScope } from "../../../../bindings";
@@ -87,17 +94,28 @@ const defaultSettings: Settings = {
 };
 
 function mergeSettings(saved: Partial<Settings>): Settings {
-  const general = { ...defaultSettings.general, ...saved.general };
-  // The history used to have two views, "history" (a list) and "topology".
-  if ((general.defaultTab as string) === "topology")
-    general.defaultTab = "history";
+  const general = withDefaults(saved.general, defaultSettings.general);
+  const git = withDefaults(saved.git, defaultSettings.git);
+  const window = withDefaults(saved.window, defaultSettings.window);
   return {
-    general,
-    git: { ...defaultSettings.git, ...saved.git },
-    integrations: { ...defaultSettings.integrations, ...saved.integrations },
-    toolbar: { ...defaultSettings.toolbar, ...saved.toolbar },
-    window: { ...defaultSettings.window, ...saved.window },
-    history: { ...defaultSettings.history, ...saved.history },
+    // Once "history" (a list) and "topology" (a graph) were two views.
+    general: {
+      ...general,
+      defaultTab: ["history", "topology"].includes(general.defaultTab)
+        ? "history"
+        : "changes",
+    },
+    git,
+    integrations: withDefaults(
+      saved.integrations,
+      defaultSettings.integrations,
+    ),
+    toolbar: { hiddenActions: listOf(saved.toolbar?.hiddenActions, isString) },
+    window,
+    history: {
+      scope: saved.history?.scope === "head" ? "head" : "all",
+      columnWidths: recordOf(saved.history?.columnWidths, isNumber),
+    },
   };
 }
 
@@ -176,7 +194,8 @@ export const createSettingsSlice: StateCreator<
   setWindowDecorations: async (mode) => {
     await get().updateSetting("window", "decorations", mode);
     try {
-      await applyWindowDecorations(mode);
+      // In turn too: "auto" asks the backend first and could land last.
+      await enqueue(() => applyWindowDecorations(mode));
     } catch (e) {
       console.error("Failed to apply window decorations:", e);
     }
