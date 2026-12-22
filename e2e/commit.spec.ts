@@ -90,7 +90,9 @@ test("the form is in Changes, usable in a small window, and keeps its text", asy
 
   // Asking for the message, or for Amend, opens it where it is.
   await page.keyboard.press(`${mod()}+k`);
-  await page.getByRole("combobox").fill("write commit");
+  await page
+    .getByRole("combobox", { name: "Search commands" })
+    .fill("write commit");
   await page.keyboard.press("Enter");
   await expect(message).toBeFocused();
   await expect(message).toHaveValue(lines(30).join("\n"));
