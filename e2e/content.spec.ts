@@ -325,3 +325,28 @@ test("a new repository starts on the default branch of the settings", async ({
   await expect(page.locator("#default-branch")).toHaveValue("trunk");
   expect(saved()).toBe("trunk");
 });
+
+test("a file dropped on the welcome page is refused, not initialized", async ({
+  app,
+  page,
+  tmp,
+}) => {
+  const path = join(tmp, "notes.txt");
+  writeFileSync(path, "x");
+  await app.launch();
+  await expect(async () => {
+    // The page may not be listening yet
+    await page.evaluate((path) => {
+      const { __e2eEmit } = window as unknown as {
+        __e2eEmit: (event: string, payload: unknown) => void;
+      };
+      const position = { x: 1, y: 1 };
+      __e2eEmit("tauri://drag-drop", { paths: [path], position });
+    }, path);
+    await expect(page.getByText("Failed to open repository")).toBeVisible({
+      timeout: 500,
+    });
+  }).toPass({ timeout: 10_000 });
+  await expect(page.getByText("Set Up Repository")).toBeHidden();
+  app.problems = []; // the refusal is logged too
+});
