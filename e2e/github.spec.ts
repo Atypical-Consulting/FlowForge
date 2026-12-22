@@ -181,6 +181,32 @@ test("finds issues behind a page of pull requests", async ({
   await expect(ui.getByText("Issue 9")).toBeVisible();
 });
 
+test("keeps the list when the next page fails", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  let broken = true;
+  app.stubs.set("github_list_pull_requests", (args) => {
+    if (args.page === 1)
+      return page(
+        Array.from({ length: 5 }, (_, i) => pull(i + 1)),
+        2,
+      );
+    return broken
+      ? { err: { type: "NetworkError", message: "offline" } }
+      : page([pull(99)]);
+  });
+  await run(app, "View Pull Requests");
+  const retry = ui.getByRole("button", { name: /retry/i });
+  await expect(retry).toBeVisible();
+  await expect(ui.getByText("Pull 1", { exact: true })).toBeVisible();
+  broken = false;
+  await retry.click();
+  await expect(ui.getByText("Pull 99")).toBeVisible();
+});
+
 test("names the remote selector", async ({ app, page: ui, repo }) => {
   repo.git("remote", "add", "fork", "https://github.com/me/r.git");
   await signedIn(app, repo);
