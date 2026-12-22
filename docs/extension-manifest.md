@@ -3,7 +3,7 @@
 Extensions ship a `flowforge.extension.json` file in their root directory. The ExtensionHost discovers and parses these manifests during extension discovery.
 
 Rust source: `src-tauri/src/extensions/manifest.rs`
-TypeScript types: `src/extensions/extensionManifest.ts`
+TypeScript types: `src/framework/extension-system/manifest.ts`
 
 ## Example
 
@@ -24,7 +24,7 @@ TypeScript types: `src/extensions/extensionManifest.ts`
       { "id": "do-thing", "title": "Do Thing", "category": "My Ext" }
     ],
     "toolbar": [
-      { "id": "my-btn", "label": "My Button", "group": "tools", "priority": 50 }
+      { "id": "my-btn", "label": "My Button", "group": "views", "priority": 50 }
     ]
   },
   "permissions": ["git-operations"]
@@ -94,7 +94,7 @@ Array of toolbar action declarations.
 |-------|------|----------|-------------|
 | `id` | `string` | yes | Toolbar action identifier |
 | `label` | `string` | yes | Display label |
-| `group` | `string` | no | Toolbar group (`"vcs"`, `"tools"`, etc.) |
+| `group` | `string` | no | Toolbar group: `"navigation"`, `"git-actions"`, `"views"`, or `"app"` |
 | `priority` | `number` | no | Sort order within group |
 
 ## Permissions

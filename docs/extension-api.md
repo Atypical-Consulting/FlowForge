@@ -2,7 +2,7 @@
 
 Each extension receives its own `ExtensionAPI` instance when activated. All registrations are automatically namespaced with `ext:{extensionId}:` and tracked for atomic cleanup on deactivation.
 
-Source: `src/extensions/ExtensionAPI.ts`
+Source: `src/framework/extension-system/ExtensionAPI.ts`
 
 ## API Method Classification
 
@@ -71,7 +71,7 @@ api.contributeToolbar({
   id: "my-button",           // becomes ext:{id}:my-button
   label: "My Button",
   icon: MyIcon,              // LucideIcon
-  group: "tools",            // toolbar group: "app" | "vcs" | "views" | "tools"
+  group: "views",            // "navigation" | "git-actions" | "views" | "app"
   priority: 50,              // sort order within group
   execute: () => { /* ... */ },
   when: () => true,          // optional: visibility condition
@@ -144,7 +144,7 @@ api.onWillGit("commit", (context) => {
 });
 ```
 
-**Supported operations:** `commit`, `push`, `pull`, `fetch`, `merge`, `checkout`, `rebase`, `stash`, `tag`
+**Supported operations:** `onDidGit` fires for `commit`, `push`, `pull`, `fetch`, `checkout`, `merge`, `merge-abort`, `branch-create`, and `branch-delete`. `onWillGit` currently fires only for `commit`.
 **Sandbox safety:** sandbox-safe (serializable `GitHookContext` input/output)
 
 ## Lifecycle
@@ -170,7 +170,9 @@ Called internally by the ExtensionHost during deactivation or on activation fail
 4. Context menu items
 5. Sidebar panels
 6. Status bar items
-7. Git hook subscriptions
-8. Disposables (reverse order / LIFO)
+7. State machines
+8. Event bus and navigation subscriptions
+9. Git hook subscriptions
+10. Disposables (reverse order / LIFO)
 
 After cleanup, all tracking arrays are reset so the API instance can be reused on re-activation.

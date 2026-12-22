@@ -2,7 +2,7 @@
 
 FlowForge uses a three-tier trust model to control extension API access and execution isolation.
 
-Source: `src/extensions/extensionTypes.ts`, `src/extensions/sandbox/sandbox-api-surface.ts`
+Source: `src/framework/extension-system/types.ts`, `src/extensions/sandbox/sandbox-api-surface.ts`
 
 ## Trust Model
 
