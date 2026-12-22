@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { confirm } from "@/framework/stores/confirm";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import {
   useGitOpsStore as useBranchStore,
@@ -51,6 +52,16 @@ export function GitflowPanel() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  const handleAbort = async () => {
+    const confirmed = await confirm({
+      title: "Abort current flow",
+      description: `Delete the branch "${status?.currentBranch}"?\nCommits that exist only on this branch will be lost.`,
+      confirmLabel: "Abort",
+      danger: true,
+    });
+    if (confirmed) await abort();
+  };
 
   if (!status) {
     return (
@@ -114,7 +125,7 @@ export function GitflowPanel() {
             {status.canAbort && (
               <button
                 type="button"
-                onClick={() => abort()}
+                onClick={handleAbort}
                 disabled={machineIsBusy}
                 className="p-1.5 hover:bg-ctp-red/20 rounded text-ctp-red hover:text-ctp-red disabled:opacity-40 disabled:cursor-not-allowed"
                 title={isAborting ? "Aborting..." : "Abort current flow"}

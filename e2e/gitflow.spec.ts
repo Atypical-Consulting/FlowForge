@@ -301,4 +301,28 @@ test.describe("gitflow panel", () => {
     await dialog.getByRole("button", { name: "Initialize Gitflow" }).click();
     await expect(page.getByRole("button", { name: "Feature" })).toBeEnabled();
   });
+
+  test("asks before an abort deletes the branch", async ({
+    app,
+    page,
+    repo,
+  }) => {
+    await openAndInit(app, repo);
+    await call(app, "start_feature", { name: "x" });
+    repo.commit("feat: x", { "x.txt": "x" });
+    await app.launch();
+    await page.getByText("Gitflow", { exact: true }).click();
+    const abort = page.getByRole("button", { name: "Abort current flow" });
+
+    await abort.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("feature/x");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect(branch(repo)).toBe("feature/x");
+
+    await abort.click();
+    await dialog.getByRole("button", { name: "Abort" }).click();
+    await expect.poll(() => branch(repo)).toBe("develop");
+    expect(repo.git("branch", "--list", "feature/x")).toBe("");
+  });
 });
