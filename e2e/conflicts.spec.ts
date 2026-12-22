@@ -61,8 +61,9 @@ test("edits each result on its own", async ({
   createRepo,
   browserName,
 }) => {
-  // Desktop Chrome is emulated as Windows, where Monaco listens to Ctrl.
-  const mod = browserName === "chromium" ? "Control" : "ControlOrMeta";
+  // The emulated platform decides, not the host: Desktop Chrome is Windows,
+  // Desktop Safari is macOS.
+  const mod = browserName === "chromium" ? "Control" : "Meta";
   const repo = createRepo();
   conflict(
     repo,
