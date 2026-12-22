@@ -70,8 +70,6 @@ export function getErrorMessage(error: GitError | GitflowError): string {
         return `Tag '${error.message}' not found`;
       case "RemoteNotFound":
         return `Remote '${error.message}' not found`;
-      case "StashNotFound":
-        return `Stash at index ${error.message} not found`;
       case "HunkIndexOutOfRange":
         return `Hunk index ${error.message} is out of range`;
       case "FileNotConflicted":

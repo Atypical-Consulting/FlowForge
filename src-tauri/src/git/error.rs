@@ -87,9 +87,6 @@ pub enum GitError {
     CheckoutWouldOverwrite(String),
 
     // Stash errors
-    #[error("Stash not found at index {0}")]
-    StashNotFound(u32),
-
     #[error("No local changes to stash")]
     NothingToStash,
 
