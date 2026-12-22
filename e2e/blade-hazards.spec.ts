@@ -123,3 +123,16 @@ test("another repository does not open expanded", async ({
   await expect(page.getByLabel("Repository: other")).toBeVisible();
   await expect(page.getByTitle(sidebar)).toBeInViewport();
 });
+
+test("the sidebar shortcut brings it back while a blade is expanded", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await app.open(repo);
+  await run(app, "Settings");
+  await page.getByRole("button", { name: "Expand blade" }).click();
+  await expect(page.getByTitle(sidebar)).not.toBeInViewport();
+  await page.keyboard.press(`${mod()}+\\`);
+  await expect(page.getByTitle(sidebar)).toBeInViewport();
+});

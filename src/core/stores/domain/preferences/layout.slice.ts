@@ -128,10 +128,15 @@ export const createLayoutSlice: StateCreator<
 
   togglePanel: async (panelId) => {
     const current = get().layoutState;
+    // An expanded blade hides the other panels without listing them.
+    const isHidden =
+      current.hiddenPanels.includes(panelId) ||
+      (current.focusedPanel !== null && current.focusedPanel !== panelId);
     const newState: LayoutState = {
       ...current,
       activePreset: "custom",
-      hiddenPanels: current.hiddenPanels.includes(panelId)
+      focusedPanel: null,
+      hiddenPanels: isHidden
         ? current.hiddenPanels.filter((p) => p !== panelId)
         : [...current.hiddenPanels, panelId],
     };
