@@ -10,6 +10,7 @@ import {
 } from "../../test-utils/mocks/tauri-commands";
 import {
   act,
+  fireEvent,
   render,
   render as rtlRender,
   screen,
@@ -124,5 +125,25 @@ describe("StagingChangesBlade", () => {
     expect(within(diffPane).queryByText("index.ts")).not.toBeInTheDocument();
     expect(useUIStore.getState().stagingSelectedFile).toBeNull();
     expect(useUIStore.getState().stagingSelectedSection).toBeNull();
+  });
+  it("moves with the arrows among the listed files only", async () => {
+    mockCommands.getStagingStatus.mockResolvedValue(
+      ok(
+        createStagingStatus({
+          unstaged: ["a.ts", "b.md", "c.ts"].map((path) =>
+            createFileChange({ path }),
+          ),
+        }),
+      ),
+    );
+    render(<StagingChangesBlade />);
+    fireEvent.change(await screen.findByPlaceholderText("Filter files..."), {
+      target: { value: ".ts" },
+    });
+    const list = screen.getByRole("region", { name: "Changed files" });
+    act(() => list.focus());
+    fireEvent.keyDown(list, { key: "ArrowDown", code: "ArrowDown" });
+    expect(useUIStore.getState().stagingSelectedFile?.path).toBe("c.ts");
+    act(() => useUIStore.getState().setStagingFilter(""));
   });
 });

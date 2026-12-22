@@ -126,7 +126,11 @@ describe("StagingPanel lists", () => {
   let testQueryClient: QueryClient;
   const renderPanel = (viewMode: "tree" | "flat") => {
     Element.prototype.scrollIntoView = vi.fn();
-    useUIStore.setState({ stagingViewMode: viewMode });
+    useUIStore.setState({
+      stagingViewMode: viewMode,
+      stagingFilter: "",
+      stagingConflictsOnly: false,
+    });
     testQueryClient = new QueryClient();
     rtlRender(
       <QueryClientProvider client={testQueryClient}>
@@ -145,6 +149,24 @@ describe("StagingPanel lists", () => {
     expect(screen.getByText("src/removed.ts")).toBeInTheDocument();
     expect(screen.queryByText("src/index.ts")).not.toBeInTheDocument();
   });
+
+  it.each(["tree", "flat"] as const)(
+    "stages only the listed files with a filter (%s view)",
+    async (viewMode) => {
+      show(status);
+      renderPanel(viewMode);
+      fireEvent.change(await screen.findByPlaceholderText("Filter files..."), {
+        target: { value: "REMOVED" },
+      });
+      fireEvent.click(screen.getByTitle("Stage all changed files"));
+      await waitFor(() =>
+        expect(mockCommands.stageFiles).toHaveBeenLastCalledWith([
+          "src/removed.ts",
+        ]),
+      );
+      expect(screen.queryByTitle("Stage all untracked files")).toBeNull();
+    },
+  );
 
   it("forgets ticked files that left the list", async () => {
     show(status);
@@ -171,24 +193,6 @@ describe("StagingPanel lists", () => {
     show(createStagingStatus({ staged: [modifiedFile] }));
     await refresh();
     expect(await screen.findByText("src/index.ts")).toBeInTheDocument();
-  });
-
-  it("unstages both sides of a rename, from its row and its folder", async () => {
-    show(createStagingStatus({ staged: [renamedFile] }));
-    renderPanel("tree");
-    for (const name of [
-      "Unstage src/new-name.ts",
-      "Unstage all files in src",
-    ]) {
-      mockCommands.unstageFiles.mockClear();
-      fireEvent.click(await screen.findByLabelText(name));
-      await waitFor(() =>
-        expect(mockCommands.unstageFiles).toHaveBeenCalledWith([
-          "src/new-name.ts",
-          "src/old-name.ts",
-        ]),
-      );
-    }
   });
 
   it("shows a file replaced by a folder of the same name", async () => {

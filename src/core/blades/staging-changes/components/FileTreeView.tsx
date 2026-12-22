@@ -26,24 +26,16 @@ function collectAllFiles(node: FileTreeNode): FileChange[] {
 interface FileTreeViewProps {
   files: FileChange[];
   section: "staged" | "unstaged" | "untracked";
-  filter?: string;
-  onStageFolder?: (files: FileChange[]) => void;
+  onStageFolder?: (paths: string[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
 export function FileTreeView({
   files,
   section,
-  filter = "",
   onStageFolder,
   partiallyStagedPaths,
 }: FileTreeViewProps) {
-  const filteredFiles = useMemo(() => {
-    if (!filter) return files;
-    const lowerFilter = filter.toLowerCase();
-    return files.filter((f) => f.path.toLowerCase().includes(lowerFilter));
-  }, [files, filter]);
-
   const tree = useMemo(() => {
     const root: FileTreeNode = {
       name: "",
@@ -52,7 +44,7 @@ export function FileTreeView({
       children: new Map(),
     };
 
-    for (const file of filteredFiles) {
+    for (const file of files) {
       const parts = file.path.split("/");
       let current = root;
 
@@ -79,15 +71,7 @@ export function FileTreeView({
     }
 
     return root;
-  }, [filteredFiles]);
-
-  if (filteredFiles.length === 0 && filter) {
-    return (
-      <div className="px-4 py-2 text-sm text-ctp-overlay0">
-        No files matching "{filter}"
-      </div>
-    );
-  }
+  }, [files]);
 
   return (
     <div className="pl-1">
@@ -133,7 +117,7 @@ interface TreeNodeProps {
   node: FileTreeNode;
   section: "staged" | "unstaged" | "untracked";
   depth: number;
-  onStageFolder?: (files: FileChange[]) => void;
+  onStageFolder?: (paths: string[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
@@ -163,7 +147,8 @@ function TreeNode({
 
   const handleStageFolder = (e: React.MouseEvent) => {
     e.stopPropagation();
-    onStageFolder?.(collectAllFiles(node));
+    const allFiles = collectAllFiles(node);
+    onStageFolder?.(allFiles.map((f) => f.path));
   };
 
   return (
@@ -204,7 +189,8 @@ function TreeNode({
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   e.stopPropagation();
-                  onStageFolder(collectAllFiles(node));
+                  const allFiles = collectAllFiles(node);
+                  onStageFolder(allFiles.map((f) => f.path));
                 }
               }}
               className={cn(
