@@ -111,4 +111,14 @@ describe("MarkdownRenderer", () => {
     );
     expect(container.innerHTML).not.toContain("data:text/html");
   });
+
+  it("loads an external badge on request without following its link", () => {
+    renderMarkdown(
+      "[![build](https://img.example.test/b.svg)](https://ci.example.test)",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /load external/ }));
+
+    expect(screen.getByRole("img", { name: "build" })).toBeInTheDocument();
+    expect(openUrl).not.toHaveBeenCalled();
+  });
 });

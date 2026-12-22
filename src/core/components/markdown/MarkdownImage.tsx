@@ -130,7 +130,12 @@ export function MarkdownImage({
     return (
       <button
         type="button"
-        onClick={() => setExternalAllowed(true)}
+        onClick={(e) => {
+          // A badge sits inside a link: do not follow it as well
+          e.preventDefault();
+          e.stopPropagation();
+          setExternalAllowed(true);
+        }}
         title={src}
         className="text-ctp-blue text-xs italic underline hover:text-ctp-sapphire"
       >
