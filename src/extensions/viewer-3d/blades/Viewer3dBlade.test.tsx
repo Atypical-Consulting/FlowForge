@@ -67,6 +67,7 @@ vi.mock("three/examples/jsm/loaders/GLTFLoader.js", () => ({
   GLTFLoader: vi.fn().mockImplementation(() => ({
     load: vi.fn(),
     parse: vi.fn(),
+    register: vi.fn(),
   })),
 }));
 
