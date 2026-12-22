@@ -89,6 +89,17 @@ test("a resolved conflict leaves the keyboard in its view", async ({
     .first()
     .click();
   await page.getByRole("button", { name: /^Accept Theirs/ }).click();
+  // Tab indents in the editor, which says how to get out of it.
+  const editor = page.getByRole("textbox", { name: /^Result/ });
+  await editor.focus();
+  await page.keyboard.press("Tab");
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("Control+z");
+  const [keys] =
+    /Ctrl\+[\w+]+/.exec((await editor.getAttribute("aria-label")) ?? "") ?? [];
+  await page.keyboard.press((keys ?? "").replace("Ctrl", "Control"));
+  await page.keyboard.press("Tab");
+  await expect(editor).not.toBeFocused();
   await page.getByLabel("Mark file as resolved and stage it").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByText("No merge conflicts detected")).toBeVisible();
