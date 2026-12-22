@@ -87,7 +87,7 @@ pub(crate) fn commit_summary(commit: &git2::Commit<'_>) -> CommitSummary {
     }
 }
 
-fn commit_details(repo: &git2::Repository, oid: &str) -> Result<CommitDetails, GitError> {
+pub(crate) fn commit_details(repo: &git2::Repository, oid: &str) -> Result<CommitDetails, GitError> {
     let commit_oid = git2::Oid::from_str(oid)
         .map_err(|e| GitError::OperationFailed(format!("Invalid OID: {}", e)))?;
 
@@ -132,6 +132,15 @@ fn commit_details(repo: &git2::Repository, oid: &str) -> Result<CommitDetails, G
                 git2::Delta::Copied => "copied",
                 _ => "modified",
             };
+
+            // A file replaced by a link is deleted, then added: one change to git.
+            // As a "type change", libgit2 would not count its lines.
+            if stats_map.borrow().contains_key(&path) {
+                for file in files_changed.borrow_mut().iter_mut().filter(|file| file.path == path) {
+                    file.status = "modified".to_string();
+                }
+                return true;
+            }
 
             files_changed.borrow_mut().push(FileChanged {
                 path: path.clone(),
@@ -233,6 +242,25 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!((files[0].path.as_str(), files[0].status.as_str()), ("new.txt", "renamed"));
         assert_eq!((files[0].additions, files[0].deletions), (0, 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_replaced_by_a_link_is_one_change() {
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "f.txt", "one\ntwo\n", "file");
+        let path = repo.workdir().unwrap().join("f.txt");
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("elsewhere", &path).unwrap();
+        crate::gitflow::test_support::git(&repo, &["commit", "-qam", "link"]);
+
+        let head = repo.head().unwrap().target().unwrap().to_string();
+        let files = commit_details(&repo, &head).unwrap().files_changed;
+
+        // As `git show --numstat` counts them.
+        let files: Vec<_> =
+            files.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.additions, f.deletions)).collect();
+        assert_eq!(files, [("f.txt", "modified", 1, 2)]);
     }
 
     #[test]
