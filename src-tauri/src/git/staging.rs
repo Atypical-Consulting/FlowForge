@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use tauri::State;
 
+use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
@@ -306,13 +307,14 @@ fn unstage_hunks_in_repo(
     })
 }
 
-fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, GitError> {
+pub(crate) fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, GitError> {
     let mut opts = git2::StatusOptions::new();
     opts.include_untracked(true)
         .recurse_untracked_dirs(true)
         .include_ignored(false);
 
     let statuses = repo.statuses(Some(&mut opts))?;
+    let announced = intent_to_add_paths(&repo.index()?);
 
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
@@ -329,7 +331,8 @@ fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, GitError> {
                 | git2::Status::INDEX_DELETED
                 | git2::Status::INDEX_RENAMED
                 | git2::Status::INDEX_TYPECHANGE,
-        ) {
+        ) && !announced.iter().any(|p| p == Path::new(&file_path))
+        {
             let file_status = if status.contains(git2::Status::INDEX_NEW) {
                 FileStatus::Added
             } else if status.contains(git2::Status::INDEX_DELETED) {

@@ -215,6 +215,16 @@ fn finish_sequencer_step(repo: &git2::Repository, head_file: &str) -> Result<(),
     Ok(())
 }
 
+/// Files announced with `git add -N` whose content is not staged yet.
+pub(crate) fn intent_to_add_paths(index: &git2::Index) -> Vec<std::path::PathBuf> {
+    let flag = git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits();
+    index
+        .iter()
+        .filter(|entry| entry.flags_extended & flag != 0)
+        .map(|entry| String::from_utf8_lossy(&entry.path).to_string().into())
+        .collect()
+}
+
 /// Paths that still have conflict entries in the index.
 pub(crate) fn conflicted_paths(index: &git2::Index) -> Result<Vec<String>, GitError> {
     let mut paths = Vec::new();
@@ -262,6 +272,11 @@ pub(crate) fn create_commit_in_repo(
         return Err(GitError::UnresolvedConflicts(
             conflicted_paths(&index)?.join(", "),
         ));
+    }
+    // `git add -N` only announces a file; its (empty) entry is never committed.
+    // The index file itself is left alone.
+    for path in intent_to_add_paths(&index) {
+        index.remove_path(&path)?;
     }
     let tree_oid = index.write_tree()?;
     let tree = repo.find_tree(tree_oid)?;
@@ -740,5 +755,27 @@ mod tests {
         assert_eq!(commit.author().name().unwrap(), "Bob");
         assert_eq!(commit.author().when().seconds(), 1_000_000);
         assert_eq!(commit.committer().name().unwrap(), "Test");
+    }
+
+    #[test]
+    fn a_file_announced_with_intent_to_add_is_not_committed() {
+        let (_dir, repo) = init_repo();
+        write_file(&repo, "announced.txt", "later\n");
+        write_file(&repo, "staged.txt", "now\n");
+        stage_file(&repo, "staged.txt");
+        if real_git(&repo, &["add", "-N", "announced.txt"]).is_none() {
+            eprintln!("git not installed, skipping");
+            return;
+        }
+        let repo = git2::Repository::open(repo.path()).unwrap();
+
+        let status = crate::git::staging::staging_status(&repo).unwrap();
+        assert_eq!(status.staged.len(), 1, "{:?}", status.staged);
+        assert_eq!(status.unstaged.len(), 1);
+
+        let info = create_commit_in_repo(&repo, "one", false).unwrap();
+        let tree = find_commit(&repo, &info).tree().unwrap();
+        assert!(tree.get_name("staged.txt").is_some());
+        assert!(tree.get_name("announced.txt").is_none());
     }
 }
