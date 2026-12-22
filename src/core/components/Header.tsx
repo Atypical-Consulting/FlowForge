@@ -226,16 +226,21 @@ export function Header() {
 
   return (
     <>
-      <header className="flex items-center justify-between h-14 px-4 border-b border-ctp-surface0 bg-ctp-mantle/80 backdrop-blur-md select-none sticky top-0 z-50">
-        <div className="flex items-center gap-2">
-          <h1 className="text-lg font-semibold text-ctp-text">FlowForge</h1>
-          <div className="w-px h-6 bg-ctp-surface1" />
+      <header className="flex flex-wrap items-center justify-between min-h-14 px-4 border-b border-ctp-surface0 bg-ctp-mantle/80 backdrop-blur-md select-none sticky top-0 z-50">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
+          <h1 className="text-lg font-semibold text-ctp-text max-lg:sr-only">
+            FlowForge
+          </h1>
+          <div className="w-px h-6 bg-ctp-surface1 max-lg:hidden" />
           <MenuBar />
           {status && (
             <>
               <div className="w-px h-6 bg-ctp-surface1" />
               <RepoSwitcher onSelectRepo={handleRepoSwitch} />
-              <BranchSwitcher onSelectBranch={handleBranchSwitch} />
+              {/* A long branch name must not push the toolbar away */}
+              <div className="max-w-64 [&_button]:max-w-full">
+                <BranchSwitcher onSelectBranch={handleBranchSwitch} />
+              </div>
             </>
           )}
           {status && <WorkflowNavigation className="ml-4" />}

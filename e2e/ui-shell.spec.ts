@@ -111,3 +111,22 @@ test("the layout survives a restart, a drag and focus mode", async ({
   await expect(page.getByLabel("Repository: repo")).toBeVisible();
   await expect.poll(width).toBe(0);
 });
+
+test("the header stays usable in a narrow window", async ({
+  app,
+  repo,
+  page,
+}) => {
+  repo.git("checkout", "-q", "-b", `feature/${"very-long-name-".repeat(8)}`);
+  await app.open(repo);
+  for (const width of [1200, 800, 560]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const target of [
+      page.getByRole("button", { name: "Topology" }),
+      page.getByRole("button", { name: "More actions" }),
+    ])
+      await expect(target).toBeInViewport({ ratio: 1 });
+  }
+  await page.getByRole("button", { name: "More actions" }).click();
+  await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 });
+});

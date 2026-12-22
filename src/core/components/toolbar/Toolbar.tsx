@@ -81,8 +81,9 @@ export function Toolbar() {
       aria-orientation="horizontal"
       onKeyDown={handleKeyDown}
       // Width comes from the header (flex-1 min-w-0), never from the content:
-      // overflow measurement relies on it (see useToolbarOverflow).
-      className="flex flex-1 min-w-0 items-center justify-end gap-1"
+      // overflow measurement relies on it (see useToolbarOverflow). The minimum
+      // is the overflow trigger, so that the header wraps rather than hide it.
+      className="flex flex-1 min-w-12 h-14 items-center justify-end gap-1"
     >
       {groupBoundaries.map(({ group, startIndex }, groupIdx) => {
         // Determine which actions from this group are still inline
