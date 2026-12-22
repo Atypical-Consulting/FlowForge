@@ -441,7 +441,21 @@ fn stage_path(
     let workdir = repo
         .workdir()
         .ok_or_else(|| GitError::OperationFailed("This repository is bare".to_string()))?;
-    let present = match workdir.join(path).symlink_metadata() {
+    // The status reports a repository nested in this one as `dir/`; libgit2 only
+    // accepts it without the slash.
+    let path = &path.components().collect::<std::path::PathBuf>();
+    let on_disk = workdir.join(path);
+    let present = match on_disk.symlink_metadata() {
+        Ok(meta) if meta.is_dir() && on_disk.join(".git").exists() => {
+            let nested = git2::Repository::open(&on_disk)?;
+            if nested.head().is_err() {
+                return Err(GitError::OperationFailed(format!(
+                    "'{}' is a Git repository without any commit; commit in it or ignore it",
+                    path.display()
+                )));
+            }
+            true
+        }
         Ok(meta) if meta.is_dir() => {
             index.get_path(path, 0).is_some_and(|e| e.mode == 0o160000)
         }
@@ -574,6 +588,24 @@ pub async fn unstage_files(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+    let mut opts = git2::StatusOptions::new();
+    opts.show(git2::StatusShow::Workdir)
+        .include_untracked(true)
+        .recurse_untracked_dirs(true);
+    let statuses = repo.statuses(Some(&mut opts))?;
+    let mut index = repo.index()?;
+    for entry in statuses.iter() {
+        if let Some(delta) = entry.index_to_workdir()
+            && let Some(path) = delta.new_file().path().or(delta.old_file().path())
+        {
+            stage_path(repo, &mut index, path)?;
+        }
+    }
+    index.write()?;
+    Ok(())
+}
+
 /// Stage all changed files.
 ///
 /// Adds all modified, deleted, and new files to the index.
@@ -586,16 +618,7 @@ pub async fn stage_all(state: State<'_, RepositoryState>) -> Result<(), GitError
 
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
-        let mut index = repo.index()?;
-
-        // Add all changes including new files
-        index.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)?;
-
-        // Also handle deletions - update_all handles deleted files
-        index.update_all(["*"].iter(), None)?;
-
-        index.write()?;
-        Ok(())
+        stage_all_in_repo(&repo)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -1325,6 +1348,34 @@ mod tests {
         assert_eq!(git(&repo, &["status", "--porcelain"]), b"?? new\n");
         assert_eq!(repo.state(), git2::RepositoryState::Merge);
         assert_eq!(git(&repo, &["reflog"]), reflog);
+    }
+
+    #[test]
+    fn stage_all_matches_git_add_with_a_nested_repository() {
+        let (dir, repo) = repo_with("mod", b"one\n");
+        let write = |name: &str| fs::write(dir.path().join(name), b"two\n").unwrap();
+        write("del");
+        git(&repo, &["add", "del"]);
+        git(&repo, &["commit", "-qm", "del"]);
+        write("mod");
+        write("new");
+        fs::remove_file(dir.path().join("del")).unwrap();
+        fs::create_dir(dir.path().join("nested")).unwrap();
+        let nested = git2::Repository::init(dir.path().join("nested")).unwrap();
+        write("nested/file");
+
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let err = stage_all_in_repo(&repo).unwrap_err();
+        assert!(err.to_string().contains("'nested'"), "{err}");
+
+        nested.config().unwrap().set_str("user.name", "T").unwrap();
+        nested.config().unwrap().set_str("user.email", "t@t.t").unwrap();
+        git(&nested, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        stage_all_in_repo(&repo).unwrap();
+        let ours = git(&repo, &["ls-files", "-s"]);
+        git(&repo, &["reset", "-q"]);
+        git(&repo, &["add", "-A"]);
+        assert_eq!(ours, git(&repo, &["ls-files", "-s"]));
     }
 
     /// Split `git diff` output into its file header and its hunks.
