@@ -17,13 +17,18 @@ export const REPOSITORY_QUERY_KEYS: readonly (readonly string[])[] = [
   ["conflictFiles"],
 ];
 
-/** Invalidate every repository-dependent TanStack query. */
+/**
+ * Invalidate every repository-dependent TanStack query, and reload the
+ * repository status, which lives in the store (its dirty flag drives the
+ * header dot and the "stash before switching" question).
+ */
 export function invalidateRepositoryQueries(
   queryClient: QueryClient = sharedQueryClient,
-): void {
+): Promise<void> {
   for (const queryKey of REPOSITORY_QUERY_KEYS) {
     queryClient.invalidateQueries({ queryKey: [...queryKey] });
   }
+  return useGitOpsStore.getState().refreshRepoStatus();
 }
 
 /**
@@ -45,11 +50,9 @@ export function invalidateRepositoryQueries(
 export async function refreshRepositoryState(
   queryClient: QueryClient = sharedQueryClient,
 ): Promise<void> {
-  invalidateRepositoryQueries(queryClient);
-
   const store = useGitOpsStore.getState();
   const tasks: Promise<void>[] = [
-    store.refreshRepoStatus(),
+    invalidateRepositoryQueries(queryClient),
     store.reloadBranchLists(),
     store.refreshGitflow(),
     store.loadUndoInfo(),

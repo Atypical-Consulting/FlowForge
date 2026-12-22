@@ -54,6 +54,13 @@ describe("useRepositoryStore", () => {
     expect(state.repoError).toBeTruthy();
   });
 
+  it("keeps the same status object when a refresh changes nothing", async () => {
+    await useRepositoryStore.getState().openRepository("/test/repo");
+    const before = useRepositoryStore.getState().repoStatus;
+    await useRepositoryStore.getState().refreshRepoStatus();
+    expect(useRepositoryStore.getState().repoStatus).toBe(before);
+  });
+
   it("resets state between tests (auto-reset verification)", () => {
     const state = useRepositoryStore.getState();
     expect(state.repoStatus).toBeNull();

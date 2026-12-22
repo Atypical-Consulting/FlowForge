@@ -95,7 +95,12 @@ export const createRepositorySlice: StateCreator<
 
     try {
       const result = await commands.getRepositoryStatus();
-      if (result.status === "ok") {
+      // Refreshed on every file change: keep the object when nothing moved, so
+      // its many subscribers do not re-run for nothing.
+      if (
+        result.status === "ok" &&
+        JSON.stringify(result.data) !== JSON.stringify(get().repoStatus)
+      ) {
         set({ repoStatus: result.data }, undefined, "gitOps:repo/refreshOk");
       }
     } catch (e) {

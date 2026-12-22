@@ -100,6 +100,19 @@ it("refreshes open commit searches when HEAD or a ref moves", () => {
   ).toBe(true);
 });
 
+it("refreshes the dirty flag of the header after a working-tree change", async () => {
+  useGitOpsStore.setState({ repoStatus: createRepoStatus({ isDirty: false }) });
+  mockCommands.getRepositoryStatus.mockResolvedValue(
+    ok(createRepoStatus({ isDirty: true })),
+  );
+
+  invalidateRepositoryQueries(createTestQueryClient());
+
+  await vi.waitFor(() =>
+    expect(useGitOpsStore.getState().repoStatus?.isDirty).toBe(true),
+  );
+});
+
 describe("refreshRepositoryState", () => {
   beforeEach(() => {
     vi.clearAllMocks();
