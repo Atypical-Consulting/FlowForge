@@ -265,3 +265,25 @@ test.describe("gitflow init", () => {
     );
   });
 });
+
+test.describe("gitflow panel", () => {
+  test("offers the names of the branches that exist", async ({
+    app,
+    page,
+    repo,
+  }) => {
+    repo.git("branch", "-m", "main", "master");
+    repo.git("branch", "development");
+    await app.open(repo);
+    await page.getByText("Gitflow", { exact: true }).click();
+    await page.getByRole("button", { name: "Initialize Gitflow" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByLabel("Main branch")).toHaveValue("master");
+    await expect(dialog.getByLabel("Develop branch")).toHaveValue(
+      "development",
+    );
+    await dialog.getByRole("button", { name: "Initialize Gitflow" }).click();
+    await expect(page.getByRole("button", { name: "Feature" })).toBeEnabled();
+    expect(branch(repo)).toBe("development");
+  });
+});

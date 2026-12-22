@@ -87,10 +87,9 @@ export function GitflowPanel() {
             Initialize Gitflow
           </button>
         )}
-        <InitGitflowDialog
-          open={showInitDialog}
-          onOpenChange={setShowInitDialog}
-        />
+        {showInitDialog && (
+          <InitGitflowDialog open onOpenChange={setShowInitDialog} />
+        )}
       </div>
     );
   }
