@@ -545,7 +545,7 @@ fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
         .collect::<Vec<_>>()
         .join("\0");
     let args = ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"];
-    crate::git::cli::run_git(repo, &args, &[], list.as_bytes()).map_err(|e| {
+    crate::git::cli::run_git(repo, &args, &[], list.as_bytes()).map(drop).map_err(|e| {
         GitError::OperationFailed(format!(
             "Staging files that use a Git filter (such as Git LFS) failed: {e}"
         ))

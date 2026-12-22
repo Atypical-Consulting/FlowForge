@@ -350,7 +350,7 @@ fn push_with_git(
     refspec: &str,
     tracking_name: &str,
 ) -> Result<(), GitError> {
-    run_git(repo, &["push", "--quiet", remote_name, refspec], &[], &[]).map_err(|printed| {
+    run_git(repo, &["push", "--quiet", remote_name, refspec], &[], &[]).map(drop).map_err(|printed| {
         if printed.contains("(fetch first)") || printed.contains("(non-fast-forward)") {
             not_up_to_date(tracking_name)
         } else {

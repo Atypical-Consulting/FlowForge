@@ -15,6 +15,11 @@ pub(crate) fn git_command() -> Command {
     let mut command = Command::new("git");
     // Nobody could answer a prompt: the operation would hang.
     command.env("GIT_TERMINAL_PROMPT", "0");
+    // Messages are read here. Not LC_ALL: hooks and filters may need UTF-8.
+    command.env("LANGUAGE", "en");
+    // Whatever the machine is configured with.
+    #[cfg(test)]
+    command.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
     #[cfg(target_os = "macos")]
     command.env("PATH", search_path());
     #[cfg(windows)]
@@ -55,13 +60,30 @@ fn search_path() -> &'static str {
     })
 }
 
+/// Whether there is a git to call. It writes working trees the way the user's
+/// other tools expect: filters, sparse checkouts, submodules, merge drivers.
+/// libgit2, which knows none of these, only stands in when git is missing.
+pub(crate) fn git_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        // Without the developer tools, /usr/bin/git only offers to install them.
+        #[cfg(target_os = "macos")]
+        if search_path().split(':').find(|dir| std::path::Path::new(dir).join("git").exists()) == Some("/usr/bin")
+            && !Command::new("xcode-select").arg("-p").output().is_ok_and(|o| o.status.success())
+        {
+            return false;
+        }
+        git_command().arg("--version").output().is_ok_and(|o| o.status.success())
+    })
+}
+
 /// Run git in the working tree of `repo`. The error is what git printed.
 pub(crate) fn run_git(
     repo: &git2::Repository,
     args: &[&str],
     envs: &[(&str, String)],
     input: &[u8],
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let mut child = git_command()
         .args(args)
         .envs(envs.iter().map(|(name, value)| (name, value)))
@@ -73,8 +95,12 @@ pub(crate) fn run_git(
         .map_err(|e| format!("the git command could not be started ({e})"))?;
     let written = child.stdin.take().map_or(Ok(()), |mut stdin| stdin.write_all(input));
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    // `repo` keeps the index in memory; git may have written another.
+    if let Ok(mut index) = repo.index() {
+        let _ = index.read(true);
+    }
     if output.status.success() {
-        return written.map_err(|e| e.to_string());
+        return written.map(|()| output.stdout).map_err(|e| e.to_string());
     }
     let printed = [output.stderr, output.stdout].concat();
     let printed = String::from_utf8_lossy(&printed);
