@@ -646,7 +646,7 @@ mod index_lock_tests {
         crate::gitflow::test_support::stage_file(&repo, "staged");
         std::fs::write(dir.path().join("edited"), "edited\n").unwrap();
         std::fs::remove_file(dir.path().join("gone")).unwrap();
-        let mode = std::fs::Permissions::from_mode(0);
+        let mode = std::fs::Permissions::from_mode(0o0);
         std::fs::set_permissions(dir.path().join("secret"), mode).unwrap();
         if std::fs::read(dir.path().join("secret")).is_ok() {
             return; // root may read everything
