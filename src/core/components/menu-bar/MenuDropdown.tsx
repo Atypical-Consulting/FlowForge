@@ -61,7 +61,16 @@ export function MenuDropdown({
       exit="exit"
       role="menu"
       tabIndex={-1}
-      onKeyDown={onKeyDown}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== " ") return onKeyDown(e);
+        // Focus stays on the menu, so activate the highlighted item ourselves
+        // and keep the global Enter hotkey out of it.
+        e.preventDefault();
+        e.stopPropagation();
+        containerRef.current
+          ?.querySelectorAll<HTMLElement>('[role="menuitem"]')
+          [highlightedIndex]?.click();
+      }}
       className="absolute top-full left-0 z-50 mt-1 w-max min-w-[220px] py-1 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-xl shadow-black/20 outline-none"
     >
       {items.map((item) => {

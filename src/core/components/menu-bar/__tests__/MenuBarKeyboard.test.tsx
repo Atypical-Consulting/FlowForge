@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { registerCommand } from "@/framework/command-palette/commandRegistry";
 import { fireEvent, render, screen, waitFor } from "../../../test-utils";
 import { MenuBar } from "../MenuBar";
+import { menuDefinitions } from "../menu-definitions";
 
 const OPEN_STYLE = "bg-ctp-surface0";
 
@@ -71,6 +73,31 @@ describe("MenuBar open/close state", () => {
 
     expect(getTrigger("File")).toHaveAttribute("aria-expanded", "false");
     expect(getTrigger("File")).not.toHaveClass(OPEN_STYLE);
+    await expectMenuClosed();
+  });
+});
+
+describe("MenuBar keyboard activation", () => {
+  it.each(["Enter", " "])("runs the highlighted item on %j", async (key) => {
+    const [menu] = menuDefinitions;
+    const items = menu.items.filter((i) => i.type === "action");
+    const actions = items.slice(0, 2).map((item) => {
+      const action = vi.fn();
+      registerCommand({
+        id: item.commandId,
+        title: item.label,
+        category: "Navigation",
+        action,
+      });
+      return action;
+    });
+    render(<MenuBar />);
+    fireEvent.keyDown(getTrigger(menu.label), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("menu"), { key });
+
+    expect(actions[0]).not.toHaveBeenCalled();
+    expect(actions[1]).toHaveBeenCalledOnce();
     await expectMenuClosed();
   });
 });

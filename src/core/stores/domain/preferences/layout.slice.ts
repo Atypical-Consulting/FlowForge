@@ -29,6 +29,8 @@ function mergeLayoutState(saved: Partial<LayoutState>): LayoutState {
   return {
     ...defaultLayoutState,
     ...saved,
+    // Focus mode is a momentary state, not a layout to restart in.
+    focusedPanel: null,
     sidebarSections: { ...(saved.sidebarSections ?? {}) },
   };
 }
@@ -89,44 +91,39 @@ export const createLayoutSlice: StateCreator<
   },
 
   setPanelSizes: async (sizes) => {
+    const current = get().layoutState;
+    const visible = current.hiddenPanels.filter((p) => p !== "sidebar");
+    const newState: LayoutState = {
+      ...current,
+      activePreset: "custom",
+      focusedPanel: null,
+      // Dragged shut: hide it and keep the size it must reopen with.
+      ...(sizes.sidebar === 0
+        ? { hiddenPanels: [...visible, "sidebar"] }
+        : { hiddenPanels: visible, panelSizes: sizes }),
+    };
+    set({ layoutState: newState }, false, "preferences:layout/setPanelSizes");
     try {
-      const newState: LayoutState = {
-        ...get().layoutState,
-        activePreset: "custom",
-        panelSizes: sizes,
-      };
-
-      const store = await getStore();
-      await store.set("layout", newState);
-      await store.save();
-
-      set({ layoutState: newState }, false, "preferences:layout/setPanelSizes");
+      await persistLayoutState(newState);
     } catch (e) {
       console.error("Failed to set panel sizes:", e);
     }
   },
 
   togglePanel: async (panelId) => {
-    try {
-      const current = get().layoutState;
-      const isHidden = current.hiddenPanels.includes(panelId);
-      const hiddenPanels = isHidden
+    const current = get().layoutState;
+    const newState: LayoutState = {
+      ...current,
+      activePreset: "custom",
+      hiddenPanels: current.hiddenPanels.includes(panelId)
         ? current.hiddenPanels.filter((p) => p !== panelId)
-        : [...current.hiddenPanels, panelId];
-
-      const newState: LayoutState = {
-        ...current,
-        activePreset: "custom",
-        hiddenPanels,
-      };
-
-      const store = await getStore();
-      await store.set("layout", newState);
-      await store.save();
-
-      set({ layoutState: newState }, false, "preferences:layout/togglePanel");
+        : [...current.hiddenPanels, panelId],
+    };
+    set({ layoutState: newState }, false, "preferences:layout/togglePanel");
+    try {
+      await persistLayoutState(newState);
     } catch (e) {
-      console.error("Failed to toggle panel:", e);
+      console.error("Failed to persist panel visibility:", e);
     }
   },
 

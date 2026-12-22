@@ -134,9 +134,12 @@ export function useMenuBar(menuIds: string[]): UseMenuBarReturn {
           e.preventDefault();
           setHighlightedIndex(itemCount - 1);
           break;
+        case "Tab":
+          closeMenu();
+          break;
       }
     },
-    [closeMenuFromKeyboard, cycleMenu],
+    [closeMenu, closeMenuFromKeyboard, cycleMenu],
   );
 
   // Click-outside dismissal

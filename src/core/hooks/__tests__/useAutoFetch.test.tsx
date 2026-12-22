@@ -1,0 +1,39 @@
+import { commands } from "@/bindings";
+import { useGitOpsStore } from "../../stores/domain/git-ops";
+import { usePreferencesStore } from "../../stores/domain/preferences";
+import { createRepoStatus, render } from "../../test-utils";
+import { useAutoFetch } from "../useAutoFetch";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
+
+function Harness() {
+  useAutoFetch();
+  return null;
+}
+
+it("fetches the open repository at the chosen interval", async () => {
+  vi.useFakeTimers();
+  const fetch = vi
+    .spyOn(commands, "fetchFromRemote")
+    .mockResolvedValue({ status: "ok", data: {} as never });
+  const { settingsData } = usePreferencesStore.getState();
+  usePreferencesStore.setState({
+    settingsData: {
+      ...settingsData,
+      git: { defaultRemote: "upstream", autoFetchInterval: 5 },
+    },
+  });
+  useGitOpsStore.setState({ repoStatus: createRepoStatus() });
+  const { unmount } = render(<Harness />);
+
+  await vi.advanceTimersByTimeAsync(4 * 60_000);
+  expect(fetch).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(6 * 60_000);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[0][0]).toBe("upstream");
+
+  unmount();
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  vi.useRealTimers();
+});

@@ -23,6 +23,7 @@ vi.mock("@/framework/stores/toast", () => ({
 
 import { invoke } from "@tauri-apps/api/core";
 import { resetAllStores } from "@/framework/stores/registry";
+import { toast } from "@/framework/stores/toast";
 import { usePreferencesStore } from "./index";
 import { DEFAULT_CHECKLIST } from "./review-checklist.slice";
 
@@ -55,6 +56,16 @@ describe("Preferences store", () => {
       expect(state.checklistCustomItems).toHaveProperty("release");
       expect(state.checklistCustomItems).toHaveProperty("hotfix");
     });
+  });
+
+  it("says why a sixth branch cannot be pinned", async () => {
+    const { pinBranch } = usePreferencesStore.getState();
+    for (const name of ["a", "b", "c", "d", "e", "f"]) {
+      await pinBranch("/repo", name);
+    }
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Only 5 branches"),
+    );
   });
 
   describe("settings slice", () => {
@@ -145,6 +156,24 @@ describe("Preferences store", () => {
       expect(
         usePreferencesStore.getState().settingsData.git.defaultRemote,
       ).toBe("upstream");
+    });
+
+    it("updateSetting shows the value at once and loses no concurrent change", async () => {
+      const { updateSetting } = usePreferencesStore.getState();
+      const saves = [
+        updateSetting("git", "defaultRemote", "u"),
+        updateSetting("git", "defaultRemote", "up"),
+        updateSetting("integrations", "editor", "code"),
+      ];
+      const { settingsData } = usePreferencesStore.getState();
+      expect(settingsData.git.defaultRemote).toBe("up");
+      expect(settingsData.integrations.editor).toBe("code");
+
+      await Promise.all(saves);
+      expect(mockStoreData.get("settings")).toMatchObject({
+        git: { defaultRemote: "up" },
+        integrations: { editor: "code" },
+      });
     });
 
     it("updateSetting preserves previously-saved settings when init has not hydrated state", async () => {

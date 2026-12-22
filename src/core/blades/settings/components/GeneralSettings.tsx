@@ -19,16 +19,24 @@ export function GeneralSettings() {
 
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-ctp-subtext1 mb-2">
+            <p
+              id="default-view-label"
+              className="block text-sm font-medium text-ctp-subtext1 mb-2"
+            >
               Default view when opening repository
-            </label>
-            <div className="flex gap-2">
+            </p>
+            <div
+              role="group"
+              aria-labelledby="default-view-label"
+              className="flex gap-2"
+            >
               {tabOptions.map((option) => {
                 const disabled = option.requiresTopology && !topologyAvailable;
                 return (
                   <button
                     key={option.value}
                     type="button"
+                    aria-pressed={settings.general.defaultTab === option.value}
                     disabled={disabled}
                     title={
                       disabled

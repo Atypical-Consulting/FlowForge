@@ -6,6 +6,7 @@ import {
 } from "@/framework/extension-system/toolbarRegistry";
 import { formatShortcut } from "../../hooks/useKeyboardShortcuts";
 import { Button } from "../ui/button";
+import { useToolbarActionState } from "./useToolbarActionState";
 
 interface ToolbarOverflowMenuProps {
   actions: ToolbarAction[];
@@ -18,8 +19,19 @@ interface OverflowMenuItemProps {
 
 function OverflowMenuItem({ action, onSelect }: OverflowMenuItemProps) {
   const Icon = action.icon;
-  const loading = action.isLoading?.() ?? false;
+  const { loading, run } = useToolbarActionState(action);
   const shortcut = useToolbarActionShortcut(action);
+
+  // A widget (theme switch, account badge) works by itself; its action does not.
+  if (action.renderCustom) {
+    return (
+      <div className="flex items-center gap-2 px-3 py-1 text-sm text-ctp-subtext1">
+        <Icon className="w-4 h-4 shrink-0" />
+        <span className="flex-1 whitespace-nowrap">{action.label}</span>
+        {action.renderCustom(action, 0)}
+      </div>
+    );
+  }
 
   return (
     <button
@@ -27,7 +39,7 @@ function OverflowMenuItem({ action, onSelect }: OverflowMenuItemProps) {
       role="menuitem"
       disabled={loading}
       onClick={() => {
-        action.execute();
+        run();
         onSelect();
       }}
       className="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-ctp-subtext1 hover:bg-ctp-surface0 hover:text-ctp-text disabled:opacity-50 transition-colors"
@@ -81,23 +93,39 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [open]);
 
-  // Close on Escape
   useEffect(() => {
-    if (!open) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    if (open) menuRef.current?.querySelector<HTMLElement>("button")?.focus();
   }, [open]);
 
+  // Neither the toolbar's arrow keys nor the global Escape apply in the menu.
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!open) return;
+    if (e.key === "Tab") return close();
+    if (e.key === "Escape") {
+      close();
+      triggerRef.current?.focus();
+    } else {
+      const items = Array.from(
+        menuRef.current?.querySelectorAll<HTMLElement>(
+          "button:not(:disabled)",
+        ) ?? [],
+      );
+      const current = items.indexOf(document.activeElement as HTMLElement);
+      const target = {
+        ArrowDown: (current + 1) % items.length,
+        ArrowUp: (current <= 0 ? items.length : current) - 1,
+        Home: 0,
+        End: items.length - 1,
+      }[e.key];
+      if (target === undefined) return;
+      items[target]?.focus();
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   return (
-    <div className="relative">
+    <div className="relative" onKeyDown={handleKeyDown}>
       <Button
         ref={triggerRef}
         variant="ghost"

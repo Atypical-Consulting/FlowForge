@@ -1,0 +1,78 @@
+import { commands } from "@/bindings";
+import { useExtensionHost } from "@/framework/extension-system/ExtensionHost";
+import type { ExtensionInfo } from "@/framework/extension-system/types";
+import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { useToastStore } from "@/framework/stores/toast";
+import { useGitOpsStore } from "../../../stores/domain/git-ops";
+import {
+  createRepoStatus,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "../../../test-utils";
+import { ExtensionDetailBlade } from "../../extension-detail/ExtensionDetailBlade";
+import { ExtensionCard } from "../components/ExtensionCard";
+
+const extension = {
+  id: "demo",
+  name: "Demo",
+  version: "1.0.0",
+  status: "discovered",
+  trustLevel: "sandboxed",
+  manifest: { id: "demo", name: "Demo", version: "1.0.0", apiVersion: "1" },
+} as ExtensionInfo;
+
+beforeEach(() => {
+  useExtensionHost.setState({ extensions: new Map([["demo", extension]]) });
+  getNavigationActor().send({ type: "RESET_STACK" });
+});
+
+it("leaves the keys pressed on the switch to the switch", () => {
+  render(<ExtensionCard extension={extension} />);
+  // fireEvent returns false when the default action (the click) is prevented
+  const kept = fireEvent.keyDown(screen.getByRole("switch"), { key: "Enter" });
+  expect(kept).toBe(true);
+  expect(getNavigationActor().getSnapshot().context.bladeStack).toHaveLength(1);
+});
+
+it.each([
+  ["list", () => <ExtensionCard extension={extension} />],
+  ["page", () => <ExtensionDetailBlade extensionId="demo" />],
+])("does not announce a failed activation as enabled (%s)", async (_, ui) => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  render(ui()); // jsdom cannot load the extension's file
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(() =>
+    expect(useExtensionHost.getState().extensions.get("demo")?.status).toBe(
+      "error",
+    ),
+  );
+  await waitFor(() => expect(screen.getByText(/Demo/)).toBeInTheDocument());
+  const messages = useToastStore.getState().toasts.map((t) => t.message);
+  expect(messages.join()).toContain("failed to activate");
+  expect(messages.join()).not.toContain("enabled");
+});
+
+it("uninstalls from the extension's page and leaves it", async () => {
+  const uninstall = vi
+    .spyOn(commands, "extensionUninstall")
+    .mockResolvedValue({ status: "ok", data: null });
+  useExtensionHost.setState({ discoverExtensions: vi.fn(async () => {}) });
+  useGitOpsStore.setState({
+    repoStatus: createRepoStatus({ repoPath: "/repo" }),
+  });
+  const actor = getNavigationActor();
+  actor.send({
+    type: "PUSH_BLADE",
+    bladeType: "extension-detail",
+    title: "Demo",
+    props: { extensionId: "demo" },
+  });
+  render(<ExtensionDetailBlade extensionId="demo" />);
+  fireEvent.click(screen.getByRole("button", { name: "Uninstall Demo" }));
+  await waitFor(() =>
+    expect(actor.getSnapshot().context.bladeStack).toHaveLength(1),
+  );
+  expect(uninstall).toHaveBeenCalledWith("demo", "/repo/.flowforge/extensions");
+});

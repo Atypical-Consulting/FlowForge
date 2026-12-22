@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { useSelector } from "@xstate/react";
-import { Suspense, useCallback, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import "./core/workflows";
 import "./core/commands";
 import "./core/commands/toolbar-actions";
@@ -23,7 +23,9 @@ import { ConfirmDialogHost } from "./core/components/ui/ConfirmDialogHost";
 import { ContextMenuPortal } from "./core/components/ui/ContextMenu";
 import { StatusBar } from "./core/components/ui/StatusBar";
 import { ToastContainer } from "./core/components/ui/ToastContainer";
+import { useAutoFetch } from "./core/hooks/useAutoFetch";
 import { useKeyboardShortcuts } from "./core/hooks/useKeyboardShortcuts";
+import { useRepositorySession } from "./core/hooks/useRepositorySession";
 import { installNativeContextMenuGuard } from "./core/lib/nativeContextMenu";
 import { modKeyLabel } from "./core/lib/platform";
 import {
@@ -31,11 +33,9 @@ import {
   invalidateRepositoryQueries,
   refreshRepositoryState,
 } from "./core/lib/repositoryRefresh";
-import { showTopologyView } from "./core/lib/topologyNavigation";
 import { applyWindowDecorations } from "./core/lib/windowDecorations";
 import { getMergeActor } from "./core/machines/merge";
 import {
-  useGitOpsStore,
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useUndoStore,
 } from "./core/stores/domain/git-ops";
@@ -148,41 +148,10 @@ configureExtensionHost({
 ExtensionAPI.setOperationBus(gitHookBus);
 
 function WelcomeFallback() {
-  const { openRepository } = useGitOpsStore();
   const actorRef = useNavigationActorRef();
   const bladeStack = useSelector(actorRef, selectBladeStack);
   const pushedBlade =
     bladeStack.length > 1 ? bladeStack[bladeStack.length - 1] : null;
-
-  const openDialog = useCallback(async () => {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const { commands } = await import("./bindings");
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "Open Git Repository",
-    });
-    if (selected && typeof selected === "string") {
-      const isRepo = await commands.isGitRepository(selected);
-      // Only a positive "not a repository" answer is skipped here; a real
-      // error (permission, ownership validation, ...) still goes through the
-      // real open so its cause surfaces in the store's `repoError`.
-      if (isRepo.status === "ok" && !isRepo.data) return;
-      if (isRepo.status === "error") {
-        console.error("Could not inspect repository:", isRepo.error);
-      }
-      await openRepository(selected).catch((e) =>
-        console.error("Failed to open repository:", e),
-      );
-    }
-  }, [openRepository]);
-
-  useEffect(() => {
-    const handler = () => openDialog();
-    document.addEventListener("open-repository-dialog", handler);
-    return () =>
-      document.removeEventListener("open-repository-dialog", handler);
-  }, [openDialog]);
 
   // Render blades pushed via command palette / toolbar (e.g. Extension Manager, Settings)
   if (pushedBlade) {
@@ -232,7 +201,7 @@ function WelcomeScreen() {
 
 function App() {
   const queryClient = useQueryClient();
-  const status = useRepositoryStore((s) => s.repoStatus);
+  const repoPath = useRepositoryStore((s) => s.repoStatus?.repoPath);
   const initTheme = useThemeStore((s) => s.initTheme);
   const initSettings = useSettingsStore((s) => s.initSettings);
   const initNavigation = useNavigationStore((s) => s.initNavigation);
@@ -246,6 +215,10 @@ function App() {
   const activateAll = useExtensionHost((s) => s.activateAll);
   const deactivateAll = useExtensionHost((s) => s.deactivateAll);
   const registerBuiltIn = useExtensionHost((s) => s.registerBuiltIn);
+
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  useRepositorySession(settingsLoaded);
+  useAutoFetch();
 
   // Register global keyboard shortcuts
   useKeyboardShortcuts();
@@ -262,16 +235,13 @@ function App() {
     adoptOpenRepository();
     initTheme();
     initSettings().then(() => {
+      setSettingsLoaded(true);
       const { settingsData: settings } = useSettingsStore.getState();
       // Resolve the title bar preference once settings are hydrated: "auto"
       // keeps the Rust detection, "always"/"never" override it.
       applyWindowDecorations(settings.window.decorations).catch((e) => {
         console.error("Failed to apply window decorations:", e);
       });
-      const defaultTab = settings.general.defaultTab;
-      if (defaultTab === "topology" || defaultTab === "history") {
-        showTopologyView(defaultTab === "history" ? "history" : "graph");
-      }
     });
     initNavigation();
     initMetadata();
@@ -475,9 +445,9 @@ function App() {
     // repo after cleanup already ran.
     let cancelled = false;
 
-    if (status) {
+    if (repoPath) {
       // Repository opened -- discover and activate extensions
-      discoverExtensions(status.repoPath).then(() => {
+      discoverExtensions(repoPath).then(() => {
         if (!cancelled) {
           activateAll();
         }
@@ -492,11 +462,11 @@ function App() {
       cancelled = true;
       deactivateAll();
     };
-  }, [status, discoverExtensions, activateAll, deactivateAll]);
+  }, [repoPath, discoverExtensions, activateAll, deactivateAll]);
 
   // Listen for file watcher events
   useEffect(() => {
-    if (!status) return;
+    if (!repoPath) return;
 
     const unlisten = listen<{ paths: string[] }>(
       "repository-changed",
@@ -529,16 +499,16 @@ function App() {
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [status, queryClient, loadUndoInfo]);
+  }, [repoPath, queryClient, loadUndoInfo]);
 
   return (
     <NavigationProvider>
       <div className="flex flex-col h-screen bg-ctp-base text-ctp-text font-sans">
         <Header />
         <main className="flex-1 min-h-0 overflow-hidden">
-          {status ? <RepositoryView /> : <WelcomeScreen />}
+          {repoPath ? <RepositoryView key={repoPath} /> : <WelcomeScreen />}
         </main>
-        {status && <StatusBar />}
+        {repoPath && <StatusBar />}
         <ToastContainer />
         <CommandPalette />
         <ContextMenuPortal />

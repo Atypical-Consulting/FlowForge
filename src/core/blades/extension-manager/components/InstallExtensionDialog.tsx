@@ -1,5 +1,5 @@
 import { CheckCircle, Download, Loader2, XCircle } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { commands } from "../../../../bindings";
 import { Button } from "../../../components/ui/button";
 import {
@@ -38,7 +38,11 @@ export function InstallExtensionDialog({
   const [tempPath, setTempPath] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
+  // Which fetch is awaited: closing the dialog abandons the current one.
+  const fetchRef = useRef(0);
+
   const reset = () => {
+    fetchRef.current++;
     setStep("input");
     setUrl("");
     setManifestJson("");
@@ -47,6 +51,8 @@ export function InstallExtensionDialog({
   };
 
   const handleClose = () => {
+    // The files are being moved: too late to cancel
+    if (step === "installing") return;
     // Clean up temp path if mid-flow
     if (tempPath && step !== "success") {
       commands.extensionCancelInstall(tempPath).catch(() => {});
@@ -58,8 +64,15 @@ export function InstallExtensionDialog({
   const handleFetch = async () => {
     if (!url.trim()) return;
     setStep("fetching");
+    const id = ++fetchRef.current;
     try {
       const result = await commands.extensionFetchManifest(url.trim());
+      if (id !== fetchRef.current) {
+        if (result.status === "ok") {
+          commands.extensionCancelInstall(result.data.tempPath).catch(() => {});
+        }
+        return;
+      }
       if (result.status === "error") {
         setErrorMessage(result.error);
         setStep("error");
@@ -69,6 +82,7 @@ export function InstallExtensionDialog({
       setTempPath(result.data.tempPath);
       setStep("review");
     } catch (e) {
+      if (id !== fetchRef.current) return;
       setErrorMessage(e instanceof Error ? e.message : String(e));
       setStep("error");
     }
@@ -84,16 +98,11 @@ export function InstallExtensionDialog({
         return;
       }
       setStep("success");
+      onInstalled();
     } catch (e) {
       setErrorMessage(e instanceof Error ? e.message : String(e));
       setStep("error");
     }
-  };
-
-  const handleDone = () => {
-    onInstalled();
-    reset();
-    onOpenChange(false);
   };
 
   // Parse manifest for display
@@ -239,7 +248,7 @@ export function InstallExtensionDialog({
               </p>
             </div>
             <DialogFooter>
-              <Button onClick={handleDone}>Done</Button>
+              <Button onClick={handleClose}>Done</Button>
             </DialogFooter>
           </div>
         )}
@@ -255,7 +264,7 @@ export function InstallExtensionDialog({
               <Button variant="ghost" onClick={handleClose}>
                 Cancel
               </Button>
-              <Button onClick={reset}>Try Again</Button>
+              <Button onClick={() => setStep("input")}>Try Again</Button>
             </DialogFooter>
           </div>
         )}

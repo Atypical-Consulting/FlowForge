@@ -2,7 +2,7 @@ import type { ReactNode, Ref } from "react";
 import {
   Group,
   type GroupImperativeHandle,
-  type Layout,
+  type GroupProps,
   Panel,
   type PanelImperativeHandle,
   type PanelSize,
@@ -15,7 +15,7 @@ interface ResizablePanelLayoutProps {
   direction?: "horizontal" | "vertical";
   children: ReactNode;
   groupRef?: Ref<GroupImperativeHandle | null>;
-  onLayoutChanged?: (layout: Layout) => void;
+  onLayoutChanged?: GroupProps["onLayoutChanged"];
 }
 
 export function ResizablePanelLayout({

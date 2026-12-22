@@ -27,6 +27,21 @@
  */
 
 /*
+ * Secondary text uses overlay0/overlay1, which Catppuccin draws for lines and
+ * not for reading: 2.3:1 on the Latte background, 3.4:1 on Mocha. Darken
+ * (lighten) them to at least 4.5:1 there.
+ */
+.latte {
+  --catppuccin-color-overlay0: #62657c;
+  --catppuccin-color-overlay1: #62657c;
+  --catppuccin-color-subtext0: #5c5f77;
+}
+.mocha {
+  --catppuccin-color-overlay0: #9399b2;
+  --catppuccin-color-overlay1: #9399b2;
+}
+
+/*
  * highlight.js (@catppuccin/highlightjs variables build) reads --ctp-* variables.
  * Alias them to the flavour-switched Catppuccin variables so code blocks follow
  * the active theme (Latte in light mode, Mocha in dark mode).

@@ -11,8 +11,6 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useExtensionHost } from "@/framework/extension-system/ExtensionHost";
-import { toast } from "@/framework/stores/toast";
-import { commands } from "../../../bindings";
 import {
   type ExtensionCategory,
   getCategoryMeta,
@@ -22,6 +20,7 @@ import { Button } from "../../components/ui/button";
 import { useGitOpsStore as useRepositoryStore } from "../../stores/domain/git-ops";
 import { ExtensionCard } from "./components/ExtensionCard";
 import { InstallExtensionDialog } from "./components/InstallExtensionDialog";
+import { extensionsDirOf, uninstallExtension } from "./extensionActions";
 
 const CATEGORY_ICONS: Record<ExtensionCategory, LucideIcon> = {
   "source-control": GitBranch,
@@ -36,9 +35,10 @@ export function ExtensionManagerBlade() {
   const [searchQuery, setSearchQuery] = useState("");
   const extensions = useExtensionHost((s) => s.extensions);
   const discoverExtensions = useExtensionHost((s) => s.discoverExtensions);
+  const activateAll = useExtensionHost((s) => s.activateAll);
   const repoPath = useRepositoryStore((s) => s.repoStatus?.repoPath ?? "");
 
-  const extensionsDir = repoPath ? `${repoPath}/.flowforge/extensions` : "";
+  const extensionsDir = extensionsDirOf(repoPath);
 
   // Convert Map to sorted array, filtered by search, grouped by category
   const { categorizedBuiltIn, installedExts } = useMemo(() => {
@@ -63,33 +63,10 @@ export function ExtensionManagerBlade() {
     };
   }, [extensions, searchQuery]);
 
-  const handleUninstall = async (extensionId: string) => {
-    if (!extensionsDir) return;
-    try {
-      const result = await commands.extensionUninstall(
-        extensionId,
-        extensionsDir,
-      );
-      if (result.status === "error") {
-        toast.error(`Uninstall failed: ${result.error}`);
-        return;
-      }
-      toast.success("Extension uninstalled");
-      // Re-discover to update the list
-      if (repoPath) {
-        await discoverExtensions(repoPath);
-      }
-    } catch (e) {
-      toast.error(
-        `Uninstall failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-  };
-
   const handleInstalled = async () => {
-    // Re-discover extensions after install
     if (repoPath) {
       await discoverExtensions(repoPath);
+      await activateAll();
     }
   };
 
@@ -133,7 +110,7 @@ export function ExtensionManagerBlade() {
                 <ExtensionCard
                   key={ext.id}
                   extension={ext}
-                  onUninstall={handleUninstall}
+                  onUninstall={uninstallExtension}
                 />
               ))}
             </div>

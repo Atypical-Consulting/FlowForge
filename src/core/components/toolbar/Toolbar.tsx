@@ -5,10 +5,7 @@ import {
   type ToolbarAction,
   useToolbarRegistry,
 } from "@/framework/extension-system/toolbarRegistry";
-import {
-  selectIsRepositoryOpen,
-  useGitOpsStore as useRepositoryStore,
-} from "../../stores/domain/git-ops";
+import { useGitOpsStore as useRepositoryStore } from "../../stores/domain/git-ops";
 import { usePreferencesStore } from "../../stores/domain/preferences";
 import { ToolbarButton } from "./ToolbarButton";
 import { ToolbarGroup } from "./ToolbarGroup";
@@ -31,12 +28,16 @@ export function Toolbar() {
   const hiddenActions = usePreferencesStore(
     (s) => s.settingsData.toolbar?.hiddenActions ?? [],
   );
-  // Subscribe to the repo-open state so when() conditions re-evaluate when a
-  // repository opens or closes (same source as the welcome-screen switch).
-  const isRepoOpen = useRepositoryStore(selectIsRepositoryOpen);
+  // when() reads the git store imperatively (repository open, undo available):
+  // re-evaluate it whenever that store changes.
+  const visibleIds = useRepositoryStore(() =>
+    Array.from(actions.values(), (a) =>
+      a.when?.() === false ? "" : a.id,
+    ).join(),
+  );
 
   // Build the flattened ordered action list
-  // biome-ignore lint/correctness/useExhaustiveDependencies: actions/visibilityTick/isRepoOpen are intentional recompute triggers — getGroupedToolbarActions() reads the registry and evaluates when() imperatively.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: actions/visibilityTick/visibleIds are intentional recompute triggers — getGroupedToolbarActions() reads the registry and evaluates when() imperatively.
   const { orderedActions, groupBoundaries } = useMemo(() => {
     const grouped = getGroupedToolbarActions();
     const ordered: ToolbarAction[] = [];
@@ -52,7 +53,7 @@ export function Toolbar() {
     }
 
     return { orderedActions: ordered, groupBoundaries: boundaries };
-  }, [hiddenActions, actions, visibilityTick, isRepoOpen]);
+  }, [hiddenActions, actions, visibilityTick, visibleIds]);
 
   const { containerRef, visibleCount } = useToolbarOverflow(orderedActions);
 
@@ -80,8 +81,9 @@ export function Toolbar() {
       aria-orientation="horizontal"
       onKeyDown={handleKeyDown}
       // Width comes from the header (flex-1 min-w-0), never from the content:
-      // overflow measurement relies on it (see useToolbarOverflow).
-      className="flex flex-1 min-w-0 items-center justify-end gap-1"
+      // overflow measurement relies on it (see useToolbarOverflow). The minimum
+      // is the overflow trigger, so that the header wraps rather than hide it.
+      className="flex flex-1 min-w-12 h-14 items-center justify-end gap-1"
     >
       {groupBoundaries.map(({ group, startIndex }, groupIdx) => {
         // Determine which actions from this group are still inline

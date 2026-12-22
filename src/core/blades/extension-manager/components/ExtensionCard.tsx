@@ -1,13 +1,12 @@
 import { ChevronRight, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { useExtensionHost } from "@/framework/extension-system/ExtensionHost";
 import type { ExtensionInfo } from "@/framework/extension-system/types";
-import { toast } from "@/framework/stores/toast";
 import { Button } from "../../../components/ui/button";
 import { PermissionBadge } from "../../../components/ui/PermissionBadge";
 import { ToggleSwitch } from "../../../components/ui/ToggleSwitch";
 import { useBladeNavigation } from "../../../hooks/useBladeNavigation";
 import { cn } from "../../../lib/utils";
+import { toggleExtension } from "../extensionActions";
 
 interface ExtensionCardProps {
   extension: ExtensionInfo;
@@ -16,7 +15,6 @@ interface ExtensionCardProps {
 
 export function ExtensionCard({ extension, onUninstall }: ExtensionCardProps) {
   const [isToggling, setIsToggling] = useState(false);
-  const { activateExtension, deactivateExtension } = useExtensionHost();
   const { openBlade } = useBladeNavigation();
 
   const isActive = extension.status === "active";
@@ -33,21 +31,8 @@ export function ExtensionCard({ extension, onUninstall }: ExtensionCardProps) {
 
   const handleToggle = async () => {
     setIsToggling(true);
-    try {
-      if (isActive) {
-        await deactivateExtension(extension.id);
-        toast.info(`${extension.name} disabled`);
-      } else {
-        await activateExtension(extension.id);
-        toast.success(`${extension.name} enabled`);
-      }
-    } catch (e) {
-      toast.error(
-        `Failed to toggle: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    } finally {
-      setIsToggling(false);
-    }
+    await toggleExtension(extension);
+    setIsToggling(false);
   };
 
   const handleOpenDetail = () => {
@@ -64,6 +49,8 @@ export function ExtensionCard({ extension, onUninstall }: ExtensionCardProps) {
       tabIndex={0}
       onClick={handleOpenDetail}
       onKeyDown={(e) => {
+        // The switch and the uninstall button inside answer their own keys.
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           handleOpenDetail();

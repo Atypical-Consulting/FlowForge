@@ -21,10 +21,19 @@ export const CATEGORY_META: Record<ExtensionCategory, CategoryMeta> = {
 };
 
 const EXTENSION_CATEGORIES: Record<string, ExtensionCategory> = {
+  branches: "source-control",
+  commits: "source-control",
+  "conflict-resolution": "source-control",
   "conventional-commits": "source-control",
+  diff: "source-control",
+  "git-insights": "source-control",
   gitflow: "workflow",
   github: "integration",
   "init-repo": "setup",
+  repository: "source-control",
+  stash: "source-control",
+  sync: "source-control",
+  tags: "source-control",
   "viewer-3d": "viewers",
   "viewer-code": "viewers",
   "viewer-image": "viewers",
