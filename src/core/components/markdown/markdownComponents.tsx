@@ -84,7 +84,7 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     ),
     th: ({ children, ...props }) => (
       <th
-        className="px-3 py-2 text-left font-medium border border-ctp-surface1"
+        className="px-3 py-2 text-start font-medium border border-ctp-surface1"
         {...props}
       >
         {children}
@@ -145,7 +145,7 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     // Blockquote
     blockquote: ({ children, ...props }) => (
       <blockquote
-        className="border-l-4 border-ctp-blue pl-4 my-3 text-ctp-subtext0 italic"
+        className="border-s-4 border-ctp-blue ps-4 my-3 text-ctp-subtext0 italic"
         {...props}
       >
         {children}
@@ -155,7 +155,7 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     // Lists
     ul: ({ children, ...props }) => (
       <ul
-        className="list-disc pl-6 mb-3 space-y-1 text-sm text-ctp-text"
+        className="list-disc ps-6 mb-3 space-y-1 text-sm text-ctp-text"
         {...props}
       >
         {children}
@@ -163,7 +163,7 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     ),
     ol: ({ children, ...props }) => (
       <ol
-        className="list-decimal pl-6 mb-3 space-y-1 text-sm text-ctp-text"
+        className="list-decimal ps-6 mb-3 space-y-1 text-sm text-ctp-text"
         {...props}
       >
         {children}
