@@ -66,6 +66,6 @@ describe("insights store", () => {
     await Promise.all(loading);
 
     expect(store().insights).toBeNull();
-    expect(store().branchHealth).toEqual([]);
+    expect(store().branchHealth).toBeNull();
   });
 });

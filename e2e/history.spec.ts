@@ -443,3 +443,21 @@ test("the history is loaded before it is asked for", async ({ app, repo }) => {
     .poll(() => app.calls.some((c) => c.cmd === "get_commit_graph"))
     .toBe(true);
 });
+
+test.describe("with a system in French", () => {
+  test.use({ locale: "fr-FR" });
+  test("writes dates in the language of the app", async ({
+    app,
+    page,
+    repo,
+  }) => {
+    repo.git("commit", "--amend", "--no-edit", "--date=2020-02-03T10:00:00");
+    await app.open(repo);
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect(page.getByText("Feb 3, 2020").first()).toBeVisible();
+    await page.getByText("fix: second commit").dblclick();
+    await expect(
+      page.getByText("Monday, February 3, 2020").first(),
+    ).toBeVisible();
+  });
+});

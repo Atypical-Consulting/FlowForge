@@ -425,6 +425,8 @@ export const test = base.extend<Fixtures>({
         unregisterListener: (_: string, id: number) => listeners.delete(id),
       };
       w.__e2eEmit = (event: string, payload: unknown) => {
+        if (event === "channel")
+          callbacks.get((payload as { id: number }).id)?.(payload);
         for (const [id, l] of listeners)
           if (l.event === event)
             callbacks.get(l.handler)?.({ event, id, payload });

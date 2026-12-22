@@ -27,7 +27,6 @@ export function InitGitflowDialog({
   const {
     gitflowStatus: status,
     initGitflow,
-    gitflowIsLoading: isLoading,
     gitflowError: error,
     clearGitflowError: clearError,
   } = useGitflowStore();
@@ -48,6 +47,8 @@ export function InitGitflowDialog({
     hotfixPrefix: detected?.hotfixPrefix ?? "hotfix/",
   });
   const [pushDevelop, setPushDevelop] = useState(true);
+  // Not the flag of the store: it is also up while the list is refreshed
+  const [isLoading, setIsLoading] = useState(false);
 
   const handleClose = () => {
     clearError();
@@ -68,7 +69,10 @@ export function InitGitflowDialog({
       return;
     }
 
+    setIsLoading(true);
     const result = await initGitflow(config, pushDevelop);
+    // Kept up while the view is refreshed, up to the end of the dialog
+    if (!result) setIsLoading(false);
     if (result) {
       // Init may switch to develop: refresh header branch, branch list, queries...
       await refreshRepositoryState().catch((e: Error) =>

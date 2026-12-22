@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import "@catppuccin/highlightjs/css/catppuccin-variables.css";
 import { useMemo } from "react";
 import { createMarkdownComponents } from "./markdownComponents";
+import { rehypeDirection } from "./rehypeDirection";
 import { rehypeHeadingIds } from "./rehypeHeadingIds";
 import { rehypeRawHtml } from "./rehypeRawHtml";
 
@@ -76,6 +77,7 @@ export function MarkdownRenderer({
           rehypeHighlight,
           [rehypeSanitize, sanitizeSchema],
           rehypeHeadingIds,
+          rehypeDirection,
         ]}
         urlTransform={urlTransform}
         components={components}

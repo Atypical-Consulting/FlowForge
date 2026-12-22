@@ -54,3 +54,20 @@ it("writes in colours that can be read, 4.5:1 or more", () => {
     );
   }
 });
+
+it("draws the edge of fields and switches at 3:1 or more", () => {
+  for (const [theme, ...backgrounds] of [
+    ["latte", "#eff1f5", "#e6e9ef", "#ccd0da"],
+    ["mocha", "#1e1e2e", "#181825", "#313244"],
+  ]) {
+    const [, edge] =
+      /--control-edge: (#\w{6})/.exec(
+        css.slice(css.indexOf(`\n.${theme} {`)),
+      ) ?? [];
+    for (const background of backgrounds)
+      expect(
+        contrast(rgb(edge), rgb(background)),
+        `${theme} ${background}`,
+      ).toBeGreaterThanOrEqual(3);
+  }
+});

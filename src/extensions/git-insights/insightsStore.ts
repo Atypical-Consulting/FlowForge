@@ -10,7 +10,8 @@ import type { BranchHealthInfo, RepoInsights, TimeRange } from "./types";
 interface InsightsState {
   // Data
   insights: RepoInsights | null;
-  branchHealth: BranchHealthInfo[];
+  /** Null until known. */
+  branchHealth: BranchHealthInfo[] | null;
   branchHealthError: string | null;
   isLoading: boolean;
   error: string | null;
@@ -36,7 +37,7 @@ export const useInsightsStore = create<InsightsState>()(
   devtools(
     (set, get) => ({
       insights: null,
-      branchHealth: [],
+      branchHealth: null,
       branchHealthError: null,
       isLoading: false,
       error: null,
@@ -124,7 +125,7 @@ export const useInsightsStore = create<InsightsState>()(
         set(
           {
             insights: null,
-            branchHealth: [],
+            branchHealth: null,
             branchHealthError: null,
             isLoading: false,
             error: null,

@@ -4,8 +4,10 @@ import { useGitOpsStore } from "../../core/stores/domain/git-ops";
 import { WorktreeSidebarPanel } from "./components";
 
 /** Header badge; runs during render so it can subscribe to the store. */
-function useWorktreeCount(): number {
-  return useGitOpsStore((s) => s.worktreeList.length);
+function useWorktreeCount(): number | null {
+  return useGitOpsStore((s) =>
+    s.worktreesLoaded ? s.worktreeList.length : null,
+  );
 }
 
 export async function onActivate(api: ExtensionAPI): Promise<void> {

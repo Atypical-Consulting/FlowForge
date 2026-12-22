@@ -10,6 +10,8 @@ import type { GitOpsMiddleware } from "./types";
 export interface WorktreeSlice {
   worktreeList: WorktreeInfo[];
   worktreeIsLoading: boolean;
+  /** False until the worktrees are known: an empty list means nothing before. */
+  worktreesLoaded: boolean;
   /** Why the list could not be loaded. Reset whenever a reload starts. */
   worktreeError: string | null;
   /** Why the last create / delete failed. Survives list reloads. */
@@ -39,6 +41,7 @@ export const createWorktreeSlice: StateCreator<
 > = (set, get) => ({
   worktreeList: [],
   worktreeIsLoading: false,
+  worktreesLoaded: false,
   worktreeError: null,
   worktreeMutationError: null,
   worktreeSelected: null,
@@ -54,7 +57,11 @@ export const createWorktreeSlice: StateCreator<
     if (!isSameRepository()) return;
     if (result.status === "ok") {
       set(
-        { worktreeList: result.data, worktreeIsLoading: false },
+        {
+          worktreeList: result.data,
+          worktreeIsLoading: false,
+          worktreesLoaded: true,
+        },
         undefined,
         "gitOps:worktree/loadOk",
       );

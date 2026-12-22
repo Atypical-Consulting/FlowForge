@@ -19,7 +19,10 @@ export function BladeContentError({
   onRetry,
 }: BladeContentErrorProps) {
   return (
-    <div className="flex-1 h-full flex flex-col items-center justify-center bg-ctp-mantle gap-3">
+    <div
+      role="alert"
+      className="flex-1 h-full flex flex-col items-center justify-center bg-ctp-mantle gap-3"
+    >
       <AlertTriangle className="w-8 h-8 text-ctp-red" />
       <p className="text-sm text-ctp-red">{message}</p>
       {detail && (

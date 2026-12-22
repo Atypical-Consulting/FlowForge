@@ -365,3 +365,22 @@ test.describe("gitflow panel", () => {
     await expect(error).toBeHidden();
   });
 });
+
+test("a double click on a button leaves its dialog open", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await app.open(repo);
+  await page.getByText("Gitflow", { exact: true }).click();
+  await page.getByRole("button", { name: "Initialize Gitflow" }).dblclick();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Create new worktree" }).dblclick();
+  await expect(dialog).toBeVisible();
+  // A click beside it still closes it
+  await page.mouse.click(5, 5);
+  await expect(dialog).toHaveCount(0);
+});

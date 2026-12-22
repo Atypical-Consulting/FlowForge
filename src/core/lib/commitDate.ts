@@ -1,6 +1,7 @@
+// English like the rest of the app, whatever the language of the system.
 // Shared: creating a formatter for every row is what makes a table slow.
-const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const full = new Intl.DateTimeFormat(undefined, {
+const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+const full = new Intl.DateTimeFormat("en", {
   dateStyle: "full",
   timeStyle: "medium",
 });

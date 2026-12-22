@@ -14,6 +14,7 @@ import {
   computeBandPaddingOuter,
 } from "../lib/chartLayout";
 import { insightsChartTheme } from "../lib/chartTheme";
+import { withEmptyDays } from "../lib/emptyDays";
 import type { DailyCommitCount } from "../types";
 
 interface Props {
@@ -58,7 +59,8 @@ function formatDateFull(dateStr: string): string {
   return `${months[month - 1]} ${day}, ${year}`;
 }
 
-export function CommitActivityChart({ data }: Props) {
+export function CommitActivityChart({ data: activeDays }: Props) {
+  const data = withEmptyDays(activeDays);
   if (data.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-8 text-ctp-subtext0">

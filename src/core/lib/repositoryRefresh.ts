@@ -45,8 +45,8 @@ export function invalidateRepositoryQueries(
  * checked-out branch) are backed by the git-ops Zustand store rather than
  * TanStack queries, so invalidating query keys alone leaves them stale.
  * This helper is the single post-mutation refresh shared by gitflow
- * operations, gitflow init, the "Refresh All" command and the file watcher
- * (for external `git checkout` / branch changes).
+ * operations, gitflow init and the "Refresh All" command. The file watcher has
+ * its own, `refreshAfterChange`.
  *
  * Rejects with an aggregated error when any refresh failed, so callers such
  * as the gitflow machine can surface a "stale data" state. The history follows
@@ -80,6 +80,53 @@ export async function refreshRepositoryState(
   if (errors.length > 0) {
     throw new Error(errors.join("; "));
   }
+}
+
+/** Refreshes under way, and whether another change came in meanwhile. */
+const underWay = new Map<string, boolean>();
+
+/**
+ * Starting over at each change would never end while files keep changing (a
+ * build, a test runner) faster than a slow disk answers. So let a refresh end,
+ * then do it once more for what changed meanwhile.
+ */
+function refreshInTurn(name: string, refresh: () => Promise<unknown>) {
+  if (underWay.has(name)) {
+    underWay.set(name, true);
+    return;
+  }
+  underWay.set(name, false);
+  refresh()
+    .catch((e) => console.error("Failed to refresh repository state:", e))
+    .finally(() => {
+      const hasChanged = underWay.get(name);
+      underWay.delete(name);
+      // Whichever repository is open by now: the change may be in that one
+      if (hasChanged && useGitOpsStore.getState().repoStatus)
+        refreshInTurn(name, refresh);
+    });
+}
+
+/** Refresh what can have changed with these files, as told by the watcher. */
+export function refreshAfterChange(
+  paths: readonly string[],
+  queryClient: QueryClient = sharedQueryClient,
+): void {
+  const store = useGitOpsStore.getState();
+  for (const queryKey of REPOSITORY_QUERY_KEYS)
+    refreshInTurn(queryKey[0], () =>
+      queryClient.invalidateQueries({ queryKey: [...queryKey] }),
+    );
+  refreshInTurn("status", store.refreshRepoStatus);
+  refreshInTurn("undo", store.loadUndoInfo);
+  if (!containsGitDirPath(paths)) return;
+  // HEAD or a ref moved (branch switch/create/delete, fetch, tag...), possibly
+  // from outside the app: the lists in the store follow too.
+  refreshInTurn("branches", store.reloadBranchLists);
+  refreshInTurn("gitflow", store.refreshGitflow);
+  refreshInTurn("tags", store.loadTags);
+  refreshInTurn("stashes", store.loadStashes);
+  refreshInTurn("worktrees", store.loadWorktrees);
 }
 
 /**

@@ -25,7 +25,6 @@ export function DeleteWorktreeDialog({
   const {
     worktreeList: worktrees,
     deleteWorktree,
-    worktreeIsLoading: isLoading,
     worktreeMutationError: error,
     clearWorktreeError: clearError,
   } = useWorktreeStore();
@@ -33,6 +32,8 @@ export function DeleteWorktreeDialog({
 
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [forceDelete, setForceDelete] = useState(false);
+  // Not the flag of the store: it is also up while the list is refreshed
+  const [isLoading, setIsLoading] = useState(false);
 
   const worktree = useMemo(
     () => worktrees.find((wt) => wt.name === worktreeName),
@@ -52,11 +53,13 @@ export function DeleteWorktreeDialog({
   const handleDelete = async () => {
     if (!worktreeName) return;
 
+    setIsLoading(true);
     const success = await deleteWorktree(
       worktreeName,
       forceDelete,
       deleteBranch,
     );
+    setIsLoading(false);
 
     if (success) {
       onOpenChange(false);
@@ -103,7 +106,7 @@ export function DeleteWorktreeDialog({
           </p>
 
           {worktree?.path && (
-            <p className="text-xs text-ctp-subtext0 font-mono bg-ctp-surface0 p-2 rounded">
+            <p className="text-xs text-ctp-subtext0 font-mono bg-ctp-surface0 p-2 rounded break-all">
               {worktree.path}
             </p>
           )}

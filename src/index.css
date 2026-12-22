@@ -48,6 +48,9 @@
   --catppuccin-color-teal: #106469;
   --catppuccin-color-sapphire: #146371;
 
+  /* Edge of a field, body of a switch that is off: 3:1 on surface0 and base */
+  --control-edge: #6e7187;
+
   /* Lanes of the commit graph (src/extensions/topology/lib/graphLayout.ts):
      main, develop, then the others in turn. Catppuccin's hues, moved apart and
      to at least 4.3:1 on the background. */
@@ -63,6 +66,8 @@
 .mocha {
   --catppuccin-color-overlay0: #959bb5;
   --catppuccin-color-overlay1: #959bb5;
+
+  --control-edge: #787d95;
 
   --graph-lane-0: #89b4fa;
   --graph-lane-1: #a6e3a1;
@@ -132,6 +137,14 @@
 /* Chromium draws its focus ring in the blue of these buttons: keep it apart. */
 .bg-ctp-blue:focus-visible {
   outline-offset: 2px;
+}
+
+/*
+ * Fields share the colour of their edge with cards and dividers, which may be
+ * faint. The edge of a field shows where to type.
+ */
+:is(input, select, textarea).border-ctp-surface1:not(:focus) {
+  border-color: var(--control-edge);
 }
 
 /* Hunk staging gutter controls */

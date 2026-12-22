@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { shortDate } from "@/core/lib/commitDate";
 import { useContextMenuRegistry } from "@/framework/extension-system/contextMenuRegistry";
 import { useOpenChildProps } from "@/framework/layout/bladeContext";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
@@ -50,7 +51,6 @@ import {
   ROW_HEIGHT,
   usualLaneCount,
 } from "../lib/columns";
-import { shortDate } from "../lib/commitDate";
 import {
   DEVELOP_COLOR,
   type GraphLayout,

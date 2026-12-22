@@ -1,11 +1,11 @@
 // biome-ignore-all lint/a11y/useSemanticElements: a <table> can be neither virtualised nor laid out with these columns
 // biome-ignore-all lint/a11y/useFocusableInteractive: the grid has the focus and points at the active row
 import { memo } from "react";
+import { fullDate } from "@/core/lib/commitDate";
 import { cn } from "@/framework/lib/utils";
 import type { CommitSummary } from "../../../bindings";
 import { GravatarAvatar } from "../../git-insights/components/GravatarAvatar";
 import type { ColumnWidths } from "../lib/columns";
-import { fullDate } from "../lib/commitDate";
 import type { GraphRow } from "../lib/graphLayout";
 import type { RefLabel } from "../lib/refLabels";
 import { GraphCell } from "./GraphCell";

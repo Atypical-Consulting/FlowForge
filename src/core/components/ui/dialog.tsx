@@ -312,8 +312,9 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
               transition={{ duration: 0.15, ease: "easeOut" }}
               className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
               data-testid="dialog-backdrop"
-              onClick={() => {
-                if (closeOnBackdropClick) onOpenChange(false);
+              onClick={(e) => {
+                // Not the end of the double click that opened the dialog
+                if (closeOnBackdropClick && e.detail < 2) onOpenChange(false);
               }}
               aria-hidden="true"
             />

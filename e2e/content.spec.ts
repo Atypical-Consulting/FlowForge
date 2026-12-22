@@ -188,3 +188,54 @@ test("an image inside a sentence of a README stays in the line", async ({
   await expect(page.getByRole("img", { name: "two" })).toBeVisible();
   expect((await box("two"))?.y).toBe((await box("one"))?.y);
 });
+
+test("reads a README in Arabic from right to left", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.commit("readme", {
+    "README.md": `# FlowForge
+
+مرحبا بكم في المشروع، وهذه فقرة أولى.
+
+- عنصر أول
+- مهمة منجزة
+
+English stays as it is.
+
+\`\`\`
+npm install # تثبيت
+\`\`\`
+
+<div dir="rtl">
+
+FlowForge هو عميل Git
+
+</div>
+`,
+  });
+  await browseTo({ app, page }, repo, "README.md");
+  const direction = (text: string) =>
+    page
+      .getByText(text)
+      .last()
+      .evaluate((el) => getComputedStyle(el).direction);
+  await expect(page.getByText("مرحبا")).toBeVisible();
+  expect(await direction("مرحبا")).toBe("rtl");
+  expect(await direction("عنصر أول")).toBe("rtl");
+  expect(await direction("هو عميل")).toBe("rtl");
+  expect(await direction("English stays")).toBe("ltr");
+  expect(await direction("npm install")).toBe("ltr");
+});
+
+test("tells a screen reader which tasks of a list are done", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.commit("readme", { "README.md": "- [x] Sign in\n- [ ] Sign out\n" });
+  await browseTo({ app, page }, repo, "README.md");
+  await expect(page.getByRole("checkbox", { name: "Done" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "To do" })).not.toBeChecked();
+});

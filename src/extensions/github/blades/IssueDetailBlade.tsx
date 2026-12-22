@@ -36,7 +36,8 @@ export function IssueDetailBlade({
 
   if (isLoading) return <BladeContentLoading />;
 
-  if (error || !data) {
+  // A failed refresh leaves what is shown
+  if (!data) {
     return (
       <BladeContentError
         message="Failed to load issue"

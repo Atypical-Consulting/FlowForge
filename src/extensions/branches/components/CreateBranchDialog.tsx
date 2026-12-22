@@ -23,7 +23,6 @@ export function CreateBranchDialog({
 }: CreateBranchDialogProps) {
   const {
     createBranch,
-    branchIsLoading: isLoading,
     // Mutation-scoped error: survives the branch list reloads that the file
     // watcher and other panels trigger while the dialog is open.
     branchMutationError: submitError,
@@ -31,6 +30,8 @@ export function CreateBranchDialog({
   } = useBranchStore();
   const [name, setName] = useState("");
   const [checkout, setCheckout] = useState(true);
+  // Not the flag of the store: it is also up while the list is refreshed
+  const [isLoading, setIsLoading] = useState(false);
 
   // Do not show a stale error from an earlier operation when opening.
   useEffect(() => {
@@ -57,7 +58,9 @@ export function CreateBranchDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!trimmedName || validationError || isLoading) return;
+    setIsLoading(true);
     const result = await createBranch(trimmedName, checkout, target?.oid);
+    setIsLoading(false);
     if (result) {
       onClose();
     }

@@ -6,6 +6,7 @@ import {
 } from "@/framework/extension-system/toolbarRegistry";
 import { formatShortcut } from "../../hooks/useKeyboardShortcuts";
 import { cn } from "../../lib/utils";
+import { useGitOpsStore } from "../../stores/domain/git-ops";
 import { Button } from "../ui/button";
 import { useToolbarActionState } from "./useToolbarActionState";
 
@@ -77,11 +78,26 @@ function OverflowMenuItem({ action, onSelect }: OverflowMenuItemProps) {
  * apart from real actions.
  */
 export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
-  actions,
+  actions: overflowed,
 }: ToolbarOverflowMenuProps) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // Nothing overflows while the toolbar is measured, at each step of a push:
+  // that must not take away the menu, or the focus, from under the user.
+  const lastRef = useRef(overflowed);
+  if (overflowed.length > 0) lastRef.current = overflowed;
+  const isInUse =
+    open ||
+    (!!triggerRef.current && triggerRef.current === document.activeElement);
+  const actions = isInUse ? lastRef.current : overflowed;
+
+  // A push under way shows nowhere else once its button is in the menu
+  const running = useGitOpsStore(() => {
+    const action = actions.find((a) => a.isLoading?.());
+    return action && (action.status?.().label ?? action.label);
+  });
+  const label = running ? `More actions (${running})` : "More actions";
 
   const toggle = useCallback(() => setOpen((prev) => !prev), []);
   const close = useCallback(() => setOpen(false), []);
@@ -136,6 +152,8 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
     e.stopPropagation();
   };
 
+  if (actions.length === 0) return null;
+
   return (
     <div className="relative" onKeyDown={handleKeyDown}>
       <Button
@@ -143,14 +161,18 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
         variant="ghost"
         size="sm"
         onClick={toggle}
-        aria-label="More actions"
-        title="More actions"
+        aria-label={label}
+        title={label}
         aria-haspopup="true"
         aria-expanded={open}
         data-toolbar-item
         data-toolbar-overflow-trigger
       >
-        <MoreHorizontal className="w-4 h-4" />
+        {running ? (
+          <Loader2 className="w-4 h-4 animate-spin text-ctp-blue" />
+        ) : (
+          <MoreHorizontal className="w-4 h-4" />
+        )}
       </Button>
 
       {open && (
@@ -164,7 +186,10 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
             <OverflowMenuItem
               key={action.id}
               action={action}
-              onSelect={close}
+              onSelect={() => {
+                close();
+                triggerRef.current?.focus();
+              }}
             />
           ))}
         </div>

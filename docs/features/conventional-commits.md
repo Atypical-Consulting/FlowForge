@@ -6,7 +6,7 @@ FlowForge's Conventional Commit blade provides a structured editor that guides y
 
 Instead of a freeform text area, the blade breaks the commit message into discrete fields:
 
-- **Type** — Select from a dropdown of standard types (`feat`, `fix`, `docs`, `refactor`, etc.).
+- **Type** — Pick one of the standard types (`feat`, `fix`, `docs`, `refactor`, etc.).
 - **Scope** — Optional field for the area of the codebase affected (e.g., `staging`, `topology`).
 - **Description** — A short imperative summary of the change.
 - **Body** — Optional long-form explanation of *why* the change was made.
@@ -29,13 +29,14 @@ This ensures the message is correctly formatted before you commit.
 
 ## Commit Actions
 
-The blade offers three commit actions:
+The blade offers two commit actions:
 
 | Action | Description |
 |--------|-------------|
 | **Commit** | Create a commit with the staged changes and the composed message. |
 | **Commit & Push** | Commit and immediately push to the remote. |
-| **Amend** | Replace the previous commit's message (and optionally its contents). |
+
+Check **Amend last commit** to replace the previous commit instead of adding one.
 
 ## Templates
 

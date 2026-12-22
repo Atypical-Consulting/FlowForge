@@ -87,6 +87,14 @@ export function CommandPalette() {
     el?.scrollIntoView({ block: "nearest" });
   }, [selectedIndex, isOpen]);
 
+  const run = (index: number) => {
+    // First, for a dialog that opens to know where the focus goes back to
+    previousFocusRef.current?.focus();
+    previousFocusRef.current = null;
+    results[index].command.action();
+    close();
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     switch (e.key) {
       case "ArrowDown":
@@ -105,10 +113,7 @@ export function CommandPalette() {
         break;
       case "Enter":
         e.preventDefault();
-        if (results[selectedIndex]) {
-          results[selectedIndex].command.action();
-          close();
-        }
+        if (results[selectedIndex]) run(selectedIndex);
         break;
       case "Escape":
         e.preventDefault();
@@ -119,11 +124,6 @@ export function CommandPalette() {
         e.preventDefault();
         break;
     }
-  };
-
-  const handleItemClick = (index: number) => {
-    results[index].command.action();
-    close();
   };
 
   if (!isOpen) return null;
@@ -209,7 +209,7 @@ export function CommandPalette() {
                                   command={scored.command}
                                   isSelected={currentIndex === selectedIndex}
                                   matchedRanges={scored.matchedRanges}
-                                  onClick={() => handleItemClick(currentIndex)}
+                                  onClick={() => run(currentIndex)}
                                   index={currentIndex}
                                 />
                               </div>
@@ -231,7 +231,7 @@ export function CommandPalette() {
                           command={scored.command}
                           isSelected={i === selectedIndex}
                           matchedRanges={scored.matchedRanges}
-                          onClick={() => handleItemClick(i)}
+                          onClick={() => run(i)}
                           index={i}
                         />
                       </div>

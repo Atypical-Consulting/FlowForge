@@ -200,6 +200,7 @@ export function GitflowDiagram({ highlightedLane }: GitflowDiagramProps) {
   const hasHighlight =
     highlightedLane !== undefined && highlightedLane !== "other";
 
+  // For lines and dots only: a faded name is hard to read
   const getOpacity = (type: GitflowBranchType) => {
     if (!hasHighlight) return 0.85;
     return highlightedLane === type ? 1 : 0.5;
@@ -262,9 +263,10 @@ export function GitflowDiagram({ highlightedLane }: GitflowDiagramProps) {
 
       {/* === HORIZONTAL LANE LINES === */}
       {LANES.map((lane) => (
-        <g key={lane.type} opacity={getOpacity(lane.type)}>
+        <g key={lane.type}>
           {/* Lane line */}
           <line
+            opacity={getOpacity(lane.type)}
             x1={lane.xStart}
             y1={lane.y}
             x2={lane.xEnd}
@@ -295,6 +297,7 @@ export function GitflowDiagram({ highlightedLane }: GitflowDiagramProps) {
           {lane.commits.map((cx) => (
             <circle
               key={cx}
+              opacity={getOpacity(lane.type)}
               cx={cx}
               cy={lane.y}
               r={hasHighlight && highlightedLane === lane.type ? 5 : 4}
@@ -343,7 +346,7 @@ export function GitflowDiagram({ highlightedLane }: GitflowDiagramProps) {
 
       {/* === VERSION LABELS ON MAIN === */}
       {VERSION_LABELS.map(({ x, label }) => (
-        <g key={label} opacity={getOpacity("main")}>
+        <g key={label}>
           <rect
             x={x - 18}
             y={LANE_Y.main - 26}
@@ -370,7 +373,7 @@ export function GitflowDiagram({ highlightedLane }: GitflowDiagramProps) {
 
       {/* === "YOU ARE HERE" INDICATOR === */}
       {hasHighlight && (
-        <g className="motion-safe:animate-gentle-pulse">
+        <g>
           {/* Outer glow circle */}
           <circle
             cx={820}
@@ -378,6 +381,7 @@ export function GitflowDiagram({ highlightedLane }: GitflowDiagramProps) {
             r={10}
             fill={BRANCH_TYPE_COLORS[highlightedLane]}
             opacity={0.25}
+            className="motion-safe:animate-pulse"
           />
           {/* Inner dot */}
           <circle

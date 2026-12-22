@@ -14,6 +14,8 @@ export interface BranchSlice {
   branchList: BranchInfo[];
   branchAllList: BranchInfo[];
   branchIsLoading: boolean;
+  /** False until `branchAllList` is known: empty means nothing before. */
+  branchesLoaded: boolean;
   /**
    * The current branch against its upstream; null when there is nothing to
    * compare (no commit, detached HEAD, no remote).
@@ -100,6 +102,7 @@ export const createBranchSlice: StateCreator<
     branchList: [],
     branchAllList: [],
     branchIsLoading: false,
+    branchesLoaded: false,
     branchSync: null,
     branchSyncs: {},
     syncOperation: null,
@@ -167,7 +170,11 @@ export const createBranchSlice: StateCreator<
       if (!isSameRepository()) return;
       if (result.status === "ok") {
         set(
-          { branchAllList: result.data, branchIsLoading: false },
+          {
+            branchAllList: result.data,
+            branchIsLoading: false,
+            branchesLoaded: true,
+          },
           undefined,
           "gitOps:branch/loadAllOk",
         );

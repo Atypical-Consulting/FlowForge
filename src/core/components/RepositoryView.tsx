@@ -96,9 +96,15 @@ function ExtensionSidebarSection({ panel }: { panel: SidebarPanelConfig }) {
 
 export function RepositoryView() {
   const status = useRepositoryStore((s) => s.repoStatus);
-  const localBranchCount = useRepositoryStore((s) => s.branchList.length);
-  const stashCount = useRepositoryStore((s) => s.stashList.length);
-  const tagCount = useRepositoryStore((s) => s.tagList.length);
+  const localBranchCount = useRepositoryStore((s) =>
+    s.branchesLoaded ? s.branchAllList.filter((b) => !b.isRemote).length : null,
+  );
+  const stashCount = useRepositoryStore((s) =>
+    s.stashesLoaded ? s.stashList.length : null,
+  );
+  const tagCount = useRepositoryStore((s) =>
+    s.tagsLoaded ? s.tagList.length : null,
+  );
   const [commitFormSlot, setCommitFormSlot] = useState<HTMLElement | null>(
     null,
   );

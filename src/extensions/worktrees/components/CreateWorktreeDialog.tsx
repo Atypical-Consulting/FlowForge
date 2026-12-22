@@ -28,7 +28,6 @@ export function CreateWorktreeDialog({
   const { branchList: branches, loadBranches } = useBranchStore();
   const {
     createWorktree,
-    worktreeIsLoading: isLoading,
     worktreeMutationError: submitError,
     clearWorktreeError: clearError,
   } = useWorktreeStore();
@@ -38,6 +37,8 @@ export function CreateWorktreeDialog({
   const [selectedBranch, setSelectedBranch] = useState<string>("");
   const [createNewBranch, setCreateNewBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
+  // Not the flag of the store: it is also up while the list is refreshed
+  const [isLoading, setIsLoading] = useState(false);
 
   const branchToCreate = newBranchName.trim();
   const branchError =
@@ -86,12 +87,14 @@ export function CreateWorktreeDialog({
     e.preventDefault();
     if (!canSubmit) return;
 
+    setIsLoading(true);
     const result = await createWorktree({
       name: name.trim(),
       path: path.trim(),
       branch: createNewBranch ? branchToCreate : selectedBranch || null,
       createBranch: createNewBranch,
     });
+    setIsLoading(false);
 
     if (result) {
       onOpenChange(false);

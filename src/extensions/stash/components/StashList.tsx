@@ -1,6 +1,7 @@
 import { Archive } from "lucide-react";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
+import { SidebarListStatus } from "@/core/components/sidebar/SidebarListStatus";
 import { EmptyState } from "@/core/components/ui/EmptyState";
 import { useGitOpsStore as useStashStore } from "@/core/stores/domain/git-ops";
 import { confirm } from "@/framework/stores/confirm";
@@ -18,6 +19,8 @@ export function StashList({
 }: StashListProps) {
   const {
     stashList: stashes,
+    stashIsLoading: isLoading,
+    stashesLoaded: isLoaded,
     stashError: error,
     loadStashes,
     applyStash,
@@ -44,17 +47,17 @@ export function StashList({
 
   return (
     <div className="flex flex-col">
-      {error && (
-        <div role="alert" className="p-3 bg-ctp-red/20 text-ctp-red text-sm">
-          {error}
-          <button type="button" onClick={clearError} className="ml-2 underline">
-            dismiss
-          </button>
-        </div>
-      )}
+      <SidebarListStatus
+        name="stashes"
+        error={error}
+        isLoading={isLoading}
+        isLoaded={isLoaded}
+        onRetry={loadStashes}
+        onDismiss={clearError}
+      />
 
       <div className="p-2 space-y-1">
-        {stashes.length === 0 ? (
+        {stashes.length === 0 && isLoaded ? (
           <EmptyState
             icon={<Archive className="w-full h-full" />}
             title="Nothing stashed!"

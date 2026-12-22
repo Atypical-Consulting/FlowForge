@@ -110,6 +110,7 @@ test("shows a new pull request instead of the form", async ({
     .getByRole("button", { name: "Create Pull Request" })
     .click();
   await expect(page.getByRole("heading", { name: "Pull 7" })).toBeVisible();
+  await expect(page.getByText("1 file", { exact: true })).toBeVisible();
   expect(sent(app, "github_create_pull_request")).toMatchObject([
     { head: "feature/add-login", base: "develop", title: "Add login" },
   ]);
@@ -325,4 +326,116 @@ test("says why the pull request form could not be prepared", async ({
   await run(app, "Create Pull Request");
   await expect(page.getByRole("alert")).toContainText("object not found");
   await expect(page.getByLabel("Title")).toHaveValue("Add login");
+});
+
+for (const end of ["revokes the token", "signs out"])
+  test(`stops asking GitHub when the user ${end}`, async ({
+    app,
+    page: ui,
+    repo,
+  }) => {
+    await signedIn(app, repo);
+    let isSignedIn = true;
+    app.stubs.set("github_list_pull_requests", () =>
+      isSignedIn ? page([pull(1)]) : { err: { type: "NotAuthenticated" } },
+    );
+    app.stubs.set("github_sign_out", () => ({ ok: null }));
+    await run(app, "View Pull Requests");
+    await expect(ui.getByText("Pull 1")).toBeVisible();
+    isSignedIn = false;
+    if (end === "signs out") await run(app, "Sign out of GitHub");
+    else await ui.getByRole("tab", { name: "Closed" }).click();
+    await expect(ui.getByText("Not signed in")).toBeVisible();
+    const requests = sent(app, "github_list_pull_requests").length;
+    expect(requests).toBeLessThan(5);
+    // The list is back once signed in again
+    isSignedIn = true;
+    app.stubs.set("github_start_device_flow", () => ({
+      ok: {
+        userCode: "WDJB-MJHT",
+        verificationUri: "https://github.com/login/device",
+        deviceCode: "d",
+        expiresIn: 900,
+        interval: 1,
+      },
+    }));
+    app.stubs.set("github_poll_auth", () => ({
+      ok: { username: "octocat", avatarUrl: null, scopes: ["repo"] },
+    }));
+    await ui.getByRole("button", { name: "Sign In", exact: true }).click();
+    await ui.getByRole("button", { name: "Continue" }).click();
+    await ui.getByRole("button", { name: "Done" }).click();
+    await expect(ui.getByText("Pull 1")).toBeVisible();
+  });
+
+test("keeps the pull request and the merge message when offline", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  let isOffline = false;
+  const offline = { err: { type: "NetworkError", message: "offline" } };
+  app.stubs.set("github_list_pull_requests", () => page([pull(1)]));
+  app.stubs.set("github_get_pull_request", () =>
+    isOffline ? offline : { ok: pull(1) },
+  );
+  app.stubs.set("github_merge_pull_request", () => offline);
+  await run(app, "View Pull Requests");
+  await ui.getByText("Pull 1").click();
+  await ui.getByRole("button", { name: "Merge", exact: true }).click();
+  await ui.getByLabel(/Commit message/).fill("Add login");
+  isOffline = true;
+  const loads = () => sent(app, "github_get_pull_request").length;
+  const before = loads();
+  await ui.getByRole("button", { name: "Merge Pull Request" }).click();
+  await expect(ui.getByText("Merge failed: offline")).toBeVisible();
+  // The refresh and its automatic retry
+  await expect.poll(loads).toBe(before + 2);
+  await expect(ui.getByText("Failed to load pull request")).toHaveCount(0);
+  await expect(ui.getByLabel(/Commit message/)).toHaveValue("Add login");
+});
+
+test("signs in again without losing the pull request being written", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  repo.git("checkout", "-q", "-b", "feature/x");
+  await signedIn(app, repo);
+  app.stubs.set("github_create_pull_request", () => ({
+    err: { type: "NotAuthenticated" },
+  }));
+  await run(app, "Create Pull Request");
+  await ui.getByLabel("Title").fill("Add the login page");
+  await ui
+    .getByRole("main")
+    .getByRole("button", { name: "Create Pull Request" })
+    .click();
+  await ui.getByRole("button", { name: "Sign In", exact: true }).click();
+  await expect(ui.getByText("Choose permissions")).toBeVisible();
+  await expect(ui.getByLabel("Title")).toHaveValue("Add the login page");
+});
+
+test("shows the age and the labels of a pull request in a narrow list", async ({
+  app,
+  page: ui,
+  repo,
+}) => {
+  await signedIn(app, repo);
+  const names = ["good first issue", "help wanted", "needs a decision"];
+  app.stubs.set("github_list_pull_requests", () =>
+    page([pull(1, { labels: names.map((name) => ({ ...label, name })) })]),
+  );
+  app.stubs.set("github_get_pull_request", () => ({ ok: pull(1) }));
+  await run(app, "View Pull Requests");
+  await ui.getByText("Pull 1").click();
+  const list = ui.getByRole("region", { name: "Pull Requests" });
+  const time = await list.locator("time").boundingBox();
+  expect(time?.height).toBeLessThan(20);
+  const right = await list.boundingBox().then((b) => b && b.x + b.width);
+  for (const name of names) {
+    const box = await list.getByText(name).boundingBox();
+    expect(box && box.x + box.width, name).toBeLessThanOrEqual(right ?? 0);
+  }
 });

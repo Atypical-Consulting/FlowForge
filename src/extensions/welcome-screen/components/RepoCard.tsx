@@ -1,4 +1,5 @@
 import { Folder, Pin, Terminal, X } from "lucide-react";
+import { shortDate } from "@/core/lib/commitDate";
 import { Button } from "../../../core/components/ui/button";
 import { useMinute } from "../../../core/hooks/useMinute";
 import type { RecentRepo } from "../../../core/hooks/useRecentRepos";
@@ -12,19 +13,6 @@ interface RepoCardProps {
   onRemove: (path: string) => void;
   onTogglePin: (path: string) => void;
   onOpenInTerminal?: (path: string) => void;
-}
-
-function formatTime(timestamp: number): string {
-  const diff = Date.now() - timestamp;
-  const minutes = Math.floor(diff / 60000);
-  const hours = Math.floor(diff / 3600000);
-  const days = Math.floor(diff / 86400000);
-
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  if (hours < 24) return `${hours}h ago`;
-  if (days < 7) return `${days}d ago`;
-  return new Date(timestamp).toLocaleDateString();
 }
 
 function truncatePath(path: string, maxLength = 50): string {
@@ -67,7 +55,7 @@ export function RepoCard({
           </div>
         </div>
         <div className="text-xs text-ctp-overlay0 shrink-0">
-          {formatTime(repo.lastOpened)}
+          {shortDate(repo.lastOpened)}
         </div>
       </button>
       <div className="flex shrink-0 items-center gap-3">

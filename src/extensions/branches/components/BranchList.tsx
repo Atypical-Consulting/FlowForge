@@ -1,6 +1,7 @@
 import { Pin, Shield } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { SidebarListStatus } from "@/core/components/sidebar/SidebarListStatus";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
@@ -54,6 +55,7 @@ export function BranchList({
     checkoutRemoteBranch,
     deleteBranch,
     reloadBranchLists,
+    branchesLoaded: isLoaded,
     clearBranchError: clearError,
   } = useBranchStore();
   const {
@@ -258,14 +260,15 @@ export function BranchList({
 
   return (
     <div className="flex flex-col h-full">
-      {error && (
-        <div className="p-3 bg-ctp-red/20 border-b border-ctp-red/30 text-ctp-red text-sm">
-          {error}
-          <button type="button" onClick={clearError} className="ml-2 underline">
-            dismiss
-          </button>
-        </div>
-      )}
+      <SidebarListStatus
+        name="branches"
+        error={error}
+        // Unknown and not failed: on its way
+        isLoading
+        isLoaded={isLoaded}
+        onRetry={reloadBranchLists}
+        onDismiss={clearError}
+      />
 
       <BranchScopeSelector
         scopes={scopes}

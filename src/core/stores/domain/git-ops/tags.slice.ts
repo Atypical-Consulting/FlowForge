@@ -9,6 +9,8 @@ import type { GitOpsMiddleware } from "./types";
 export interface TagSlice {
   tagList: TagInfo[];
   tagIsLoading: boolean;
+  /** False until the tags are known: an empty list means nothing before. */
+  tagsLoaded: boolean;
   tagError: string | null;
 
   loadTags: () => Promise<void>;
@@ -24,6 +26,7 @@ export const createTagSlice: StateCreator<
 > = (set, get) => ({
   tagList: [],
   tagIsLoading: false,
+  tagsLoaded: false,
   tagError: null,
 
   loadTags: async () => {
@@ -33,7 +36,7 @@ export const createTagSlice: StateCreator<
     if (!isSameRepository()) return;
     if (result.status === "ok") {
       set(
-        { tagList: result.data, tagIsLoading: false },
+        { tagList: result.data, tagIsLoading: false, tagsLoaded: true },
         undefined,
         "gitOps:tag/loadOk",
       );

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ToggleSwitch } from "@/core/components/ui/ToggleSwitch";
 import { cn } from "@/framework/lib/utils";
 import type { BranchInfo } from "../../../bindings";
 import {
@@ -187,9 +188,8 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
     setHighlightedIndex(query ? 0 : -1);
   }, []);
 
-  const handleToggleRemote = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-    setIncludeRemote((prev) => !prev);
+  const handleToggleRemote = useCallback((isOn: boolean) => {
+    setIncludeRemote(isOn);
     setHighlightedIndex(-1);
   }, []);
 
@@ -261,24 +261,11 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
               <span className="text-xs text-ctp-overlay0">
                 Show remote branches
               </span>
-              <button
-                type="button"
-                onClick={handleToggleRemote}
-                className={cn(
-                  "w-9 h-5 rounded-full transition-colors relative shrink-0",
-                  includeRemote ? "bg-ctp-blue" : "bg-ctp-surface1",
-                )}
-                role="switch"
-                aria-checked={includeRemote}
+              <ToggleSwitch
+                checked={includeRemote}
+                onChange={handleToggleRemote}
                 aria-label="Toggle remote branches"
-              >
-                <span
-                  className={cn(
-                    "absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-ctp-text transition-transform",
-                    includeRemote ? "translate-x-4" : "translate-x-0",
-                  )}
-                />
-              </button>
+              />
             </div>
 
             <div

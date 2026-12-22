@@ -5,6 +5,7 @@ const ATTRIBUTES = new Map([
   ["align", "align"],
   ["alt", "alt"],
   ["colspan", "colSpan"],
+  ["dir", "dir"],
   ["height", "height"],
   ["href", "href"],
   ["id", "id"],
