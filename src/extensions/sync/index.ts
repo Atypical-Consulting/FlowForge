@@ -13,6 +13,7 @@ import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
 import type { SyncProgress } from "../../bindings";
 import { commands as tauriCommands } from "../../bindings";
+import { getErrorMessage } from "../../core/lib/errors";
 import { queryClient } from "../../core/lib/queryClient";
 import {
   isRepositoryOpen,
@@ -115,7 +116,11 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: FileCheck,
     action: async () => {
       try {
-        await tauriCommands.stageAll();
+        const result = await tauriCommands.stageAll();
+        if (result.status === "error") {
+          toast.error(`Failed to stage: ${getErrorMessage(result.error)}`);
+          return;
+        }
         toast.success("Staged all changes");
       } catch (error) {
         toast.error(`Failed to stage: ${String(error)}`);
