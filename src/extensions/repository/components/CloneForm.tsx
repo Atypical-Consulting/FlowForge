@@ -157,8 +157,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
         <Button
           variant="outline"
           onClick={handleCancelClone}
-          // The backend cannot stop writing the files, the last short step.
-          disabled={isCancelling || progress?.event === "checkout"}
+          disabled={isCancelling}
           className="w-full"
         >
           {isCancelling ? "Cancelling..." : "Cancel"}

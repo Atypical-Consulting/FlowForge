@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useToastStore } from "@/framework/stores/toast";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -115,7 +116,15 @@ describe("CloneForm", () => {
     typeUrl("https://example.test/team/app.git");
     await screen.findByDisplayValue("/home/me/repo/app");
     fireEvent.click(screen.getByRole("button", { name: "Clone" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await screen.findByRole("button", { name: "Cancel" });
+    // Even while the files are written, which can take long with Git LFS.
+    act(() =>
+      useGitOpsStore.getState().updateCloneProgress({
+        event: "checkout",
+        data: { current: 1, total: 9, path: "" },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(await screen.findByLabelText("Repository URL")).toHaveValue(
       "https://example.test/team/app.git",
