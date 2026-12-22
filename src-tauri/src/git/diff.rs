@@ -668,11 +668,15 @@ pub async fn get_file_base64(
     read_file_base64(&repo_path, &file_path).await
 }
 
-async fn read_file_base64(repo_path: &Path, file_path: &str) -> Result<String, GitError> {
+pub(crate) async fn read_file_base64(repo_path: &Path, file_path: &str) -> Result<String, GitError> {
     let abs_path = resolve_within_repo(repo_path, file_path)?;
     let failed = |e| GitError::OperationFailed(format!("Failed to read file: {}", e));
-    let size = tokio::fs::metadata(&abs_path).await.map_err(failed)?.len();
-    refuse_too_large(size)?;
+    let metadata = tokio::fs::metadata(&abs_path).await.map_err(failed)?;
+    if !metadata.is_file() {
+        // Reading a pipe waits for somebody to write to it.
+        return Err(GitError::OperationFailed(format!("{file_path} is not a file")));
+    }
+    refuse_too_large(metadata.len())?;
     let data = tokio::fs::read(&abs_path).await.map_err(failed)?;
 
     let mime = mime_from_extension(file_path);
