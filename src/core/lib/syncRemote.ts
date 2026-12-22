@@ -1,6 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
 import { gitHookBus } from "@/core/services/gitHookBus";
-import { toast } from "@/framework/stores/toast";
+import { toast, useToastStore } from "@/framework/stores/toast";
 import { commands, type SyncProgress } from "../../bindings";
 import {
   describeProgress,
@@ -45,6 +45,9 @@ export async function getSyncRemote(
 let running: SyncOperation | null = null;
 
 export const getRunningSync = () => running;
+
+/** The message of the last failure of each operation, which stays on screen. */
+const failures = new Map<SyncOperation, string>();
 
 let isCancelled = false;
 let longTimer: ReturnType<typeof setTimeout> | undefined;
@@ -105,6 +108,8 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     return false;
   }
   setRunning(operation);
+  // What the last attempt said is over
+  useToastStore.getState().removeToast(failures.get(operation) ?? "");
   const isSameRepository = trackRepository(useGitOpsStore.getState);
   try {
     const run = {
@@ -122,7 +127,7 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
       return false;
     }
     if (!outcome.ok) {
-      toast.error(outcome.message);
+      failures.set(operation, toast.error(outcome.message));
       return false;
     }
     toast.success(outcome.message);
@@ -132,11 +137,14 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     gitHookBus.emitDid(operation);
     return true;
   } catch (error) {
-    toast.error(
-      formatSyncException(operation, error),
-      isSameRepository()
-        ? { label: "Retry", onClick: () => void runSync(operation) }
-        : undefined,
+    failures.set(
+      operation,
+      toast.error(
+        formatSyncException(operation, error),
+        isSameRepository()
+          ? { label: "Retry", onClick: () => void runSync(operation) }
+          : undefined,
+      ),
     );
     return false;
   } finally {
