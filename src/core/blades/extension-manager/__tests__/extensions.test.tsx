@@ -1,7 +1,9 @@
 import { useExtensionHost } from "@/framework/extension-system/ExtensionHost";
 import type { ExtensionInfo } from "@/framework/extension-system/types";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
-import { fireEvent, render, screen } from "../../../test-utils";
+import { useToastStore } from "@/framework/stores/toast";
+import { fireEvent, render, screen, waitFor } from "../../../test-utils";
+import { ExtensionDetailBlade } from "../../extension-detail/ExtensionDetailBlade";
 import { ExtensionCard } from "../components/ExtensionCard";
 
 const extension = {
@@ -24,4 +26,22 @@ it("leaves the keys pressed on the switch to the switch", () => {
   const kept = fireEvent.keyDown(screen.getByRole("switch"), { key: "Enter" });
   expect(kept).toBe(true);
   expect(getNavigationActor().getSnapshot().context.bladeStack).toHaveLength(1);
+});
+
+it.each([
+  ["list", () => <ExtensionCard extension={extension} />],
+  ["page", () => <ExtensionDetailBlade extensionId="demo" />],
+])("does not announce a failed activation as enabled (%s)", async (_, ui) => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  render(ui()); // jsdom cannot load the extension's file
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(() =>
+    expect(useExtensionHost.getState().extensions.get("demo")?.status).toBe(
+      "error",
+    ),
+  );
+  await waitFor(() => expect(screen.getByText(/Demo/)).toBeInTheDocument());
+  const messages = useToastStore.getState().toasts.map((t) => t.message);
+  expect(messages.join()).toContain("failed to activate");
+  expect(messages.join()).not.toContain("enabled");
 });

@@ -23,12 +23,12 @@ import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry
 import type { TrustLevel } from "@/framework/extension-system/types";
 import { getAllBladeTypes } from "@/framework/layout/bladeRegistry";
 import { useSidebarPanelRegistry } from "@/framework/layout/sidebarPanelRegistry";
-import { toast } from "@/framework/stores/toast";
 import { getExtensionReadme } from "../../../extensions/extensionReadme";
 import { MarkdownRenderer } from "../../components/markdown/MarkdownRenderer";
 import { Button } from "../../components/ui/button";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
 import { cn } from "../../lib/utils";
+import { toggleExtension } from "../extension-manager/extensionActions";
 
 interface ExtensionDetailBladeProps {
   extensionId: string;
@@ -71,8 +71,7 @@ export function ExtensionDetailBlade({
   extensionId,
 }: ExtensionDetailBladeProps) {
   const [isToggling, setIsToggling] = useState(false);
-  const { extensions, activateExtension, deactivateExtension } =
-    useExtensionHost();
+  const { extensions } = useExtensionHost();
   const toolbarActions = useToolbarRegistry((s) => s.items);
   const contextMenuItems = useContextMenuRegistry((s) => s.items);
   const sidebarPanels = useSidebarPanelRegistry((s) => s.items);
@@ -136,21 +135,8 @@ export function ExtensionDetailBlade({
 
   const handleToggle = async () => {
     setIsToggling(true);
-    try {
-      if (isActive) {
-        await deactivateExtension(extensionId);
-        toast.info(`${extension.name} disabled`);
-      } else {
-        await activateExtension(extensionId);
-        toast.success(`${extension.name} enabled`);
-      }
-    } catch (e) {
-      toast.error(
-        `Failed to toggle: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    } finally {
-      setIsToggling(false);
-    }
+    await toggleExtension(extension);
+    setIsToggling(false);
   };
 
   return (
