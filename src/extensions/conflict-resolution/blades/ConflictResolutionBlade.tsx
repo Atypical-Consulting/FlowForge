@@ -11,8 +11,10 @@ import {
   ResizablePanelLayout,
   ResizeHandle,
 } from "@/framework/layout/ResizablePanelLayout";
+import type { ConflictSide } from "../../../bindings";
 import { useConflictFiles } from "../hooks/useConflictQuery";
 import { useConflictStore } from "../store";
+import type { ConflictFile } from "../types";
 import { ConflictDiffView } from "./components/ConflictDiffView";
 import { ConflictFileList } from "./components/ConflictFileList";
 import { ConflictHunkActions } from "./components/ConflictHunkActions";
@@ -50,6 +52,21 @@ function getLanguageFromPath(filePath: string): string {
   return EXT_LANGUAGE_MAP[ext] ?? "plaintext";
 }
 
+/** What can be done with a file whose text cannot be merged. */
+function sidesOf(file: ConflictFile): { side: ConflictSide; label: string }[] {
+  if (!file.oursFullContent && !file.theirsFullContent) {
+    return [{ side: "ours", label: "Delete the file" }];
+  }
+  const label = (side: ConflictSide, branch: string) =>
+    file.deletedBy === side
+      ? `Delete the file, as ${branch} did`
+      : `Use the version of ${branch}`;
+  return [
+    { side: "ours", label: label("ours", file.oursName) },
+    { side: "theirs", label: label("theirs", file.theirsName) },
+  ];
+}
+
 interface ConflictResolutionBladeProps {
   filePath?: string;
 }
@@ -67,6 +84,7 @@ export function ConflictResolutionBlade({
     updateResultContent,
     resetFile,
     markFileResolved,
+    takeSide,
     isFileFullyResolved,
   } = useConflictStore();
 
@@ -214,6 +232,18 @@ export function ConflictResolutionBlade({
               <AlertTriangle className="w-6 h-6 text-ctp-yellow" />
               <p>{activeFile.path}</p>
               <p>{activeFile.blocked}</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {sidesOf(activeFile).map(({ side, label }) => (
+                  <button
+                    key={side}
+                    type="button"
+                    onClick={() => void takeSide(activeFile.path, side)}
+                    className="px-3 py-1.5 text-xs rounded border border-ctp-surface1 text-ctp-text hover:bg-ctp-surface0 transition-colors"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             <ResizablePanelLayout
@@ -226,8 +256,16 @@ export function ConflictResolutionBlade({
                   oursContent={activeFile.oursFullContent}
                   theirsContent={activeFile.theirsFullContent}
                   language={language}
-                  oursName={activeFile.oursName}
-                  theirsName={activeFile.theirsName}
+                  oursName={
+                    activeFile.deletedBy === "ours"
+                      ? `${activeFile.oursName} (deleted)`
+                      : activeFile.oursName
+                  }
+                  theirsName={
+                    activeFile.deletedBy === "theirs"
+                      ? `${activeFile.theirsName} (deleted)`
+                      : activeFile.theirsName
+                  }
                 />
               </ResizablePanel>
 

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { type App, expect, type Repo, test } from "./fixtures";
@@ -12,7 +12,7 @@ async function run(page: Page, command: string) {
   await page.keyboard.press(mac ? "Meta+k" : "Control+k");
   await page.getByLabel("Search commands").fill(command);
   await page
-    .getByRole("list", { name: "Commands" })
+    .getByLabel("Commands", { exact: true })
     .getByText(command, { exact: true })
     .click();
 }
@@ -528,4 +528,105 @@ test("every branch scope fits in the sidebar of a small window", async ({
   expect(await scopes.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
     0,
   );
+});
+
+/** Leave `repo` in the middle of a conflicting merge of `theirs`. */
+function conflict(
+  repo: Repo,
+  base: Record<string, string | Buffer>,
+  change: { ours: () => void; theirs: () => void },
+) {
+  for (const [file, content] of Object.entries(base)) repo.write(file, content);
+  repo.commit("base");
+  repo.git("checkout", "-q", "-b", "theirs");
+  change.theirs();
+  repo.commit("theirs");
+  repo.git("checkout", "-q", "main");
+  change.ours();
+  repo.commit("ours");
+  expect(() => repo.git("merge", "theirs")).toThrow();
+}
+
+const bytes = (last: number) => Buffer.from([0x89, 0x50, 0, 0xff, last]);
+
+test("conflict: a version of a binary file is taken as it is", async ({
+  app,
+  page,
+  repo,
+}) => {
+  conflict(
+    repo,
+    { "logo.bin": bytes(0) },
+    {
+      ours: () => repo.write("logo.bin", bytes(1)),
+      theirs: () => repo.write("logo.bin", bytes(2)),
+    },
+  );
+  await app.open(repo);
+  await run(page, "Resolve Merge Conflicts");
+  await page.getByRole("button", { name: /logo\.bin/ }).click();
+  await page.getByRole("button", { name: "Use the version of theirs" }).click();
+  await expect(page.getByText("No merge conflicts detected")).toBeVisible();
+  expect(readFileSync(join(repo.path, "logo.bin"))).toEqual(bytes(2));
+  expect(repo.git("status", "--porcelain")).toBe("M  logo.bin");
+});
+
+for (const [choice, result] of [
+  ["Accept Theirs", "D  notes.txt"],
+  ["Accept Ours", ""],
+] as const) {
+  test(`conflict: a file deleted on one side only, ${choice}`, async ({
+    app,
+    page,
+    repo,
+  }) => {
+    conflict(
+      repo,
+      { "notes.txt": "one\n" },
+      {
+        ours: () => repo.write("notes.txt", "two\n"),
+        theirs: () => repo.git("rm", "-q", "notes.txt"),
+      },
+    );
+    await app.open(repo);
+    await run(page, "Resolve Merge Conflicts");
+    await page.getByRole("button", { name: /notes\.txt/ }).click();
+    await expect(page.getByText("theirs (deleted)")).toBeVisible();
+    await page.getByRole("button", { name: choice }).click();
+    await page.getByLabel("Mark file as resolved and stage it").click();
+    await expect(page.getByText("No merge conflicts detected")).toBeVisible();
+    expect(repo.git("status", "--porcelain")).toBe(result);
+    expect(existsSync(join(repo.path, "notes.txt"))).toBe(result === "");
+  });
+}
+
+test("conflict: a file renamed differently by both sides", async ({
+  app,
+  page,
+  repo,
+}) => {
+  conflict(
+    repo,
+    { "old.txt": "same\n" },
+    {
+      ours: () => repo.git("mv", "old.txt", "ours.txt"),
+      theirs: () => repo.git("mv", "old.txt", "theirs.txt"),
+    },
+  );
+  await app.open(repo);
+  await run(page, "Resolve Merge Conflicts");
+  await page.getByRole("button", { name: /old\.txt/ }).click();
+  await page.getByRole("button", { name: "Delete the file" }).click();
+  await expect(page.getByText("Conflicts (2)")).toBeVisible();
+  expect(repo.git("ls-files", "-u")).not.toContain("old.txt");
+  // The names each side chose: keep ours, drop theirs.
+  await page.getByRole("button", { name: /ours\.txt/ }).click();
+  await page.getByRole("button", { name: "Accept Ours" }).click();
+  await page.getByLabel("Mark file as resolved and stage it").click();
+  await expect(page.getByText("Conflicts (1)")).toBeVisible();
+  await page.getByRole("button", { name: /theirs\.txt/ }).click();
+  await page.getByRole("button", { name: "Accept Ours" }).click();
+  await page.getByLabel("Mark file as resolved and stage it").click();
+  await expect(page.getByText("No merge conflicts detected")).toBeVisible();
+  expect(repo.git("ls-files", "*.txt")).toBe("ours.txt");
 });
