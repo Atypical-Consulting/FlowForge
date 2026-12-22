@@ -505,67 +505,82 @@ pub async fn get_commit_file_diff(
         .await
         .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
 
-    let file_path = path.clone();
-    let language = detect_language(&path);
-
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
-
-        let commit_oid = git2::Oid::from_str(&oid)
-            .map_err(|e| GitError::OperationFailed(format!("Invalid OID '{}': {}", oid, e)))?;
-        let commit = repo.find_commit(commit_oid)?;
-        let commit_tree = commit.tree()?;
-
-        let parent_tree = if commit.parent_count() > 0 {
-            Some(commit.parent(0)?.tree()?)
-        } else {
-            None
-        };
-
-        // Get old content from parent tree
-        let old_content = if let Some(ref tree) = parent_tree {
-            get_blob_content(&repo, tree, &file_path)?
-        } else {
-            String::new()
-        };
-
-        // Get new content from commit tree
-        let new_content = get_blob_content(&repo, &commit_tree, &file_path)?;
-
-        // Generate hunks
-        let mut diff_opts = file_diff_options(&file_path);
-        diff_opts.context_lines(context_lines);
-
-        let diff = repo.diff_tree_to_tree(
-            parent_tree.as_ref(),
-            Some(&commit_tree),
-            Some(&mut diff_opts),
-        )?;
-
-        let (hunks, _detailed, is_binary) = extract_hunks_from_diff(&diff, false)?;
-
-        if is_binary {
-            return Ok(FileDiff {
-                path: file_path,
-                old_content: String::new(),
-                new_content: String::new(),
-                hunks,
-                is_binary: true,
-                language,
-            });
-        }
-
-        Ok(FileDiff {
-            path: file_path,
-            old_content,
-            new_content,
-            hunks,
-            is_binary,
-            language,
-        })
+        commit_file_diff(&repo, &oid, path, context_lines)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+/// Synchronous core of [`get_commit_file_diff`].
+fn commit_file_diff(
+    repo: &git2::Repository,
+    oid: &str,
+    path: String,
+    context_lines: u32,
+) -> Result<FileDiff, GitError> {
+    let commit_oid = git2::Oid::from_str(oid)
+        .map_err(|e| GitError::OperationFailed(format!("Invalid OID '{}': {}", oid, e)))?;
+    let commit = repo.find_commit(commit_oid)?;
+    let commit_tree = commit.tree()?;
+    let parent_tree = match commit.parent_count() {
+        0 => None,
+        _ => Some(commit.parent(0)?.tree()?),
+    };
+
+    let renamed_from = match &parent_tree {
+        Some(parent) if parent.get_path(Path::new(&path)).is_err() => {
+            renamed_from(repo, parent, &commit_tree, &path)?
+        }
+        _ => None,
+    };
+    let old_path = renamed_from.as_deref().unwrap_or(&path);
+
+    let mut diff_opts = file_diff_options(&path);
+    diff_opts.pathspec(old_path).context_lines(context_lines);
+    let mut diff = repo.diff_tree_to_tree(
+        parent_tree.as_ref(),
+        Some(&commit_tree),
+        Some(&mut diff_opts),
+    )?;
+    if renamed_from.is_some() {
+        diff.find_similar(None)?;
+    }
+    let (hunks, _detailed, is_binary) = extract_hunks_from_diff(&diff, false)?;
+
+    let (mut old_content, mut new_content) = (String::new(), String::new());
+    if !is_binary {
+        if let Some(parent) = &parent_tree {
+            old_content = get_blob_content(repo, parent, old_path)?;
+        }
+        new_content = get_blob_content(repo, &commit_tree, &path)?;
+    }
+    Ok(FileDiff {
+        language: detect_language(&path),
+        path,
+        old_content,
+        new_content,
+        hunks,
+        is_binary,
+    })
+}
+
+/// Where a file that is new in `commit` comes from, when git sees a rename.
+fn renamed_from(
+    repo: &git2::Repository,
+    parent: &git2::Tree<'_>,
+    commit: &git2::Tree<'_>,
+    path: &str,
+) -> Result<Option<String>, GitError> {
+    let mut diff = repo.diff_tree_to_tree(Some(parent), Some(commit), None)?;
+    diff.find_similar(None)?;
+    Ok(diff
+        .deltas()
+        .find(|d| {
+            d.status() == git2::Delta::Renamed && d.new_file().path() == Some(Path::new(path))
+        })
+        .and_then(|d| Some(d.old_file().path()?.to_str()?.to_string())))
 }
 
 /// Get a file's binary content as a base64 data URI from the working tree.
@@ -860,6 +875,30 @@ mod tests {
             get_blob_content(&repo, &tree, "sub").unwrap(),
             format!("Subproject commit {commit}\n")
         );
+    }
+
+    #[test]
+    fn a_file_renamed_in_a_commit_is_compared_with_its_old_version() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "other.txt", "unrelated\n", "other");
+        commit_file(&repo, "old.txt", "one\ntwo\nthree\nfour\n", "add");
+        std::fs::remove_file(dir.path().join("old.txt")).unwrap();
+        std::fs::write(dir.path().join("new.txt"), "one\ntwo\nthree\n4\n").unwrap();
+        std::fs::write(dir.path().join("added.txt"), "added\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new("old.txt")).unwrap();
+        index.write().unwrap();
+        commit_all(&repo);
+        let oid = repo.head().unwrap().target().unwrap().to_string();
+
+        let diff = commit_file_diff(&repo, &oid, "new.txt".into(), 0).unwrap();
+        assert_eq!(diff.old_content, "one\ntwo\nthree\nfour\n");
+        assert_eq!(diff.new_content, "one\ntwo\nthree\n4\n");
+        assert_eq!(diff.hunks.len(), 1);
+        assert_eq!((diff.hunks[0].old_start, diff.hunks[0].old_lines), (4, 1));
+
+        let diff = commit_file_diff(&repo, &oid, "added.txt".into(), 3).unwrap();
+        assert_eq!((diff.old_content.as_str(), diff.hunks.len()), ("", 1));
     }
 
     #[test]
