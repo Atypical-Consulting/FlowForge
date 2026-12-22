@@ -126,6 +126,10 @@ export function StagingDiffEditor({
   const updateViewZonesAndDecorations = useCallback(() => {
     if (!modifiedEditor) return;
 
+    // The buttons are made again: the focus goes to the one in the same place.
+    const focused = hunkButtonsRef.current.indexOf(
+      document.activeElement as HTMLButtonElement,
+    );
     hunkButtonsRef.current = [];
 
     // Clear existing ViewZones
@@ -263,6 +267,20 @@ export function StagingDiffEditor({
     hunkButtonsRef.current[0]
       ?.closest("[aria-hidden]")
       ?.removeAttribute("aria-hidden");
+
+    if (focused >= 0) {
+      const next = Math.min(focused, hunks.length - 1);
+      // Monaco shows new zones in its next frame, too late to have the focus.
+      modifiedEditor.render(true);
+      hunkButtonsRef.current[next]?.focus();
+      // Its zone may be out of sight, where nothing can have the focus.
+      if (document.activeElement === document.body) {
+        const lineNumber = hunks[next]?.newStart || 1;
+        modifiedEditor.setPosition({ lineNumber, column: 1 });
+        modifiedEditor.revealLineInCenterIfOutsideViewport(lineNumber);
+        modifiedEditor.focus();
+      }
+    }
 
     // Update glyph margin decorations for hunk first lines
     const hunkGlyphClassName = staged

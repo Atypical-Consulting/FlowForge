@@ -38,6 +38,27 @@ test("a screen reader reaches the buttons above the hunks", async ({
   );
 });
 
+test("staging a hunk leaves the keyboard on the next one", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await openThreeHunks({ app, page }, repo);
+  await page
+    .getByRole("button", { name: /^Stage hunk/ })
+    .first()
+    .focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Stage hunk")).toHaveCount(2);
+  const next = page.getByRole("button", { name: /^Stage hunk/ }).first();
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Stage hunk")).toHaveCount(1);
+  await expect
+    .poll(() => staged(repo))
+    .toEqual(["-line 3", "+line 3 new", "-line 20", "+line 20 new"]);
+});
+
 test("Space ticks a line, which the shortcut stages", async ({
   app,
   page,
@@ -49,4 +70,29 @@ test("Space ticks a line, which the shortcut stages", async ({
   await expect(page.getByText("Stage 1 line")).toBeVisible();
   await page.keyboard.press(`${mod()}+Shift+s`);
   await expect.poll(() => staged(repo)).toEqual(["+line 3 new"]);
+});
+
+test("a resolved conflict leaves the keyboard in its view", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.git("checkout", "-q", "-b", "theirs");
+  repo.commit("docs: theirs", { "README.md": "# Theirs\n" });
+  repo.git("checkout", "-q", "main");
+  repo.commit("docs: ours", { "README.md": "# Ours\n" });
+  expect(() => repo.git("merge", "theirs")).toThrow();
+  await app.open(repo);
+  await page.getByText("README.md").first().click();
+  await page
+    .getByRole("button", { name: /resolve/i })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /^Accept Theirs/ }).click();
+  await page.getByLabel("Mark file as resolved and stage it").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No merge conflicts detected")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Resolve Conflicts" }),
+  ).toBeFocused();
 });

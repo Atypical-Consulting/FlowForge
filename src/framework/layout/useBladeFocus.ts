@@ -17,6 +17,44 @@ export function focusAdjacentBlade(direction: -1 | 1): void {
 }
 
 /**
+ * A control can disappear with the action it ran (a staged hunk, a resolved
+ * file): stay in its blade, or the keyboard starts over at the top of the window.
+ */
+export function useLostFocus(container: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const root = container.current;
+    if (!root) return;
+    let focused: Element | null = null;
+    let pane: HTMLElement | null = null;
+    const onFocusIn = (e: FocusEvent) => {
+      focused = e.target as Element;
+      pane = focused.closest<HTMLElement>(BLADES);
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      // Also sent, by some browsers, when the element is removed.
+      if (e.relatedTarget) focused = null;
+    };
+    const observer = new MutationObserver(() => {
+      if (!focused || focused.isConnected) return;
+      focused = null;
+      // After the views that know a better place for it.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body && pane?.isConnected)
+          pane.focus({ preventScroll: true });
+      });
+    });
+    root.addEventListener("focusin", onFocusIn);
+    root.addEventListener("focusout", onFocusOut);
+    observer.observe(root, { childList: true, subtree: true });
+    return () => {
+      root.removeEventListener("focusin", onFocusIn);
+      root.removeEventListener("focusout", onFocusOut);
+      observer.disconnect();
+    };
+  }, [container]);
+}
+
+/**
  * Moves the focus with the blades: into the one that opens, and back to the
  * control it was opened with once it closes.
  */
