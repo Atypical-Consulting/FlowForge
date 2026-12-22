@@ -89,3 +89,37 @@ test("a pull request being written survives a branch change", async ({
   await expect(title).toBeEnabled();
   await expect(title).toHaveValue("Typed by hand");
 });
+
+const sidebar = "Create new branch";
+
+test("the sidebar is back once the expanded blade is closed", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.write("README.md", "# Changed\n");
+  await app.open(repo);
+  await run(app, "Settings");
+  await page.getByRole("button", { name: "Expand blade" }).click();
+  await expect(page.getByTitle(sidebar)).not.toBeInViewport();
+  await page.getByRole("button", { name: "Close blade" }).click();
+  await expect(page.getByTitle(sidebar)).toBeInViewport();
+});
+
+test("another repository does not open expanded", async ({
+  app,
+  page,
+  repo,
+  createRepo,
+}) => {
+  const other = createRepo("other");
+  other.commit("first", { "a.txt": "a\n" });
+  await app.open(repo);
+  await run(app, "Settings");
+  await page.getByRole("button", { name: "Expand blade" }).click();
+  await expect(page.getByTitle(sidebar)).not.toBeInViewport();
+  app.dialogAnswers.push(other.path);
+  await page.keyboard.press(`${mod()}+o`);
+  await expect(page.getByLabel("Repository: other")).toBeVisible();
+  await expect(page.getByTitle(sidebar)).toBeInViewport();
+});
