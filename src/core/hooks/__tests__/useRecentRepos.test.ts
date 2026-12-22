@@ -17,11 +17,13 @@ vi.mock("@/framework/stores/persistence/tauri", () => ({
   getStore: async () => fakeStore,
 }));
 
+import { usePreferencesStore } from "../../stores/domain/preferences";
 import { recordRecentRepo, useRecentRepos } from "../useRecentRepos";
 
 describe("useRecentRepos persistence", () => {
   beforeEach(() => {
     fakeStore.data.clear();
+    usePreferencesStore.setState({ navPinnedRepoPaths: [] });
     vi.clearAllMocks();
   });
 
@@ -75,6 +77,8 @@ describe("useRecentRepos persistence", () => {
       })),
       { path: "/tmp/pinned", name: "pinned", lastOpened: 1, isPinned: true },
     ]);
+    // Pinned on the welcome page of an earlier version.
+    await usePreferencesStore.getState().initNavigation();
     await recordRecentRepo("/tmp/new");
 
     const saved = fakeStore.data.get("recent-repositories") as Array<{
@@ -84,5 +88,39 @@ describe("useRecentRepos persistence", () => {
     expect(paths).toHaveLength(10);
     expect(paths).toContain("/tmp/pinned");
     expect(paths).not.toContain("/tmp/8");
+  });
+
+  const recents = (...paths: string[]) =>
+    fakeStore.data.set(
+      "recent-repositories",
+      paths.map((path, i) => ({ path, name: path, lastOpened: 10 - i })),
+    );
+
+  it("shares its pins with the repository switcher", async () => {
+    recents("/a", "/b");
+    const { result } = renderHook(() => useRecentRepos());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(() => usePreferencesStore.getState().pinRepo("/b"));
+    expect(result.current.recentRepos[0]).toMatchObject({
+      path: "/b",
+      isPinned: true,
+    });
+    await act(() => result.current.togglePin("/b"));
+    expect(usePreferencesStore.getState().navPinnedRepoPaths).toEqual([]);
+    expect(result.current.recentRepos[0].path).toBe("/a");
+  });
+
+  it("removes both of two entries removed in a row", async () => {
+    recents("/a", "/b", "/c");
+    const { result } = renderHook(() => useRecentRepos());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await act(async () => {
+      await Promise.all([
+        result.current.removeRecentRepo("/a"),
+        result.current.removeRecentRepo("/b"),
+      ]);
+    });
+    expect(result.current.recentRepos.map((r) => r.path)).toEqual(["/c"]);
   });
 });

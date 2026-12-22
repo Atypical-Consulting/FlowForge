@@ -135,8 +135,27 @@ export const createNavigationSlice: StateCreator<
   initNavigation: async () => {
     try {
       const store = await getStore();
-      const navPinnedRepoPaths =
+      let navPinnedRepoPaths =
         (await store.get<string[]>("nav-pinned-repos")) || [];
+      // The welcome page used to keep pins of its own, on the recent entries.
+      const recents =
+        (await store.get<{ path: string; isPinned?: boolean }[]>(
+          "recent-repositories",
+        )) || [];
+      if (recents.some((r) => r.isPinned)) {
+        navPinnedRepoPaths = [
+          ...new Set([
+            ...navPinnedRepoPaths,
+            ...recents.filter((r) => r.isPinned).map((r) => r.path),
+          ]),
+        ];
+        await store.set("nav-pinned-repos", navPinnedRepoPaths);
+        await store.set(
+          "recent-repositories",
+          recents.map(({ isPinned: _, ...recent }) => recent),
+        );
+        await store.save();
+      }
       const navRecentBranchesPerRepo =
         (await store.get<Record<string, string[]>>("nav-recent-branches")) ||
         {};

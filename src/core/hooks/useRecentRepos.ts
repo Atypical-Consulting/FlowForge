@@ -1,59 +1,70 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getStore } from "@/framework/stores/persistence/tauri";
+import { usePreferencesStore } from "../stores/domain/preferences";
 
 export interface RecentRepo {
   path: string;
   name: string;
   lastOpened: number;
+  /** Derived from the pins of the preferences store, which the switcher shares. */
   isPinned?: boolean;
 }
 
 const MAX_RECENT_REPOS = 10;
 const RECENT_REPOS_KEY = "recent-repositories";
 
+const pinnedPaths = () => usePreferencesStore.getState().navPinnedRepoPaths;
+
+/** Each change reads the saved list first: run them one after another. */
+let queue: Promise<unknown> = Promise.resolve();
+
+/** Resolves to the new list, or null when it could not be saved. */
+function changeRecentRepos(
+  change: (existing: RecentRepo[]) => RecentRepo[],
+): Promise<RecentRepo[] | null> {
+  const run = queue.then(async () => {
+    try {
+      const store = await getStore();
+      const updated = change(
+        (await store.get<RecentRepo[]>(RECENT_REPOS_KEY)) || [],
+      );
+      await store.set(RECENT_REPOS_KEY, updated);
+      // Flush to disk: nothing else is guaranteed to save the store before the
+      // app closes, and a lost timestamp reorders the welcome-screen list.
+      await store.save();
+      return updated;
+    } catch (e) {
+      console.error("Failed to save the recent repositories:", e);
+      return null;
+    }
+  });
+  queue = run;
+  return run;
+}
+
 /**
  * Put a repository at the front of the persisted recent list. Usable outside
  * React; returns the new list, or null when it could not be saved.
  */
-export async function recordRecentRepo(
+export function recordRecentRepo(
   path: string,
   name?: string,
 ): Promise<RecentRepo[] | null> {
-  try {
-    const store = await getStore();
-    const existing = (await store.get<RecentRepo[]>(RECENT_REPOS_KEY)) || [];
-
-    // Extract folder name from path if not provided
-    const repoName = name || path.split(/[/\\]/).filter(Boolean).pop() || path;
-
-    // Preserve isPinned when re-adding an existing repo
-    const existingEntry = existing.find((r) => r.path === path);
+  return changeRecentRepos((existing) => {
+    const pinned = pinnedPaths();
     const others = existing.filter((r) => r.path !== path);
-
     // Drop the oldest entries over the limit, but never a pinned one
-    let room = MAX_RECENT_REPOS - 1 - others.filter((r) => r.isPinned).length;
-    const kept = others.filter((r) => r.isPinned || room-- > 0);
-
-    // Add to front with updated timestamp, preserving pin state
-    const updated: RecentRepo[] = [
+    const isPinned = (r: RecentRepo) => pinned.includes(r.path);
+    let room = MAX_RECENT_REPOS - 1 - others.filter(isPinned).length;
+    return [
       {
         path,
-        name: repoName,
+        name: name || path.split(/[/\\]/).filter(Boolean).pop() || path,
         lastOpened: Date.now(),
-        isPinned: existingEntry?.isPinned,
       },
-      ...kept,
+      ...others.filter((r) => isPinned(r) || room-- > 0),
     ];
-
-    await store.set(RECENT_REPOS_KEY, updated);
-    // Flush to disk: nothing else is guaranteed to save the store before the
-    // app closes, and a lost timestamp reorders the welcome-screen list.
-    await store.save();
-    return updated;
-  } catch (e) {
-    console.error("Failed to add recent repo:", e);
-    return null;
-  }
+  });
 }
 
 export function useRecentRepos() {
@@ -84,44 +95,30 @@ export function useRecentRepos() {
   }, []);
 
   const removeRecentRepo = useCallback(async (path: string) => {
-    try {
-      const store = await getStore();
-      const existing = (await store.get<RecentRepo[]>(RECENT_REPOS_KEY)) || [];
-      const updated = existing.filter((r) => r.path !== path);
-      await store.set(RECENT_REPOS_KEY, updated);
-      // Flush to disk: nothing else is guaranteed to save the store before the
-      // app closes, and a lost timestamp reorders the welcome-screen list.
-      await store.save();
-      setRecentRepos(updated);
-    } catch (e) {
-      console.error("Failed to remove recent repo:", e);
-    }
+    void usePreferencesStore.getState().unpinRepo(path);
+    const updated = await changeRecentRepos((existing) =>
+      existing.filter((r) => r.path !== path),
+    );
+    if (updated) setRecentRepos(updated);
   }, []);
 
   const togglePin = useCallback(async (path: string) => {
-    try {
-      const store = await getStore();
-      const existing = (await store.get<RecentRepo[]>(RECENT_REPOS_KEY)) || [];
-      const updated = existing.map((r) =>
-        r.path === path ? { ...r, isPinned: !r.isPinned } : r,
-      );
-      await store.set(RECENT_REPOS_KEY, updated);
-      // Flush to disk: nothing else is guaranteed to save the store before the
-      // app closes, and a lost timestamp reorders the welcome-screen list.
-      await store.save();
-      setRecentRepos(updated);
-    } catch (e) {
-      console.error("Failed to toggle pin:", e);
-    }
+    const { pinRepo, unpinRepo } = usePreferencesStore.getState();
+    await (pinnedPaths().includes(path) ? unpinRepo(path) : pinRepo(path));
   }, []);
 
-  const sortedRepos = useMemo(() => {
-    return [...recentRepos].sort((a, b) => {
-      if (a.isPinned && !b.isPinned) return -1;
-      if (!a.isPinned && b.isPinned) return 1;
-      return b.lastOpened - a.lastOpened;
-    });
-  }, [recentRepos]);
+  const pinned = usePreferencesStore((s) => s.navPinnedRepoPaths);
+  const sortedRepos = useMemo(
+    () =>
+      recentRepos
+        .map((r) => ({ ...r, isPinned: pinned.includes(r.path) }))
+        .sort(
+          (a, b) =>
+            Number(b.isPinned) - Number(a.isPinned) ||
+            b.lastOpened - a.lastOpened,
+        ),
+    [recentRepos, pinned],
+  );
 
   return {
     recentRepos: sortedRepos,
