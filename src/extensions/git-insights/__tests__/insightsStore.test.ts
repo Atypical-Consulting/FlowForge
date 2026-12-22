@@ -17,4 +17,22 @@ describe("insights store", () => {
     resetAllStores(); // what closing or switching does
     expect(store().selectedContributor).toBeNull();
   });
+
+  it("shows the range that is selected, whatever answers last", async () => {
+    let answer7!: (v: unknown) => void;
+    mockCommands.getRepoInsights.mockImplementation((days: number) =>
+      days === 7
+        ? new Promise((resolve) => {
+            answer7 = resolve;
+          })
+        : Promise.resolve(insights(days)),
+    );
+    store().setTimeRange(7);
+    store().setTimeRange(90);
+    await vi.waitFor(() => expect(store().insights?.totalCommits).toBe(90));
+    answer7(insights(7));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store().insights?.totalCommits).toBe(90);
+  });
 });

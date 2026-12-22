@@ -25,6 +25,9 @@ interface InsightsState {
 
 const STALE_DAYS = 30;
 
+/** Identifies the latest load; the reply of an older one is dropped. */
+let loadToken = 0;
+
 export const useInsightsStore = create<InsightsState>()(
   devtools(
     (set, get) => ({
@@ -36,9 +39,11 @@ export const useInsightsStore = create<InsightsState>()(
       selectedContributor: null,
 
       loadInsights: async () => {
+        const token = ++loadToken;
         set({ isLoading: true, error: null }, false, "insights/load-start");
         try {
           const result = await commands.getRepoInsights(get().timeRange);
+          if (token !== loadToken) return;
           if (result.status === "error") {
             const errMsg =
               "message" in result.error
@@ -57,6 +62,7 @@ export const useInsightsStore = create<InsightsState>()(
             "insights/load-success",
           );
         } catch (e) {
+          if (token !== loadToken) return;
           set(
             {
               error: e instanceof Error ? e.message : String(e),
