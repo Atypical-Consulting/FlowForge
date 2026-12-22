@@ -279,11 +279,13 @@ test.describe("gitflow panel", () => {
     await page.getByRole("button", { name: "Initialize Gitflow" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByLabel("Main branch")).toHaveValue("master");
-    await expect(dialog.getByLabel("Develop branch")).toHaveValue(
-      "development",
-    );
+    await expect(
+      dialog.getByLabel("Develop branch", { exact: true }),
+    ).toHaveValue("development");
     await dialog.getByRole("button", { name: "Initialize Gitflow" }).click();
-    await expect(page.getByRole("button", { name: "Feature" })).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "Feature", exact: true }),
+    ).toBeEnabled();
     expect(branch(repo)).toBe("development");
   });
 
@@ -299,7 +301,9 @@ test.describe("gitflow panel", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByLabel("Main branch")).toHaveValue("trunk");
     await dialog.getByRole("button", { name: "Initialize Gitflow" }).click();
-    await expect(page.getByRole("button", { name: "Feature" })).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "Feature", exact: true }),
+    ).toBeEnabled();
   });
 
   test("asks before an abort deletes the branch", async ({
@@ -315,7 +319,7 @@ test.describe("gitflow panel", () => {
     const abort = page.getByRole("button", { name: "Abort current flow" });
 
     await abort.click();
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("alertdialog");
     await expect(dialog).toContainText("feature/x");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     expect(branch(repo)).toBe("feature/x");
@@ -332,6 +336,13 @@ test.describe("gitflow panel", () => {
     repo,
     createRepo,
   }) => {
+    const other = createRepo("other");
+    other.commit("feat: other");
+    other.git("branch", "develop");
+    other.git("config", "gitflow.branch.main", "main");
+    app.settings["recent-repositories"] = [
+      { path: other.path, name: "other", lastOpened: 1 },
+    ];
     await openAndInit(app, repo);
     await call(app, "start_feature", { name: "x" });
     repo.write("README.md", "dirty\n");
@@ -342,16 +353,15 @@ test.describe("gitflow panel", () => {
     await dialog.getByRole("button", { name: "Finish" }).click();
     await expect(dialog.getByRole("alert")).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    const error = page.getByRole("button", { name: "Dismiss error" });
+    await expect(error).toBeVisible();
 
-    const other = createRepo("other");
-    other.commit("feat: other");
-    other.git("branch", "develop");
-    other.git("config", "gitflow.branch.main", "main");
-    app.dialogAnswers.push(other.path);
-    await page.keyboard.press("ControlOrMeta+o");
+    await page.getByRole("banner").getByText("repo", { exact: true }).click();
+    await page.getByText("other", { exact: true }).click();
     await expect(
       page.getByRole("button", { name: "Hotfix" }).first(),
     ).toBeEnabled();
-    await expect(page.getByText(/uncommitted changes/)).toHaveCount(0);
+    await expect(error).toBeHidden();
   });
 });
