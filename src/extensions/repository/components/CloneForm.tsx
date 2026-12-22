@@ -77,7 +77,8 @@ export function CloneForm({ onCancel }: CloneFormProps) {
   const [isCancelling, setIsCancelling] = useState(false);
 
   const cloneMutation = useMutation({
-    mutationFn: async () => {
+    // Given by the click: this function is replaced only after the next paint.
+    mutationFn: async (target: { url: string; destination: string }) => {
       cancelled.current = false;
       setIsCancelling(false);
       startClone();
@@ -87,7 +88,11 @@ export function CloneForm({ onCancel }: CloneFormProps) {
         updateProgress(event);
       };
 
-      const result = await commands.cloneRepository(url, destination, channel);
+      const result = await commands.cloneRepository(
+        target.url,
+        target.destination,
+        channel,
+      );
       if (result.status === "error") {
         throw new Error(getErrorMessage(result.error));
       }
@@ -132,7 +137,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
   };
 
   const handleClone = () => {
-    cloneMutation.mutate();
+    cloneMutation.mutate({ url, destination });
   };
 
   const handleCancelClone = async () => {
