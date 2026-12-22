@@ -31,6 +31,8 @@ pub struct DiffLine {
 #[serde(rename_all = "camelCase")]
 pub struct DiffHunkDetail {
     pub index: u32,
+    /// Identifies the hunk by its content, to stage what was on screen.
+    pub id: String,
     pub old_start: u32,
     pub old_lines: u32,
     pub new_start: u32,
@@ -97,6 +99,7 @@ pub fn extract_hunks_from_diff(
                 let idx = *hunk_index.borrow();
                 detailed_hunks.borrow_mut().push(DiffHunkDetail {
                     index: idx,
+                    id: String::new(),
                     old_start: hunk.old_start(),
                     old_lines: hunk.old_lines(),
                     new_start: hunk.new_start(),
@@ -173,6 +176,19 @@ pub(crate) fn file_patch<'d>(
         Some(i) => git2::Patch::from_diff(diff, i),
         None => Ok(None),
     }
+}
+
+/// See [`DiffHunkDetail::id`]: its position and every line of it.
+pub(crate) fn hunk_id(patch: &git2::Patch<'_>, hunk: usize) -> Result<String, git2::Error> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    let (header, lines) = patch.hunk(hunk)?;
+    header.header().hash(&mut hasher);
+    for i in 0..lines {
+        let line = patch.line_in_hunk(hunk, i)?;
+        (line.origin(), line.content()).hash(&mut hasher);
+    }
+    Ok(format!("{:016x}", hasher.finish()))
 }
 
 /// Apply to `base` only the changes of `patch` for which `selected(hunk, line)`
@@ -363,11 +379,16 @@ pub async fn get_file_diff_hunks(
             repo.diff_index_to_workdir(None, Some(&mut diff_opts))?
         };
 
-        let (_hunks, detailed_hunks, is_binary) = extract_hunks_from_diff(&diff, true)?;
+        let (_hunks, mut detailed_hunks, is_binary) = extract_hunks_from_diff(&diff, true)?;
 
         // For binary files, return empty vec
         if is_binary {
             return Ok(Vec::new());
+        }
+        if let Some(patch) = file_patch(&diff, &file_path)? {
+            for hunk in &mut detailed_hunks {
+                hunk.id = hunk_id(&patch, hunk.index as usize)?;
+            }
         }
 
         Ok(detailed_hunks)

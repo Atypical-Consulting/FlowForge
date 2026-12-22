@@ -121,28 +121,28 @@ export const commands = {
 	 * Applies only the selected hunks from the workdir diff to the index,
 	 * leaving other hunks unstaged.
 	 */
-	stageHunks: (path: string, hunkIndices: number[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stage_hunks", { path, hunkIndices }, options)),
+	stageHunks: (path: string, hunkIds: string[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stage_hunks", { path, hunkIds }, options)),
 	/**
 	 * Unstage specific hunks of a file.
 	 * 
 	 * Reverts the selected hunks from the index back to HEAD state,
 	 * keeping other staged hunks intact.
 	 */
-	unstageHunks: (path: string, hunkIndices: number[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("unstage_hunks", { path, hunkIndices }, options)),
+	unstageHunks: (path: string, hunkIds: string[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("unstage_hunks", { path, hunkIds }, options)),
 	/**
 	 * Stage specific lines within a hunk of a file.
 	 * 
 	 * Lines are identified by their position in the diff. Only additions and deletions
 	 * within the specified line ranges are staged.
 	 */
-	stageLines: (path: string, hunkIndex: number, lineRanges: LineRange[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stage_lines", { path, hunkIndex, lineRanges }, options)),
+	stageLines: (path: string, hunkId: string, lineRanges: LineRange[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("stage_lines", { path, hunkId, lineRanges }, options)),
 	/**
 	 * Unstage specific lines within a hunk of a file.
 	 * 
 	 * Reverts the selected lines from the index back to HEAD state,
 	 * keeping other staged lines intact.
 	 */
-	unstageLines: (path: string, hunkIndex: number, lineRanges: LineRange[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("unstage_lines", { path, hunkIndex, lineRanges }, options)),
+	unstageLines: (path: string, hunkId: string, lineRanges: LineRange[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("unstage_lines", { path, hunkId, lineRanges }, options)),
 	/**
 	 * Create a new commit from staged changes.
 	 * 
@@ -994,6 +994,8 @@ export type DiffHunk = {
 /**  Enhanced diff hunk with per-line detail for interactive staging. */
 export type DiffHunkDetail = {
 	index: number,
+	/**  Identifies the hunk by its content, to stage what was on screen. */
+	id: string,
 	oldStart: number,
 	oldLines: number,
 	newStart: number,
