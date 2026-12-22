@@ -63,6 +63,20 @@ pub async fn list_conflict_files(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Name of the "theirs" side, whichever operation caused the conflict.
+fn incoming_label(repo: &git2::Repository) -> String {
+    use crate::git::repository::{merge_head_label, short_oid_in_state_file};
+
+    merge_head_label(repo)
+        .or_else(|| short_oid_in_state_file(repo, "CHERRY_PICK_HEAD"))
+        .or_else(|| {
+            let reverted = short_oid_in_state_file(repo, "REVERT_HEAD")?;
+            Some(format!("parent of {reverted}"))
+        })
+        .or_else(|| short_oid_in_state_file(repo, "REBASE_HEAD"))
+        .unwrap_or_else(|| "Incoming changes".to_string())
+}
+
 /// Read ours/theirs/base content for a specific conflicted file from index stages.
 ///
 /// Uses git2 index stages (1=ancestor, 2=ours, 3=theirs) to read clean content
@@ -106,8 +120,7 @@ pub async fn get_conflict_content(
             .and_then(|h| h.shorthand().ok().map(|s| s.to_string()))
             .unwrap_or_else(|| "HEAD".to_string());
 
-        let theirs_name = crate::git::repository::merge_head_label(&repo)
-            .unwrap_or_else(|| "MERGE_HEAD".to_string());
+        let theirs_name = incoming_label(&repo);
 
         // Verify at least one side has content
         if ours.is_none() && theirs.is_none() && base.is_none() {
@@ -316,5 +329,21 @@ mod tests {
         let index = repo.index().unwrap();
         assert!(!index.has_conflicts());
         assert!(index.get_path(Path::new("a"), 0).is_none());
+    }
+
+    #[test]
+    fn the_incoming_side_is_named_after_the_operation() {
+        let (_dir, repo) = init_repo();
+        create_and_checkout(&repo, "topic");
+        let picked = commit_file(&repo, "a.txt", "one\n", "one");
+        checkout(&repo, "main");
+        assert_eq!(incoming_label(&repo), "Incoming changes");
+        repo.cherrypick(&repo.find_commit(picked).unwrap(), None).unwrap();
+        assert_eq!(incoming_label(&repo), format!("{picked:.7}"));
+        let head = repo.head().unwrap().peel(git2::ObjectType::Commit).unwrap();
+        repo.reset(&head, git2::ResetType::Hard, None).unwrap();
+        checkout(&repo, "topic");
+        repo.revert(&repo.find_commit(picked).unwrap(), None).unwrap();
+        assert_eq!(incoming_label(&repo), format!("parent of {picked:.7}"));
     }
 }
