@@ -266,6 +266,21 @@ pub async fn merge_branch(
         .await
 }
 
+fn merge_status(repo: &git2::Repository) -> Result<MergeStatus, GitError> {
+    let in_progress = repo.state() == git2::RepositoryState::Merge;
+
+    let conflicted_files = if in_progress {
+        conflicted_paths(&repo.index()?)?
+    } else {
+        Vec::new()
+    };
+
+    Ok(MergeStatus {
+        in_progress,
+        conflicted_files,
+    })
+}
+
 /// Get the status of an in-progress merge.
 #[tauri::command]
 pub async fn get_merge_status(state: State<'_, RepositoryState>) -> Result<MergeStatus, GitError> {
@@ -277,24 +292,7 @@ pub async fn get_merge_status(state: State<'_, RepositoryState>) -> Result<Merge
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let in_progress = repo.state() == git2::RepositoryState::Merge;
-
-        let mut conflicted_files = Vec::new();
-        if in_progress {
-            let index = repo.index()?;
-            for conflict in index.conflicts()? {
-                if let Ok(conflict) = conflict
-                    && let Some(our) = conflict.our
-                        && let Ok(path) = std::str::from_utf8(&our.path) {
-                            conflicted_files.push(path.to_string());
-                        }
-            }
-        }
-
-        Ok(MergeStatus {
-            in_progress,
-            conflicted_files,
-        })
+        merge_status(&repo)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -539,5 +537,22 @@ mod tests {
                 ("untracked.txt".to_string(), git2::Status::WT_NEW),
             ]
         );
+    }
+
+    #[test]
+    fn status_lists_a_conflict_on_a_file_deleted_on_our_side() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "gone.txt", "base\n", "base");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "gone.txt", "topic\n", "topic edit");
+        checkout(&repo, "main");
+        std::fs::remove_file(dir.path().join("gone.txt")).unwrap();
+        let mut index = repo.index().unwrap();
+        index.remove_path(std::path::Path::new("gone.txt")).unwrap();
+        index.write().unwrap();
+        commit_file(&repo, "other.txt", "x\n", "delete");
+
+        assert!(merge_branch_in_repo(&repo, "topic").unwrap().has_conflicts);
+        assert_eq!(merge_status(&repo).unwrap().conflicted_files, ["gone.txt"]);
     }
 }
