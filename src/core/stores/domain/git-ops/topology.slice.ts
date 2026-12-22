@@ -7,6 +7,8 @@ import type { GitOpsMiddleware } from "./types";
 
 const INITIAL_LIMIT = 100;
 const LOAD_MORE_AMOUNT = 50;
+/** The backend returns at most this many commits per call. */
+const MAX_PAGE = 500;
 
 // Monotonic token guarding against stale async results. Any operation that
 // resets/replaces the graph (resetTopology, loadGraph) bumps this token; an
@@ -55,18 +57,30 @@ export const createTopologySlice: StateCreator<
       "gitOps:topology/load",
     );
     try {
-      const result = await commands.getCommitGraph(INITIAL_LIMIT, 0);
-      // Discard if a reset (unmount/repo switch/close) or another load ran
-      // while this request was pending, to avoid repopulating stale data.
-      if (myToken !== topologyLoadToken) return;
+      // A reload keeps every page the user already asked for.
+      const wanted = Math.max(INITIAL_LIMIT, get().nodes.length);
+      const nodes: GraphNode[] = [];
+      const edges: GraphEdge[] = [];
+      let result: Awaited<ReturnType<typeof commands.getCommitGraph>>;
+      let limit: number;
+      do {
+        limit = Math.min(wanted - nodes.length, MAX_PAGE);
+        result = await commands.getCommitGraph(limit, nodes.length);
+        // Discard if a reset (unmount/repo switch/close) or another load ran
+        // while this request was pending, to avoid repopulating stale data.
+        if (myToken !== topologyLoadToken) return;
+        if (result.status === "error") break;
+        nodes.push(...result.data.nodes);
+        edges.push(...result.data.edges);
+      } while (result.data.nodes.length === limit && nodes.length < wanted);
       if (result.status === "ok") {
         set(
           {
-            nodes: result.data.nodes,
-            edges: result.data.edges,
+            nodes,
+            edges,
             topologyIsLoading: false,
-            topologyHasMore: result.data.nodes.length === INITIAL_LIMIT,
-            topologyCurrentOffset: result.data.nodes.length,
+            topologyHasMore: result.data.nodes.length === limit,
+            topologyCurrentOffset: nodes.length,
             topologyLastRefresh: Date.now(),
           },
           undefined,

@@ -565,5 +565,29 @@ describe("useGitOpsStore", () => {
       expect(useGitOpsStore.getState().nodes).toEqual([]);
       expect(useGitOpsStore.getState().topologyCurrentOffset).toBe(0);
     });
+
+    it("a reload keeps the pages already loaded", async () => {
+      const total = makeNodes(620, "c");
+      mockCommands.getCommitGraph.mockImplementation(
+        async (limit: number, offset: number) =>
+          ok({
+            nodes: total.slice(offset, offset + Math.min(limit, 500)),
+            edges: [],
+          }),
+      );
+      const store = useGitOpsStore.getState();
+      await store.loadGraph();
+      while (useGitOpsStore.getState().nodes.length < 600) {
+        await store.loadMore();
+      }
+
+      await store.loadGraph();
+
+      const state = useGitOpsStore.getState();
+      expect(state.nodes).toHaveLength(600);
+      expect(new Set(state.nodes.map((n) => n.oid)).size).toBe(600);
+      expect(state.topologyCurrentOffset).toBe(600);
+      expect(state.topologyHasMore).toBe(true);
+    });
   });
 });
