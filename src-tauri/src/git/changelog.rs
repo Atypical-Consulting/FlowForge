@@ -246,25 +246,16 @@ fn get_commits_in_range(
     // reachable from it, matching `git log from..to` semantics. Using
     // revwalk.hide() correctly excludes all ancestors of `from` regardless
     // of commit timestamps or merge topology, which a single-OID break could
-    // not do under Sort::TIME (and would never trigger if `from` is not an
-    // ancestor of `to`, causing a runaway up to MAX_COMMITS).
+    // not do under Sort::TIME.
     let from_oid = from.map(|f| resolve_ref(repo, f)).transpose()?;
     if let Some(from_id) = from_oid {
         revwalk.hide(from_id)?;
     }
 
     let mut commits = Vec::new();
-    let mut count = 0;
-    const MAX_COMMITS: usize = 500;
 
     for oid_result in revwalk {
         let oid = oid_result?;
-
-        // Safety limit
-        count += 1;
-        if count > MAX_COMMITS {
-            break;
-        }
 
         let commit = repo.find_commit(oid)?;
         let message = decode(commit.message_bytes());
@@ -677,5 +668,17 @@ mod tests {
 
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].commit.description, "two");
+    }
+
+    #[test]
+    fn long_ranges_are_complete() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let mut parents = Vec::new();
+        for i in 0..510 {
+            parents = vec![commit_to(&repo, &format!("fix: {i}"), &parents, Some("HEAD"))];
+        }
+
+        assert_eq!(get_commits_in_range(&repo, None, None).unwrap().len(), 510);
     }
 }
