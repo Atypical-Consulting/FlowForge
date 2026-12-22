@@ -10,6 +10,7 @@ import { BladeContentLoading } from "../../../core/blades/_shared/BladeContentLo
 import { FileTypeIcon } from "../../../core/components/icons/FileTypeIcon";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { bladeTypeForFile } from "../../../core/lib/fileDispatch";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 
 interface RepoBrowserBladeProps {
   path?: string;
@@ -17,6 +18,7 @@ interface RepoBrowserBladeProps {
 
 export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
   const { pushBlade, replaceBlade } = useBladeNavigation();
+  const repoPath = useGitOpsStore((s) => s.repoStatus?.repoPath);
   const [focusedIndex, setFocusedIndex] = useState(0);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -26,7 +28,7 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
     error,
     refetch,
   } = useQuery({
-    queryKey: ["repoFiles", path],
+    queryKey: ["repoFiles", repoPath, path],
     queryFn: async () => {
       const result = await commands.listRepoFiles(path);
       if (result.status === "ok") {
@@ -34,7 +36,8 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
       }
       throw new Error("Failed to load directory contents");
     },
-    staleTime: 30_000,
+    // Commits and checkouts change the tree: always re-read on mount
+    staleTime: 0,
   });
 
   // Reset focus when path changes
