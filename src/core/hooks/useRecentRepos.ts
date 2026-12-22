@@ -28,7 +28,11 @@ export async function recordRecentRepo(
 
     // Preserve isPinned when re-adding an existing repo
     const existingEntry = existing.find((r) => r.path === path);
-    const filtered = existing.filter((r) => r.path !== path);
+    const others = existing.filter((r) => r.path !== path);
+
+    // Drop the oldest entries over the limit, but never a pinned one
+    let room = MAX_RECENT_REPOS - 1 - others.filter((r) => r.isPinned).length;
+    const kept = others.filter((r) => r.isPinned || room-- > 0);
 
     // Add to front with updated timestamp, preserving pin state
     const updated: RecentRepo[] = [
@@ -38,8 +42,8 @@ export async function recordRecentRepo(
         lastOpened: Date.now(),
         isPinned: existingEntry?.isPinned,
       },
-      ...filtered,
-    ].slice(0, MAX_RECENT_REPOS);
+      ...kept,
+    ];
 
     await store.set(RECENT_REPOS_KEY, updated);
     // Flush to disk: nothing else is guaranteed to save the store before the
