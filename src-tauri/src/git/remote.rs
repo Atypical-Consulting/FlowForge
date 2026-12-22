@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 use tauri::State;
 
+use crate::git::branch::ensure_no_operation_in_progress;
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
 use crate::git::RepositoryState;
@@ -378,6 +379,7 @@ pub fn pull_branch(
     progress: ProgressSink,
 ) -> Result<SyncResult, GitError> {
     let (branch_name, local_oid) = current_branch(repo, "pull")?;
+    ensure_no_operation_in_progress(repo, "pull")?;
 
     // Step 1: Fetch
     let fetched = fetch_remote(repo, remote_name, progress)?;
@@ -851,5 +853,26 @@ mod tests {
         assert_eq!(work_file(&fx, "a.txt"), "local");
         assert_eq!(fx.work.head().unwrap().target(), Some(tip));
         assert_eq!(fx.work.state(), git2::RepositoryState::Clean);
+    }
+
+    #[test]
+    fn pull_during_a_merge_does_not_drop_that_merge() {
+        let fx = fixture_with_remote_commit();
+        let base = fx.work.head().unwrap().peel_to_commit().unwrap();
+        fx.work.branch("topic", &base, false).unwrap();
+        commit_file(&fx.work, "main.txt", "m");
+        fx.work.set_head("refs/heads/topic").unwrap();
+        fx.work
+            .checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+            .unwrap();
+        let topic = commit_file(&fx.work, "topic.txt", "t");
+        crate::git::branch::switch_to_local_branch(&fx.work, "main").unwrap();
+        let topic = fx.work.find_annotated_commit(topic).unwrap();
+        fx.work.merge(&[&topic], None, None).unwrap();
+
+        let err = pull_branch(&fx.work, "origin", noop_sink()).unwrap_err();
+
+        assert!(err.to_string().contains("merge is in progress"), "{err}");
+        assert_eq!(fx.work.state(), git2::RepositoryState::Merge);
     }
 }
