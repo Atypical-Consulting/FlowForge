@@ -140,7 +140,7 @@ test("a push is started, then cancelled, from the keyboard", async ({
   ).toBeFocused();
 });
 
-test("a push is cancelled from the menu of a narrow window", async ({
+test("a narrow window tells that a push is running, and can cancel it", async ({
   app,
   page,
   repo,
@@ -157,9 +157,10 @@ test("a push is cancelled from the menu of a narrow window", async ({
   await app.open(repo);
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Push 1" }).click();
-  const more = page.getByRole("button", { name: "More actions" });
+  const more = page.getByRole("button", { name: "More actions (Push" });
+  await expect(more).toBeVisible();
   await more.click();
   await page.getByRole("menuitem", { name: "Cancel" }).click();
   await expect(page.getByText("Cancelled the push").first()).toBeVisible();
-  await expect(more).toBeFocused();
+  await expect(more).toHaveCount(0);
 });

@@ -6,6 +6,7 @@ import {
 } from "@/framework/extension-system/toolbarRegistry";
 import { formatShortcut } from "../../hooks/useKeyboardShortcuts";
 import { cn } from "../../lib/utils";
+import { useGitOpsStore } from "../../stores/domain/git-ops";
 import { Button } from "../ui/button";
 import { useToolbarActionState } from "./useToolbarActionState";
 
@@ -91,6 +92,13 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
     (!!triggerRef.current && triggerRef.current === document.activeElement);
   const actions = isInUse ? lastRef.current : overflowed;
 
+  // A push under way shows nowhere else once its button is in the menu
+  const running = useGitOpsStore(() => {
+    const action = actions.find((a) => a.isLoading?.());
+    return action && (action.status?.().label ?? action.label);
+  });
+  const label = running ? `More actions (${running})` : "More actions";
+
   const toggle = useCallback(() => setOpen((prev) => !prev), []);
   const close = useCallback(() => setOpen(false), []);
 
@@ -153,14 +161,18 @@ export const ToolbarOverflowMenu = memo(function ToolbarOverflowMenu({
         variant="ghost"
         size="sm"
         onClick={toggle}
-        aria-label="More actions"
-        title="More actions"
+        aria-label={label}
+        title={label}
         aria-haspopup="true"
         aria-expanded={open}
         data-toolbar-item
         data-toolbar-overflow-trigger
       >
-        <MoreHorizontal className="w-4 h-4" />
+        {running ? (
+          <Loader2 className="w-4 h-4 animate-spin text-ctp-blue" />
+        ) : (
+          <MoreHorizontal className="w-4 h-4" />
+        )}
       </Button>
 
       {open && (
