@@ -212,12 +212,7 @@ fn resolve_ref(repo: &Repository, reference: &str) -> Result<Oid, ChangelogError
             return Ok(target);
         }
 
-    // Try as direct commit OID
-    if let Ok(oid) = Oid::from_str(reference) {
-        return Ok(oid);
-    }
-
-    // Try revparse
+    // Commit OID (full or short) or any other revision syntax
     if let Ok(obj) = repo.revparse_single(reference)
         && let Ok(commit) = obj.peel_to_commit() {
             return Ok(commit.id());
@@ -669,5 +664,18 @@ mod tests {
         assert!(result.contains("Bug Fixes"));
         assert!(result.contains("\u{1F41B}")); // bug emoji
         assert!(result.contains("**BREAKING**"));
+    }
+
+    #[test]
+    fn short_commit_hash_is_accepted_as_a_range_end() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let c1 = commit_to(&repo, "feat: one", &[], Some("HEAD"));
+        commit_to(&repo, "fix: two", &[c1], Some("HEAD"));
+
+        let commits = get_commits_in_range(&repo, Some(&format!("{c1:.7}")), None).unwrap();
+
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].commit.description, "two");
     }
 }
