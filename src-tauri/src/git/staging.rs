@@ -190,6 +190,15 @@ fn write_staged_content(
     Ok(())
 }
 
+/// Remove `path` from the index: every line of a deleted file is now staged, or
+/// none of a new file is. An empty file would be left behind otherwise.
+fn remove_staged(repo: &git2::Repository, path: &str) -> Result<(), GitError> {
+    let mut index = repo.index()?;
+    index.remove_path(Path::new(path))?;
+    index.write()?;
+    Ok(())
+}
+
 fn stage_hunks_in_repo(
     repo: &git2::Repository,
     path: &str,
@@ -229,6 +238,9 @@ fn stage_lines_in_repo(
     let content = apply_changes(&base, &patch, |hunk, line| {
         hunk == hunk_index && selection.selects(line)
     })?;
+    if content.is_empty() && patch.delta().status() == git2::Delta::Deleted {
+        return remove_staged(repo, path);
+    }
     write_staged_content(repo, path, None, &content)
 }
 
@@ -254,6 +266,9 @@ fn keep_staged_changes(
         None => Vec::new(),
     };
     let content = apply_changes(&base, &patch, keep)?;
+    if content.is_empty() && head_entry.is_none() {
+        return remove_staged(repo, path);
+    }
     let head_mode = head_entry.map(|entry| entry.filemode());
     write_staged_content(repo, path, head_mode, &content)
 }
@@ -1217,6 +1232,19 @@ mod tests {
         unstage_lines_in_repo(&repo, "run.sh", 0, &first).unwrap();
         assert_eq!(staged(&repo, "run.sh"), b"one\n");
         assert!(git(&repo, &["ls-files", "-s"]).starts_with(b"100755 "));
+    }
+
+    #[test]
+    fn selecting_every_line_of_a_new_or_deleted_file_leaves_no_empty_file() {
+        let (dir, repo) = repo_with("gone", b"one\ntwo\n");
+        fs::remove_file(dir.path().join("gone")).unwrap();
+        fs::write(dir.path().join("new"), b"one\ntwo\n").unwrap();
+        git(&repo, &["add", "new"]);
+
+        let deleted = [range(1, 2, Some(LineRangeKind::Deletion))];
+        stage_lines_in_repo(&repo, "gone", 0, &deleted).unwrap();
+        unstage_lines_in_repo(&repo, "new", 0, &additions(1, 2)).unwrap();
+        assert_eq!(git(&repo, &["status", "--porcelain"]), b"D  gone\n?? new\n");
     }
 
     /// Split `git diff` output into its file header and its hunks.
