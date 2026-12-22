@@ -4,6 +4,7 @@ import type { UndoInfo } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface UndoSlice {
@@ -27,8 +28,10 @@ export const createUndoSlice: StateCreator<
 
   loadUndoInfo: async () => {
     set({ undoIsLoading: true }, undefined, "gitOps:undo/load");
+    const isSameRepository = trackRepository(get);
     try {
       const result = await commands.getUndoInfo();
+      if (!isSameRepository()) return;
       if (result.status === "ok") {
         set(
           { undoInfo: result.data, undoIsLoading: false },

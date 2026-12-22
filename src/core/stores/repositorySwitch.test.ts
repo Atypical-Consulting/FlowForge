@@ -122,11 +122,23 @@ it("ignores lists of the old repository that arrive after the switch", async () 
   }
   const loading = loadAll();
 
+  mockCommands.getUndoInfo.mockImplementationOnce(async () => {
+    await gate;
+    return ok({ canUndo: true });
+  });
+  mockCommands.getGitflowStatus.mockImplementationOnce(async () => {
+    await gate;
+    return ok({ currentBranch: "a" });
+  });
+  const loadingRest = [store().loadUndoInfo(), store().refreshGitflow()];
+
   backendHolds("b");
   await store().openRepository("/b");
   await vi.waitFor(() => expect(shown()).toEqual(Array(5).fill("b")));
   release();
-  await loading;
+  await Promise.all([loading, ...loadingRest]);
+  expect(store().undoInfo).toBeNull();
+  expect(store().gitflowStatus).toBeNull();
 
   expect(shown()).toEqual(Array(5).fill("b"));
 });
