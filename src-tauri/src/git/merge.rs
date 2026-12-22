@@ -257,17 +257,11 @@ pub async fn merge_branch(
     source_branch: String,
     state: State<'_, RepositoryState>,
 ) -> Result<MergeResult, GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            merge_branch_in_repo(repo, &source_branch)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        merge_branch_in_repo(&repo, &source_branch)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Get the status of an in-progress merge.
@@ -307,33 +301,26 @@ pub async fn get_merge_status(state: State<'_, RepositoryState>) -> Result<Merge
 /// Abort an in-progress merge.
 #[tauri::command]
 pub async fn abort_merge(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            // Check if merge is in progress
+            if repo.state() != git2::RepositoryState::Merge {
+                return Err(GitError::NoMergeInProgress);
+            }
+
+            // Hard-reset to HEAD to restore both the index and working tree,
+            // discarding merge-produced staged changes and conflict-stage entries.
+            // A force checkout_head alone does not reset the index, so leftover
+            // staged/conflict entries would remain. This matches `git merge --abort`.
+            let head_commit = repo.head()?.peel_to_commit()?;
+            repo.reset(head_commit.as_object(), git2::ResetType::Hard, None)?;
+
+            // Clean up merge state (MERGE_HEAD, MERGE_MSG, etc.)
+            repo.cleanup_state()?;
+
+            Ok(())
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        // Check if merge is in progress
-        if repo.state() != git2::RepositoryState::Merge {
-            return Err(GitError::NoMergeInProgress);
-        }
-
-        // Hard-reset to HEAD to restore both the index and working tree,
-        // discarding merge-produced staged changes and conflict-stage entries.
-        // A force checkout_head alone does not reset the index, so leftover
-        // staged/conflict entries would remain. This matches `git merge --abort`.
-        let head_commit = repo.head()?.peel_to_commit()?;
-        repo.reset(head_commit.as_object(), git2::ResetType::Hard, None)?;
-
-        // Clean up merge state (MERGE_HEAD, MERGE_MSG, etc.)
-        repo.cleanup_state()?;
-
-        Ok(())
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 #[cfg(test)]

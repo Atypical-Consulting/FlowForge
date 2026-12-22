@@ -481,20 +481,14 @@ fn stage_path(
 /// The path must be relative to the repository root.
 #[tauri::command]
 pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            let mut index = repo.index()?;
+            stage_path(repo, &mut index, Path::new(&path))?;
+            index.write()?;
+            Ok(())
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        let mut index = repo.index()?;
-        stage_path(&repo, &mut index, Path::new(&path))?;
-        index.write()?;
-        Ok(())
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Put the index entries of `paths` back to their HEAD state.
@@ -524,18 +518,11 @@ fn unstage_paths<P: AsRef<str>>(repo: &git2::Repository, paths: &[P]) -> Result<
 /// The path must be relative to the repository root.
 #[tauri::command]
 pub async fn unstage_file(path: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            unstage_paths(repo, &[path])
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        unstage_paths(&repo, &[path])
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Stage multiple files for commit in a single operation.
@@ -547,23 +534,17 @@ pub async fn stage_files(
     paths: Vec<String>,
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            let mut index = repo.index()?;
+
+            for path in &paths {
+                stage_path(repo, &mut index, Path::new(path))?;
+            }
+            index.write()?;
+            Ok(())
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        let mut index = repo.index()?;
-
-        for path in &paths {
-            stage_path(&repo, &mut index, Path::new(path))?;
-        }
-        index.write()?;
-        Ok(())
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Unstage multiple files (remove from index, keep workdir changes).
@@ -575,17 +556,11 @@ pub async fn unstage_files(
     paths: Vec<String>,
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            unstage_paths(repo, &paths)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        unstage_paths(&repo, &paths)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
@@ -611,17 +586,11 @@ fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
 /// Adds all modified, deleted, and new files to the index.
 #[tauri::command]
 pub async fn stage_all(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            stage_all_in_repo(repo)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        stage_all_in_repo(&repo)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Reset the index to HEAD and touch nothing else. `Repository::reset` would
@@ -641,18 +610,11 @@ fn unstage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
 /// Resets the index to match HEAD, keeping workdir changes.
 #[tauri::command]
 pub async fn unstage_all(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            unstage_all_in_repo(repo)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        unstage_all_in_repo(&repo)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Stage specific hunks of a file.
@@ -669,18 +631,11 @@ pub async fn stage_hunks(
         return Ok(());
     }
 
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            stage_hunks_in_repo(repo, &path, &hunk_indices)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        stage_hunks_in_repo(&repo, &path, &hunk_indices)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Unstage specific hunks of a file.
@@ -697,18 +652,11 @@ pub async fn unstage_hunks(
         return Ok(());
     }
 
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            unstage_hunks_in_repo(repo, &path, &hunk_indices)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        unstage_hunks_in_repo(&repo, &path, &hunk_indices)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Stage specific lines within a hunk of a file.
@@ -736,18 +684,11 @@ pub async fn stage_lines(
         }
     }
 
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            stage_lines_in_repo(repo, &path, hunk_index, &line_ranges)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        stage_lines_in_repo(&repo, &path, hunk_index, &line_ranges)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Unstage specific lines within a hunk of a file.
@@ -775,18 +716,11 @@ pub async fn unstage_lines(
         }
     }
 
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            unstage_lines_in_repo(repo, &path, hunk_index, &line_ranges)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        unstage_lines_in_repo(&repo, &path, hunk_index, &line_ranges)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 #[cfg(test)]

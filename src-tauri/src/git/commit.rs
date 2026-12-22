@@ -132,17 +132,11 @@ pub async fn create_commit(
     amend: bool,
     state: State<'_, RepositoryState>,
 ) -> Result<CommitInfo, GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            create_commit_in_repo(repo, &message, amend)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        create_commit_in_repo(&repo, &message, amend)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Which in-progress operation (if any) the next commit will complete.

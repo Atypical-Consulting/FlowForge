@@ -88,35 +88,28 @@ pub async fn get_undo_info(state: State<'_, RepositoryState>) -> Result<UndoInfo
 /// Undo the last operation by resetting HEAD to the previous reflog entry.
 #[tauri::command]
 pub async fn undo_last_operation(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            // Get the target from reflog
+            let reflog = repo.reflog("HEAD")?;
+
+            if reflog.len() < 2 {
+                return Err(GitError::OperationFailed("Nothing to undo".to_string()));
+            }
+
+            let previous = reflog.get(1).ok_or_else(|| {
+                GitError::OperationFailed("Could not find previous state".to_string())
+            })?;
+
+            let target_oid = previous.id_new();
+            let target_commit = repo.find_commit(target_oid)?;
+
+            // Reset to the previous state (mixed reset - keeps working directory changes)
+            repo.reset(target_commit.as_object(), git2::ResetType::Mixed, None)?;
+
+            Ok(())
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        // Get the target from reflog
-        let reflog = repo.reflog("HEAD")?;
-
-        if reflog.len() < 2 {
-            return Err(GitError::OperationFailed("Nothing to undo".to_string()));
-        }
-
-        let previous = reflog.get(1).ok_or_else(|| {
-            GitError::OperationFailed("Could not find previous state".to_string())
-        })?;
-
-        let target_oid = previous.id_new();
-        let target_commit = repo.find_commit(target_oid)?;
-
-        // Reset to the previous state (mixed reset - keeps working directory changes)
-        repo.reset(target_commit.as_object(), git2::ResetType::Mixed, None)?;
-
-        Ok(())
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Parse reflog message into human-readable description

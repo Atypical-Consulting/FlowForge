@@ -260,6 +260,31 @@ impl RepositoryState {
         self.current_path.lock().await.clone()
     }
 
+    /// Run `f` on the current repository, one caller at a time.
+    ///
+    /// Every command that rewrites the index goes through here: two commands
+    /// in parallel would each load the index, change it and write it back, and
+    /// the slower one would erase what the faster one had just staged.
+    pub(crate) async fn with_index<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&git2::Repository) -> Result<T, GitError> + Send + 'static,
+    ) -> Result<T, GitError> {
+        static INDEX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        let path = self
+            .get_path()
+            .await
+            .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
+        tokio::task::spawn_blocking(move || {
+            // A panic in another command leaves nothing to repair here.
+            let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let repo = git2::Repository::open(&path)?;
+            f(&repo)
+        })
+        .await
+        .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+    }
+
     /// Close the current repository.
     pub async fn close(&self) {
         let mut current = self.current_path.lock().await;
@@ -319,6 +344,43 @@ mod tests {
         // the status must not be cached.
         let status = state.get_status().await.unwrap();
         assert_eq!(status.branch_name, "feature/payments");
+    }
+}
+
+#[cfg(test)]
+mod index_lock_tests {
+    use super::*;
+    use crate::gitflow::test_support::init_repo;
+
+    #[tokio::test]
+    async fn concurrent_index_updates_are_all_kept() {
+        let (dir, _repo) = init_repo();
+        let state = RepositoryState::new();
+        state.open(dir.path().to_path_buf()).await.unwrap();
+
+        let mut tasks = Vec::new();
+        for i in 0..20 {
+            let name = format!("file{i}");
+            std::fs::write(dir.path().join(&name), "x").unwrap();
+            let state = RepositoryState {
+                current_path: state.current_path.clone(),
+            };
+            tasks.push(tokio::spawn(async move {
+                state
+                    .with_index(move |repo| {
+                        let mut index = repo.index()?;
+                        index.add_path(Path::new(&name))?;
+                        index.write()?;
+                        Ok(())
+                    })
+                    .await
+            }));
+        }
+        for task in tasks {
+            task.await.unwrap().unwrap();
+        }
+        let index = git2::Index::open(&dir.path().join(".git/index")).unwrap();
+        assert_eq!(index.len(), 20);
     }
 }
 

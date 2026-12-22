@@ -136,54 +136,47 @@ pub async fn resolve_conflict_file(
     content: String,
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
-        .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
+    state
+        .with_index(move |repo| {
+            // Verify the repo is in a conflict-bearing state. git produces conflicted
+            // index entries not only during a merge but also during rebase, cherry-pick,
+            // and revert — all of these are valid contexts in which to resolve a file.
+            if !matches!(
+                repo.state(),
+                git2::RepositoryState::Merge
+                    | git2::RepositoryState::RebaseMerge
+                    | git2::RepositoryState::CherryPick
+                    | git2::RepositoryState::CherryPickSequence
+                    | git2::RepositoryState::Revert
+                    | git2::RepositoryState::RevertSequence
+            ) {
+                return Err(GitError::NoMergeInProgress);
+            }
 
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
+            // Verify the file is actually conflicted
+            let index = repo.index()?;
+            index
+                .conflict_get(Path::new(&path))
+                .map_err(|_| GitError::FileNotConflicted(path.clone()))?;
+            drop(index);
 
-        // Verify the repo is in a conflict-bearing state. git produces conflicted
-        // index entries not only during a merge but also during rebase, cherry-pick,
-        // and revert — all of these are valid contexts in which to resolve a file.
-        if !matches!(
-            repo.state(),
-            git2::RepositoryState::Merge
-                | git2::RepositoryState::RebaseMerge
-                | git2::RepositoryState::CherryPick
-                | git2::RepositoryState::CherryPickSequence
-                | git2::RepositoryState::Revert
-                | git2::RepositoryState::RevertSequence
-        ) {
-            return Err(GitError::NoMergeInProgress);
-        }
-
-        // Verify the file is actually conflicted
-        let index = repo.index()?;
-        index
-            .conflict_get(Path::new(&path))
-            .map_err(|_| GitError::FileNotConflicted(path.clone()))?;
-        drop(index);
-
-        // Write resolved content to the working directory file
-        let file_path = repo_path.join(&path);
-        if let Some(parent) = file_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                GitError::OperationFailed(format!("Failed to create directories: {}", e))
+            // Write resolved content to the working directory file
+            let file_path = repo.workdir().unwrap_or(repo.path()).join(&path);
+            if let Some(parent) = file_path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    GitError::OperationFailed(format!("Failed to create directories: {}", e))
+                })?;
+            }
+            std::fs::write(&file_path, &content).map_err(|e| {
+                GitError::OperationFailed(format!("Failed to write resolved file: {}", e))
             })?;
-        }
-        std::fs::write(&file_path, &content).map_err(|e| {
-            GitError::OperationFailed(format!("Failed to write resolved file: {}", e))
-        })?;
 
-        // Stage the file — this clears the conflict entry from the index
-        let mut index = repo.index()?;
-        index.add_path(Path::new(&path))?;
-        index.write()?;
+            // Stage the file — this clears the conflict entry from the index
+            let mut index = repo.index()?;
+            index.add_path(Path::new(&path))?;
+            index.write()?;
 
-        Ok(())
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+            Ok(())
+        })
+        .await
 }
