@@ -285,6 +285,17 @@ pub fn delete_worktree_internal(
     let repo = git2::Repository::open(repo_path)?;
     let worktree = repo.find_worktree(name)?;
 
+    let is_open = repo
+        .workdir()
+        .and_then(|dir| dir.canonicalize().ok())
+        .is_some_and(|dir| worktree.path().canonicalize().is_ok_and(|wt| wt == dir));
+    if is_open {
+        return Err(GitError::OperationFailed(
+            "This worktree is currently open. Switch to another one before deleting it."
+                .to_string(),
+        ));
+    }
+
     // Look at the branch before removing anything. `force` is about uncommitted
     // changes; it never allows losing commits that only this branch has.
     let branch_to_delete = if delete_branch {
@@ -527,5 +538,17 @@ mod tests {
         delete_worktree_internal(dir.path(), "wt", false, true).unwrap();
         assert!(!path.exists());
         assert!(repo.find_branch("topic", git2::BranchType::Local).is_err());
+    }
+
+    #[test]
+    fn the_open_worktree_cannot_be_deleted() {
+        let (dir, _repo) = init_repo();
+        let other = tempfile::TempDir::new().unwrap();
+        let path = other.path().join("wt");
+        create_worktree_internal(dir.path(), options(&path, Some("topic"), true)).unwrap();
+
+        delete_worktree_internal(&path, "wt", true, false).unwrap_err();
+
+        assert!(path.exists());
     }
 }
