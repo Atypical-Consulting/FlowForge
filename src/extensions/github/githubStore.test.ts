@@ -10,7 +10,7 @@ const commands = vi.hoisted(() => ({
 vi.mock("../../bindings", () => ({ commands }));
 
 import { queryClient } from "../../core/lib/queryClient";
-import { useGitHubStore } from "./githubStore";
+import { toGitHubError, useGitHubStore } from "./githubStore";
 
 const ok = <T>(data: T) => ({ status: "ok" as const, data });
 const err = (type: string, message?: string) => ({
@@ -118,5 +118,21 @@ describe("GitHub sign-in", () => {
     queryClient.setQueryData(["ext:github", "issues"], "private");
     await store().signOut();
     expect(queryClient.getQueryData(["ext:github", "issues"])).toBeUndefined();
+  });
+
+  it("signs out when GitHub no longer accepts the token", () => {
+    useGitHubStore.setState({ isAuthenticated: true, authStep: "success" });
+    const error = toGitHubError({ type: "NotAuthenticated" });
+    expect(error.message).toMatch(/sign in again/i);
+    expect(store()).toMatchObject({
+      isAuthenticated: false,
+      authStep: "scopes",
+    });
+
+    useGitHubStore.setState({ isAuthenticated: true });
+    expect(toGitHubError({ type: "NotFound", message: "gone" }).message).toBe(
+      "gone",
+    );
+    expect(store().isAuthenticated).toBe(true);
   });
 });

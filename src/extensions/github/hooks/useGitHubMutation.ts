@@ -8,28 +8,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
-
-/**
- * Extract a human-readable error message from a GitHubError or unknown error.
- */
-function extractGitHubErrorMessage(error: unknown): string {
-  if (error && typeof error === "object") {
-    if (
-      "message" in error &&
-      typeof (error as Record<string, unknown>).message === "string"
-    ) {
-      return (error as Record<string, string>).message;
-    }
-    if (
-      "type" in error &&
-      typeof (error as Record<string, unknown>).type === "string"
-    ) {
-      return (error as Record<string, string>).type;
-    }
-  }
-  if (error instanceof Error) return error.message;
-  return "Unknown GitHub error";
-}
+import { toGitHubError } from "../githubStore";
 
 interface MergePullRequestParams {
   pullNumber: number;
@@ -59,7 +38,7 @@ export function useMergePullRequest(owner: string, repo: string) {
         params.sha ?? null,
       );
       if (result.status === "error") {
-        throw new Error(extractGitHubErrorMessage(result.error));
+        throw toGitHubError(result.error);
       }
       return result.data;
     },
@@ -112,7 +91,7 @@ export function useCreatePullRequest(owner: string, repo: string) {
         params.draft ?? null,
       );
       if (result.status === "error") {
-        throw new Error(extractGitHubErrorMessage(result.error));
+        throw toGitHubError(result.error);
       }
       return result.data;
     },

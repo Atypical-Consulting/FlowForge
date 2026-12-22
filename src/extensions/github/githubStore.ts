@@ -11,7 +11,7 @@ import { create } from "zustand";
 import { devtools } from "zustand/middleware";
 import { openBlade } from "@/framework/layout/bladeOpener";
 import { toast } from "@/framework/stores/toast";
-import { commands } from "../../bindings";
+import { commands, type GitHubError } from "../../bindings";
 import { queryClient } from "../../core/lib/queryClient";
 import type { AuthStep } from "./types";
 
@@ -461,6 +461,18 @@ function clearSession(): void {
     false,
     "github/clear-session",
   );
+}
+
+/**
+ * Turn a failed GitHub command into an error to show. A rejected token
+ * (revoked or expired) also ends the session, so the UI offers to sign in.
+ */
+export function toGitHubError(error: GitHubError): Error {
+  if (error.type === "NotAuthenticated") {
+    clearSession();
+    return new Error("Your GitHub session has expired. Sign in again.");
+  }
+  return new Error("message" in error ? error.message : error.type);
 }
 
 /**
