@@ -54,6 +54,8 @@ function useShortcut(
     // focus is back on the menu bar, where only an open menu needs the keys.
     enableOnFormTags: hasModifier || ["menuitem"],
     enableOnContentEditable: hasModifier,
+    // Before the diff editor, which keeps Cmd/Ctrl+K for combinations of its own.
+    eventListenerOptions: { capture: PALETTE_KEYS.includes(keys) },
     useKey: true,
     // The default delimiter would split "mod+," in two.
     delimiter: "|",
