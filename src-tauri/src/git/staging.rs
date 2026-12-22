@@ -210,6 +210,11 @@ fn stage_hunks_in_repo(
     path: &str,
     hunk_indices: &[u32],
 ) -> Result<(), GitError> {
+    if has_external_filter(repo, Path::new(path)) {
+        return Err(GitError::OperationFailed(format!(
+            "{path} uses a Git filter (such as Git LFS); stage the whole file instead"
+        )));
+    }
     let mut diff_opts = file_diff_options(path);
     let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
     text_patch(&diff, path, hunk_indices)?;
@@ -230,6 +235,11 @@ fn stage_lines_in_repo(
     hunk_index: u32,
     line_ranges: &[LineRange],
 ) -> Result<(), GitError> {
+    if has_external_filter(repo, Path::new(path)) {
+        return Err(GitError::OperationFailed(format!(
+            "{path} uses a Git filter (such as Git LFS); stage the whole file instead"
+        )));
+    }
     let mut diff_opts = file_diff_options(path);
     let diff = repo.diff_index_to_workdir(None, Some(&mut diff_opts))?;
     let patch = text_patch(&diff, path, &[hunk_index])?;
@@ -482,18 +492,88 @@ fn stage_path(
     Ok(())
 }
 
+/// Whether git runs an external program (Git LFS, git-crypt...) on `path`.
+/// libgit2 ignores those filters and would store the raw file.
+fn has_external_filter(repo: &git2::Repository, path: &Path) -> bool {
+    let filter = repo.get_attr(path, "filter", git2::AttrCheckFlags::FILE_THEN_INDEX);
+    let (Ok(Some(name)), Ok(config)) = (filter, repo.config().and_then(|mut c| c.snapshot()))
+    else {
+        return false;
+    };
+    ["clean", "process"].iter().any(|kind| {
+        config
+            .get_str(&format!("filter.{name}.{kind}"))
+            .is_ok_and(|command| !command.is_empty())
+    })
+}
+
+/// Stage files whose content must go through an external filter with git itself.
+fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let failed = |e: String| {
+        GitError::OperationFailed(format!(
+            "Staging files that use a Git filter (such as Git LFS) failed: {e}"
+        ))
+    };
+    let mut command = Command::new("git");
+    if cfg!(target_os = "macos") {
+        // An app started from the Finder does not get the shell's PATH.
+        let path = std::env::var("PATH").unwrap_or_default();
+        command.env("PATH", format!("{path}:/opt/homebrew/bin:/usr/local/bin"));
+    }
+    let mut child = command
+        .args(["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"])
+        .current_dir(repo.workdir().unwrap_or(repo.path()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| failed(e.to_string()))?;
+    let list = paths
+        .iter()
+        .map(|path| path.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("\0");
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(list.as_bytes())
+            .map_err(|e| failed(e.to_string()))?;
+    }
+    let output = child.wait_with_output().map_err(|e| failed(e.to_string()))?;
+    if !output.status.success() {
+        return Err(failed(String::from_utf8_lossy(&output.stderr).trim().to_string()));
+    }
+    Ok(())
+}
+
+/// Stage `paths` with a single write of the index.
+fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
+    let mut index = repo.index()?;
+    let mut filtered = Vec::new();
+    for path in paths.iter().map(AsRef::as_ref) {
+        let on_disk = repo.workdir().unwrap_or(repo.path()).join(path);
+        if on_disk.symlink_metadata().is_ok_and(|m| m.is_file()) && has_external_filter(repo, path) {
+            filtered.push(path);
+        } else {
+            stage_path(repo, &mut index, path)?;
+        }
+    }
+    index.write()?;
+    if !filtered.is_empty() {
+        git_add(repo, &filtered)?;
+    }
+    Ok(())
+}
+
 /// Stage a single file for commit.
 ///
 /// The path must be relative to the repository root.
 #[tauri::command]
 pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Result<(), GitError> {
     state
-        .with_index(move |repo| {
-            let mut index = repo.index()?;
-            stage_path(repo, &mut index, Path::new(&path))?;
-            index.write()?;
-            Ok(())
-        })
+        .with_index(move |repo| stage_paths(repo, &[path]))
         .await
 }
 
@@ -541,15 +621,7 @@ pub async fn stage_files(
     state: State<'_, RepositoryState>,
 ) -> Result<(), GitError> {
     state
-        .with_index(move |repo| {
-            let mut index = repo.index()?;
-
-            for path in &paths {
-                stage_path(repo, &mut index, Path::new(path))?;
-            }
-            index.write()?;
-            Ok(())
-        })
+        .with_index(move |repo| stage_paths(repo, &paths))
         .await
 }
 
@@ -575,16 +647,15 @@ fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
         .include_untracked(true)
         .recurse_untracked_dirs(true);
     let statuses = repo.statuses(Some(&mut opts))?;
-    let mut index = repo.index()?;
+    let mut paths = Vec::new();
     for entry in statuses.iter() {
         if let Some(delta) = entry.index_to_workdir()
             && let Some(path) = delta.new_file().path().or(delta.old_file().path())
         {
-            stage_path(repo, &mut index, path)?;
+            paths.push(path.to_path_buf());
         }
     }
-    index.write()?;
-    Ok(())
+    stage_paths(repo, &paths)
 }
 
 /// Stage all changed files.
@@ -1203,9 +1274,7 @@ mod tests {
     }
 
     fn stage(repo: &git2::Repository, path: &str) {
-        let mut index = repo.index().unwrap();
-        stage_path(repo, &mut index, Path::new(path)).unwrap();
-        index.write().unwrap();
+        stage_paths(repo, &[path]).unwrap();
     }
 
     #[test]
@@ -1342,6 +1411,29 @@ mod tests {
         assert!(status.unstaged.is_empty());
         unstage_paths(&repo, &["sub"]).unwrap();
         assert_eq!(git(&repo, &["status", "--porcelain"]), b" M sub\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_with_a_clean_filter_are_staged_through_it() {
+        let (dir, repo) = repo_with("[a].up", b"one\n");
+        let mut config = repo.config().unwrap();
+        config.set_str("filter.upper.clean", "tr a-z A-Z").unwrap();
+        fs::write(dir.path().join(".gitattributes"), "*.up filter=upper\n").unwrap();
+        for name in ["[a].up", "a.up", "plain"] {
+            fs::write(dir.path().join(name), b"two\n").unwrap();
+        }
+
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        stage_hunks_in_repo(&repo, "[a].up", &[0]).unwrap_err();
+        stage_paths(&repo, &["[a].up", "plain"]).unwrap();
+        assert_eq!(staged(&repo, "[a].up"), b"TWO\n");
+        assert_eq!(staged(&repo, "plain"), b"two\n");
+        git_with_input(&repo, &["show", ":a.up"], b"").unwrap_err();
+
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        stage_all_in_repo(&repo).unwrap();
+        assert_eq!(staged(&repo, "a.up"), b"TWO\n");
     }
 
     /// Split `git diff` output into its file header and its hunks.
