@@ -1,3 +1,4 @@
+import { screen } from "@testing-library/react";
 import { render } from "../../../core/test-utils/render";
 
 const mockCommands = vi.hoisted(() => ({
@@ -40,5 +41,14 @@ describe("CommitDetailsBlade", () => {
   it("renders without crashing", () => {
     const { container } = render(<CommitDetailsBlade oid="abc1234" />);
     expect(container.firstChild).not.toBeNull();
+  });
+
+  it("says why a commit cannot be shown", async () => {
+    mockCommands.getCommitDetails.mockResolvedValueOnce({
+      status: "error",
+      error: { type: "Internal", message: "object not found" },
+    });
+    render(<CommitDetailsBlade oid="gone" />);
+    expect(await screen.findByText(/object not found/)).toBeInTheDocument();
   });
 });

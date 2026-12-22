@@ -7,6 +7,7 @@ import { cn } from "@/framework/lib/utils";
 import { type CommitSummary, commands } from "../../../bindings";
 import { EmptyState } from "../../../core/components/ui/EmptyState";
 import { Skeleton } from "../../../core/components/ui/Skeleton";
+import { getErrorMessage } from "../../../core/lib/errors";
 import { GravatarAvatar } from "../../git-insights/components/GravatarAvatar";
 import { useInsightsStore } from "../../git-insights/insightsStore";
 import { AuthorFilter } from "./AuthorFilter";
@@ -40,11 +41,7 @@ export function CommitHistory({
       if (result.status === "ok") {
         return result.data;
       }
-      throw new Error(
-        result.error && "message" in result.error
-          ? String(result.error.message)
-          : "Unknown error",
-      );
+      throw new Error(getErrorMessage(result.error));
     },
     getNextPageParam: (lastPage, allPages) =>
       lastPage.length === PAGE_SIZE ? allPages.flat().length : undefined,
@@ -60,11 +57,7 @@ export function CommitHistory({
       if (result.status === "ok") {
         return result.data;
       }
-      throw new Error(
-        result.error && "message" in result.error
-          ? String(result.error.message)
-          : "Unknown error",
-      );
+      throw new Error(getErrorMessage(result.error));
     },
     enabled: !!searchQuery,
   });
@@ -157,7 +150,7 @@ export function CommitHistory({
           </div>
         ) : error ? (
           <div className="flex items-center justify-center h-full text-ctp-red text-sm">
-            Failed to load history
+            Failed to load history: {error.message}
           </div>
         ) : commits.length === 0 ? (
           <div className="flex items-center justify-center h-full">

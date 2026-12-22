@@ -131,4 +131,12 @@ describe("CommitHistory", () => {
       screen.getByText(new Date(future).toLocaleDateString()),
     ).toBeInTheDocument();
   });
+
+  it("says why the history could not be loaded", async () => {
+    mockCommands.getCommitHistory.mockResolvedValue(
+      err({ type: "Internal", message: "object not found" }),
+    );
+    await renderHistory();
+    expect(await screen.findByText(/object not found/)).toBeInTheDocument();
+  });
 });
