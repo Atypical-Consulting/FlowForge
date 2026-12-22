@@ -321,6 +321,19 @@ const SOURCE_EXTENSIONS: &[&str] = &[
     ".rb", ".php", ".swift", ".kt", ".scala", ".ex", ".exs", ".clj", ".zig",
 ];
 
+/// Whether `path` follows a test naming convention: a test directory, or a file
+/// name with a separate "test"/"spec" word. "latest.ts" and "inspector.rs"
+/// merely contain the letters.
+fn is_test_file(path: &str) -> bool {
+    const WORDS: &[&str] = &["test", "tests", "spec", "specs", "__tests__"];
+    let (dirs, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = file.split_once('.').map_or(file, |(stem, _)| stem);
+
+    dirs.split(['/', '.']).chain(file.split(['.', '_', '-']))
+        .any(|word| WORDS.contains(&word.to_lowercase().as_str()))
+        || ["Test", "Tests", "Spec"].iter().any(|suffix| stem.ends_with(suffix))
+}
+
 /// Infer a commit type from staged file patterns.
 ///
 /// # Arguments
@@ -358,26 +371,11 @@ pub fn infer_commit_type(staged_files: &[FileChange]) -> TypeSuggestion {
     }
 
     // Rule a: Test files → Test
-    let has_test_files = paths.iter().any(|p| {
-        let lower = p.to_lowercase();
-        lower.contains("test")
-            || lower.contains("spec")
-            || lower.contains("__tests__")
-            || lower.ends_with(".test.ts")
-            || lower.ends_with(".test.tsx")
-            || lower.ends_with(".test.js")
-            || lower.ends_with(".spec.ts")
-            || lower.ends_with(".spec.tsx")
-            || lower.ends_with(".spec.js")
-            || lower.ends_with("_test.rs")
-            || lower.ends_with("_test.go")
-    });
-
-    if has_test_files {
+    if paths.iter().all(|p| is_test_file(p)) {
         return TypeSuggestion {
             suggested_type: CommitType::Test,
             confidence: Confidence::High,
-            reason: "Contains test files".to_string(),
+            reason: "All files are tests".to_string(),
         };
     }
 
@@ -929,5 +927,26 @@ mod tests {
         assert_eq!(suggested(&[".github/workflows/build.yml"]), CommitType::Ci);
         assert_eq!(suggested(&[".gitlab-ci.yml"]), CommitType::Ci);
         assert_eq!(suggested(&[".editorconfig"]), CommitType::Chore);
+    }
+
+    #[test]
+    fn only_test_files_suggest_test() {
+        for path in [
+            "src/a.test.ts",
+            "src/__tests__/a.ts",
+            "tests/api.rs",
+            "pkg/a_test.go",
+            "test_api.py",
+            "App.Tests/Foo.cs",
+            "src/FooTest.java",
+        ] {
+            assert_eq!(suggested(&[path]), CommitType::Test, "{path}");
+        }
+        for path in ["src/latest.ts", "src/inspector.ts", "src/contest/a.rs"] {
+            assert_ne!(suggested(&[path]), CommitType::Test, "{path}");
+        }
+        assert_eq!(suggested(&["docs/specification.md"]), CommitType::Docs);
+        // A fix that comes with its test is still a fix.
+        assert_eq!(suggested(&["src/a.ts", "src/a.test.ts"]), CommitType::Fix);
     }
 }
