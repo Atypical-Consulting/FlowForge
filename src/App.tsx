@@ -464,6 +464,13 @@ function App() {
     };
   }, [repoPath, discoverExtensions, activateAll, deactivateAll]);
 
+  // Load the history before it is asked for: on a slow disk it takes seconds.
+  useEffect(() => {
+    if (!repoPath) return;
+    const { scope } = useNavigationStore.getState().settingsData.history;
+    useRepositoryStore.getState().loadGraph(scope);
+  }, [repoPath]);
+
   // Listen for file watcher events
   useEffect(() => {
     if (!repoPath) return;
