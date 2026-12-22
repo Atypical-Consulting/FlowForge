@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { render } from "../../test-utils/render";
 import { SettingsBlade } from "./SettingsBlade";
 
@@ -24,5 +24,18 @@ describe("SettingsBlade", () => {
       expect(screen.getByRole("tab", { selected: true })).toHaveFocus();
       expect(screen.getByRole("tab", { name })).toHaveFocus();
     }
+  });
+
+  it("tells which theme and default view are chosen", () => {
+    render(<SettingsBlade />);
+    const pressed = (group: string) =>
+      within(screen.getByRole("group", { name: group })).getByRole("button", {
+        pressed: true,
+      });
+    expect(pressed("Default view when opening repository")).toHaveTextContent(
+      "Changes",
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Appearance" }));
+    expect(pressed("Theme")).toHaveTextContent("System");
   });
 });
