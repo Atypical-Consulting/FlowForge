@@ -91,4 +91,16 @@ test.describe("gitflow commands", () => {
     await openAndInit(app, repo);
     expect(repo.git("config", "gitflow.branch.master")).toBe("main");
   });
+
+  test("use the configured version tag prefix", async ({ app, repo }) => {
+    repo.git("config", "gitflow.prefix.versiontag", "rel-");
+    await openAndInit(app, repo);
+    expect(repo.git("config", "gitflow.prefix.versiontag")).toBe("rel-");
+    await call(app, "start_release", { version: "1.0.0" });
+    expect(
+      await call(app, "finish_release", { tagMessage: null }),
+    ).toMatchObject({
+      ok: "rel-1.0.0",
+    });
+  });
 });

@@ -8,7 +8,7 @@ use tauri::State;
 use crate::git::repository::RepositoryState;
 use crate::gitflow::checkout::{checkout_branch_safe, ensure_clean_working_tree};
 use crate::gitflow::error::GitflowError;
-use crate::gitflow::init::{effective_config, GitflowConfig};
+use crate::gitflow::init::{effective_config, version_tag_prefix, GitflowConfig};
 use crate::gitflow::machine::GitflowState;
 use crate::gitflow::merge::merge_no_ff;
 use crate::gitflow::policy::{is_valid_feature_name, is_valid_version};
@@ -305,7 +305,7 @@ pub async fn finish_release(
         merge_no_ff(&repo, &current, &main_branch, &main_msg)?;
 
         // 2. Create tag on main (we're now on main after merge)
-        let tag_name = format!("v{}", version);
+        let tag_name = format!("{}{}", version_tag_prefix(&repo), version);
         let msg = tag_message.unwrap_or_else(|| format!("Release {}", version));
         let head_commit = repo.head()?.peel_to_commit()?;
         let sig = repo.signature()?;

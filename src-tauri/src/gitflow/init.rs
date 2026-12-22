@@ -124,6 +124,27 @@ pub(crate) fn resolve_main_branch(repo: &Repository) -> String {
     }
 }
 
+const DEFAULT_VERSION_TAG_PREFIX: &str = "v";
+
+/// Prefix of release tags (`gitflow.prefix.versiontag`).
+///
+/// Earlier versions of FlowForge stored an empty value but tagged `v1.0.0`, so
+/// an empty prefix is only meant when the git-flow CLI alone wrote the
+/// configuration.
+pub fn version_tag_prefix(repo: &Repository) -> String {
+    let get = |key: &str| repo.config().ok()?.get_string(key).ok();
+    match get("gitflow.prefix.versiontag") {
+        Some(prefix)
+            if !prefix.is_empty()
+                || (get("gitflow.branch.main").is_none()
+                    && get("gitflow.branch.master").is_some()) =>
+        {
+            prefix
+        }
+        _ => DEFAULT_VERSION_TAG_PREFIX.to_string(),
+    }
+}
+
 /// The branch names and prefixes to work with: the stored configuration, or
 /// the defaults adapted to the branches that exist.
 pub fn effective_config(repo: &Repository) -> GitflowConfig {
@@ -186,9 +207,16 @@ fn store_gitflow_config(repo: &Repository, config: &GitflowConfig) -> Result<(),
     git_config.set_str("gitflow.prefix.release", &config.release_prefix)?;
     git_config.set_str("gitflow.prefix.hotfix", &config.hotfix_prefix)?;
 
-    // Add support and versiontag for full git-flow CLI compatibility
-    git_config.set_str("gitflow.prefix.support", "support/")?;
-    git_config.set_str("gitflow.prefix.versiontag", "")?;
+    // Add support and versiontag for full git-flow CLI compatibility, unless
+    // the user already chose a value
+    for (key, value) in [
+        ("gitflow.prefix.support", "support/"),
+        ("gitflow.prefix.versiontag", DEFAULT_VERSION_TAG_PREFIX),
+    ] {
+        if git_config.get_string(key).is_err() {
+            git_config.set_str(key, value)?;
+        }
+    }
 
     Ok(())
 }
