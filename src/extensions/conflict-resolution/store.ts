@@ -4,7 +4,11 @@ import { invalidateRepositoryQueries } from "@/core/lib/repositoryRefresh";
 import { registerStoreForReset } from "@/framework/stores/registry";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
-import { buildResolvedContent } from "./lib/conflictParser";
+import {
+  buildResolvedContent,
+  parseConflictMarkers,
+  resolvedText,
+} from "./lib/conflictParser";
 import type {
   ConflictFile,
   ConflictHunk,
@@ -29,11 +33,24 @@ function createPlaceholder(path: string): ConflictFile {
     oursFullContent: "",
     theirsFullContent: "",
     baseFullContent: "",
+    workingContent: "",
     resultContent: "",
     undoStack: [],
     oursName: "HEAD",
     theirsName: "MERGE_HEAD",
   };
+}
+
+/** The file as git left it, conflict markers included; null if unreadable. */
+async function readWorkingFile(path: string): Promise<string | null> {
+  try {
+    const result = await commands.getFileDiff(path, false, 0);
+    return result.status === "ok" && !result.data.isBinary
+      ? result.data.newContent
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function samePaths(files: Map<string, ConflictFile>, paths: string[]): boolean {
@@ -167,10 +184,12 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     const theirsContent = data.theirs ?? "";
     const baseContent = data.base ?? "";
 
-    // git2 gives us the clean ours/theirs blobs (index stages 2 and 3), not
-    // the marker-laden working tree file, so the whole file is one hunk.
-    const hunks: ConflictHunk[] = [];
-    if (oursContent !== theirsContent) {
+    // The markers in the working tree file delimit the real conflicts; around
+    // them git has already merged both sides. Without any (a deleted side, a
+    // custom merge driver...) the choice is between whole files.
+    const workingContent = (await readWorkingFile(path)) ?? oursContent;
+    const hunks = parseConflictMarkers(workingContent);
+    if (hunks.length === 0 && oursContent !== theirsContent) {
       hunks.push({
         id: "hunk-0",
         startLine: 1,
@@ -192,7 +211,8 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       oursFullContent: oursContent,
       theirsFullContent: theirsContent,
       baseFullContent: baseContent,
-      resultContent: oursContent, // Start with ours (VS Code convention)
+      workingContent,
+      resultContent: workingContent,
       undoStack: [],
       oursName: data.oursName,
       theirsName: data.theirsName,
@@ -226,32 +246,17 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       h.id === hunkId ? { ...h, resolution: choice } : h,
     );
 
-    // Build new result content based on the resolution choice
-    let newResultContent: string;
     const hunk = updatedHunks[hunkIndex];
-
-    if (updatedHunks.length === 1) {
-      // Single hunk — just use the resolved content directly
-      switch (choice) {
-        case "ours":
-          newResultContent = hunk.oursContent;
-          break;
-        case "theirs":
-          newResultContent = hunk.theirsContent;
-          break;
-        case "both":
-          newResultContent = `${hunk.oursContent}\n${hunk.theirsContent}`;
-          break;
-        case "custom":
-          newResultContent = file.resultContent;
-          break;
-        default:
-          newResultContent = file.resultContent;
-      }
+    const parts = file.resultContent.split(hunk.markers ?? "\0");
+    let newResultContent: string;
+    if (!hunk.markers) {
+      newResultContent = resolvedText(hunk, choice);
+    } else if (parts.length === 2) {
+      // Still marked in the result: replace it there, keeping manual edits.
+      newResultContent = parts.join(resolvedText(hunk, choice));
     } else {
-      // Multi-hunk — rebuild from original with all resolved hunks
       newResultContent = buildResolvedContent(
-        file.oursFullContent,
+        file.workingContent,
         updatedHunks,
       );
     }
@@ -314,7 +319,7 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     files.set(filePath, {
       ...file,
       hunks: resetHunks,
-      resultContent: file.oursFullContent,
+      resultContent: file.workingContent,
       status: "unresolved" as const,
       undoStack: [],
     });

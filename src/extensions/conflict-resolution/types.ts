@@ -10,6 +10,8 @@ export interface ConflictHunk {
   endLine: number;
   oursContent: string;
   theirsContent: string;
+  /** The marked region in the file; absent when the hunk is the whole file. */
+  markers?: string;
   resolution: ResolutionChoice | null;
 }
 
@@ -31,6 +33,8 @@ export interface ConflictFile {
   oursFullContent: string;
   theirsFullContent: string;
   baseFullContent: string;
+  /** The working tree file when it was opened: what the result starts from. */
+  workingContent: string;
   resultContent: string;
   undoStack: UndoEntry[];
   oursName: string;
