@@ -52,23 +52,6 @@ impl CommitType {
             _ => None,
         }
     }
-
-    /// Convert to lowercase string.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Feat => "feat",
-            Self::Fix => "fix",
-            Self::Docs => "docs",
-            Self::Style => "style",
-            Self::Refactor => "refactor",
-            Self::Perf => "perf",
-            Self::Test => "test",
-            Self::Chore => "chore",
-            Self::Ci => "ci",
-            Self::Build => "build",
-            Self::Revert => "revert",
-        }
-    }
 }
 
 /// A parsed conventional commit.
@@ -214,39 +197,49 @@ pub fn parse_conventional_commit(message: &str) -> Result<ParsedCommit, Validati
             })
         }
         Err(e) => {
-            // Map parse errors to specific codes
-            let error_str = e.to_string().to_lowercase();
+            let first_line = message.lines().next().unwrap_or("");
+            let first_word = first_line
+                .split(|c: char| !c.is_alphanumeric())
+                .next()
+                .unwrap_or("");
 
-            if error_str.contains("type") {
-                Err(ValidationError {
+            let known_type = CommitType::from_str(first_word).is_some();
+
+            // The parser blames the type for nearly everything, so look for the
+            // actual mistake once the type is known to be fine.
+            Err(match first_line.split_once(':') {
+                None if known_type => ValidationError {
+                    code: "MISSING_COLON".to_string(),
+                    message: "Missing colon separator after type".to_string(),
+                    suggestion: Some("Format: type(scope): description".to_string()),
+                },
+                Some((_, description)) if known_type && description.trim().is_empty() => {
+                    ValidationError {
+                        code: "MISSING_DESCRIPTION".to_string(),
+                        message: "Missing description after colon".to_string(),
+                        suggestion: Some(
+                            "Add a description after the colon: type: description".to_string(),
+                        ),
+                    }
+                }
+                _ if known_type => ValidationError {
+                    code: "PARSE_ERROR".to_string(),
+                    message: if e.kind() == git_conventional::ErrorKind::InvalidBody {
+                        "Leave a blank line between the subject and the body".to_string()
+                    } else {
+                        "Incorrect syntax between the type and the colon".to_string()
+                    },
+                    suggestion: Some("Format: type(scope): description".to_string()),
+                },
+                _ => ValidationError {
                     code: "INVALID_TYPE".to_string(),
                     message: "Invalid or missing commit type".to_string(),
                     suggestion: Some(format!(
                         "Start your message with a type: {}",
                         VALID_TYPES.join(", ")
                     )),
-                })
-            } else if error_str.contains("separator") || !message.contains(':') {
-                Err(ValidationError {
-                    code: "MISSING_COLON".to_string(),
-                    message: "Missing colon separator after type".to_string(),
-                    suggestion: Some("Format: type(scope): description".to_string()),
-                })
-            } else if error_str.contains("description") || error_str.contains("subject") {
-                Err(ValidationError {
-                    code: "MISSING_DESCRIPTION".to_string(),
-                    message: "Missing description after colon".to_string(),
-                    suggestion: Some(
-                        "Add a description after the colon: type: description".to_string(),
-                    ),
-                })
-            } else {
-                Err(ValidationError {
-                    code: "PARSE_ERROR".to_string(),
-                    message: format!("Failed to parse commit message: {}", e),
-                    suggestion: Some("Format: type(scope): description".to_string()),
-                })
-            }
+                },
+            })
         }
     }
 }
@@ -268,21 +261,7 @@ pub fn validate_commit_message(message: &str) -> ValidationResult {
             // Check for warnings
 
             // Subject line length warning (> 50 chars)
-            let subject = format!(
-                "{}{}{}",
-                parsed.commit_type.as_str(),
-                parsed
-                    .scope
-                    .as_ref()
-                    .map(|s| format!("({})", s))
-                    .unwrap_or_default(),
-                if parsed.breaking && parsed.scope.is_none() {
-                    "!"
-                } else {
-                    ""
-                }
-            );
-            let full_subject_len = subject.len() + 2 + parsed.description.len(); // +2 for ": "
+            let full_subject_len = message.trim().lines().next().unwrap_or("").chars().count();
 
             if full_subject_len > 72 {
                 warnings.push(ValidationWarning {
@@ -305,13 +284,14 @@ pub fn validate_commit_message(message: &str) -> ValidationResult {
             // Body line length warning (> 72 chars)
             if let Some(body) = &parsed.body {
                 for (i, line) in body.lines().enumerate() {
-                    if line.len() > 72 {
+                    let length = line.chars().count();
+                    if length > 72 {
                         warnings.push(ValidationWarning {
                             code: "BODY_LINE_TOO_LONG".to_string(),
                             message: format!(
                                 "Body line {} is {} characters; wrap at 72",
                                 i + 1,
-                                line.len()
+                                length
                             ),
                         });
                     }
@@ -341,6 +321,19 @@ const SOURCE_EXTENSIONS: &[&str] = &[
     ".rb", ".php", ".swift", ".kt", ".scala", ".ex", ".exs", ".clj", ".zig",
 ];
 
+/// Whether `path` follows a test naming convention: a test directory, or a file
+/// name with a separate "test"/"spec" word. "latest.ts" and "inspector.rs"
+/// merely contain the letters.
+fn is_test_file(path: &str) -> bool {
+    const WORDS: &[&str] = &["test", "tests", "spec", "specs", "__tests__"];
+    let (dirs, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = file.split_once('.').map_or(file, |(stem, _)| stem);
+
+    dirs.split(['/', '.']).chain(file.split(['.', '_', '-']))
+        .any(|word| WORDS.contains(&word.to_lowercase().as_str()))
+        || ["Test", "Tests", "Spec"].iter().any(|suffix| stem.ends_with(suffix))
+}
+
 /// Infer a commit type from staged file patterns.
 ///
 /// # Arguments
@@ -359,27 +352,30 @@ pub fn infer_commit_type(staged_files: &[FileChange]) -> TypeSuggestion {
 
     let paths: Vec<&str> = staged_files.iter().map(|f| f.path.as_str()).collect();
 
-    // Rule a: Test files → Test
-    let has_test_files = paths.iter().any(|p| {
+    // CI files → Ci (before the config rule, which matches any dotfile)
+    let all_ci = paths.iter().all(|p| {
         let lower = p.to_lowercase();
-        lower.contains("test")
-            || lower.contains("spec")
-            || lower.contains("__tests__")
-            || lower.ends_with(".test.ts")
-            || lower.ends_with(".test.tsx")
-            || lower.ends_with(".test.js")
-            || lower.ends_with(".spec.ts")
-            || lower.ends_with(".spec.tsx")
-            || lower.ends_with(".spec.js")
-            || lower.ends_with("_test.rs")
-            || lower.ends_with("_test.go")
+        lower.contains(".github/workflows")
+            || lower.contains(".gitlab-ci")
+            || lower.contains("jenkinsfile")
+            || lower.contains(".circleci")
+            || lower.contains(".travis")
     });
 
-    if has_test_files {
+    if all_ci {
+        return TypeSuggestion {
+            suggested_type: CommitType::Ci,
+            confidence: Confidence::High,
+            reason: "All files are CI configuration".to_string(),
+        };
+    }
+
+    // Rule a: Test files → Test
+    if paths.iter().all(|p| is_test_file(p)) {
         return TypeSuggestion {
             suggested_type: CommitType::Test,
             confidence: Confidence::High,
-            reason: "Contains test files".to_string(),
+            reason: "All files are tests".to_string(),
         };
     }
 
@@ -476,24 +472,6 @@ pub fn infer_commit_type(staged_files: &[FileChange]) -> TypeSuggestion {
         };
     }
 
-    // CI files → Ci
-    let all_ci = paths.iter().all(|p| {
-        let lower = p.to_lowercase();
-        lower.contains(".github/workflows")
-            || lower.contains(".gitlab-ci")
-            || lower.contains("jenkinsfile")
-            || lower.contains(".circleci")
-            || lower.contains(".travis")
-    });
-
-    if all_ci {
-        return TypeSuggestion {
-            suggested_type: CommitType::Ci,
-            confidence: Confidence::High,
-            reason: "All files are CI configuration".to_string(),
-        };
-    }
-
     // Fallback
     TypeSuggestion {
         suggested_type: CommitType::Chore,
@@ -524,8 +502,8 @@ pub fn infer_scope_from_files(staged_files: &[FileChange]) -> Option<String> {
         let prefix = prefix_parts.join("/");
 
         let all_match = paths.iter().all(|p| {
-            p.starts_with(&prefix)
-                && (p.len() == prefix.len() || p.chars().nth(prefix.len()) == Some('/'))
+            p.strip_prefix(&prefix)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         });
 
         if all_match {
@@ -577,8 +555,10 @@ pub fn extract_scopes_from_history(
         })
         .collect();
 
-    // Sort by frequency descending
-    suggestions.sort_by_key(|b| std::cmp::Reverse(b.usage_count));
+    // Sort by frequency descending, then by name so that the order is stable
+    suggestions.sort_by(|a, b| {
+        b.usage_count.cmp(&a.usage_count).then_with(|| a.scope.cmp(&b.scope))
+    });
 
     // Limit results
     suggestions.truncate(limit);
@@ -903,5 +883,103 @@ mod tests {
     fn test_extract_scopes_empty() {
         let scopes = extract_scopes_from_history(&[], 10);
         assert!(scopes.is_empty());
+    }
+
+    #[test]
+    fn errors_name_the_part_that_is_wrong() {
+        for (message, code) in [
+            ("feat:", "MISSING_DESCRIPTION"),
+            ("feat add login", "MISSING_COLON"),
+            ("feat(api add login", "MISSING_COLON"),
+            ("add login", "INVALID_TYPE"),
+            ("feat(: login", "PARSE_ERROR"),
+            ("feat: login\nbody", "PARSE_ERROR"),
+        ] {
+            assert_eq!(parse_conventional_commit(message).unwrap_err().code, code, "{message}");
+        }
+    }
+
+    #[test]
+    fn lengths_are_counted_in_characters() {
+        let subject = format!("feat(api)!: {}", "\u{e9}".repeat(38));
+        let message = format!("{subject}\n\n{}", "\u{4e2d}".repeat(70));
+        assert_eq!(subject.chars().count(), 50);
+
+        assert!(validate_commit_message(&message).warnings.is_empty());
+
+        let warning = &validate_commit_message(&format!("{subject}x")).warnings[0];
+        assert!(warning.message.contains("51 characters"), "{}", warning.message);
+    }
+
+    fn suggested(paths: &[&str]) -> CommitType {
+        let files: Vec<FileChange> = paths
+            .iter()
+            .map(|path| FileChange {
+                path: path.to_string(),
+                status: crate::git::staging::FileStatus::Modified,
+                additions: None,
+                deletions: None,
+            })
+            .collect();
+        infer_commit_type(&files).suggested_type
+    }
+
+    #[test]
+    fn ci_configuration_suggests_ci() {
+        assert_eq!(suggested(&[".github/workflows/build.yml"]), CommitType::Ci);
+        assert_eq!(suggested(&[".gitlab-ci.yml"]), CommitType::Ci);
+        assert_eq!(suggested(&[".editorconfig"]), CommitType::Chore);
+    }
+
+    #[test]
+    fn only_test_files_suggest_test() {
+        for path in [
+            "src/a.test.ts",
+            "src/__tests__/a.ts",
+            "tests/api.rs",
+            "pkg/a_test.go",
+            "test_api.py",
+            "App.Tests/Foo.cs",
+            "src/FooTest.java",
+        ] {
+            assert_eq!(suggested(&[path]), CommitType::Test, "{path}");
+        }
+        for path in ["src/latest.ts", "src/inspector.ts", "src/contest/a.rs"] {
+            assert_ne!(suggested(&[path]), CommitType::Test, "{path}");
+        }
+        assert_eq!(suggested(&["docs/specification.md"]), CommitType::Docs);
+        // A fix that comes with its test is still a fix.
+        assert_eq!(suggested(&["src/a.ts", "src/a.test.ts"]), CommitType::Fix);
+    }
+
+    #[test]
+    fn scope_is_inferred_from_a_non_ascii_directory() {
+        let file = |path: &str| FileChange {
+            path: path.to_string(),
+            status: crate::git::staging::FileStatus::Modified,
+            additions: None,
+            deletions: None,
+        };
+        let files = [file("src/caf\u{e9}/a.ts"), file("src/caf\u{e9}/b.ts")];
+        assert_eq!(infer_scope_from_files(&files).as_deref(), Some("caf\u{e9}"));
+    }
+
+    #[test]
+    fn equally_used_scopes_keep_a_stable_order() {
+        let commits: Vec<CommitSummary> = (0..40)
+            .map(|i| CommitSummary {
+                oid: String::new(),
+                short_oid: String::new(),
+                message_subject: format!("fix(s{:02}): x", i % 20),
+                author_name: String::new(),
+                author_email: String::new(),
+                timestamp_ms: 0.0,
+            })
+            .collect();
+        let scopes: Vec<String> = extract_scopes_from_history(&commits, 3)
+            .into_iter()
+            .map(|s| s.scope)
+            .collect();
+        assert_eq!(scopes, ["s00", "s01", "s02"]);
     }
 }

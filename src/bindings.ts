@@ -397,7 +397,11 @@ export const commands = {
 	 * Returns all detected project types with recommended .gitignore templates.
 	 */
 	detectProjectType: (path: string, options?: InvokeOptions) => typedError<ProjectDetection, GitError>(__TAURI_INVOKE("detect_project_type", { path }, options)),
-	/** Write initialization files (.gitignore, README.md, etc.) to a directory. */
+	/**
+	 * Write initialization files (.gitignore, README.md, etc.) to a directory.
+	 * 
+	 * Existing files are never overwritten, see [`write_init_file`].
+	 */
 	writeInitFiles: (path: string, files: InitFile[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("write_init_files", { path, files }, options)),
 	/**
 	 * Fetch NuGet package information by package ID.
@@ -928,7 +932,7 @@ export type CreateWorktreeOptions = {
 	name: string,
 	/**  Path where the worktree will be created */
 	path: string,
-	/**  Branch to checkout (None for detached HEAD at current commit) */
+	/**  Branch to checkout (None creates one at HEAD named after the worktree) */
 	branch?: string | null,
 	/**  If true and branch is Some, create a new branch with that name */
 	createBranch: boolean,
@@ -1609,7 +1613,7 @@ export type RepoInsights = {
 	activeBranches: number,
 	/**  Number of unique contributors */
 	contributorCount: number,
-	/**  Timestamp of the earliest commit seen (milliseconds) */
+	/**  Timestamp of the first commit of the repository (milliseconds) */
 	firstCommitMs: number,
 	/**  Daily commit counts sorted by date ascending */
 	dailyCommits: DailyCommitCount[],

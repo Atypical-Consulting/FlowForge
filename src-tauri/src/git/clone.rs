@@ -44,7 +44,7 @@ pub enum CloneProgress {
 /// - `git@github.com:user/repo.git` -> `repo`
 /// - `https://github.com/user/repo` -> `repo`
 fn extract_repo_name(url: &str) -> Option<String> {
-    let url = url.trim();
+    let url = url.trim().trim_end_matches('/');
 
     // Handle SSH format: git@host:user/repo.git
     let path_part = if url.contains('@') && url.contains(':') && !url.contains("://") {
@@ -66,6 +66,17 @@ fn extract_repo_name(url: &str) -> Option<String> {
         None
     } else {
         Some(repo_name.to_string())
+    }
+}
+
+/// Replace a leading `~` with the home directory, as a shell would. The clone
+/// form proposes `~/repo/<name>`, and no shell sits in between to expand it.
+fn expand_home(path: &str, home: Option<PathBuf>) -> PathBuf {
+    match (path.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            home.join(rest.trim_start_matches(['/', '\\']))
+        }
+        _ => PathBuf::from(path),
     }
 }
 
@@ -94,12 +105,15 @@ pub async fn clone_repository(
         ));
     }
 
+    let url = url.trim().to_string();
+
     // Validate URL has extractable repo name
     if extract_repo_name(&url).is_none() {
         return Err(GitError::InvalidUrl(url));
     }
 
-    let dest_path = PathBuf::from(&destination);
+    let dest_path = expand_home(destination.trim(), std::env::home_dir());
+    let destination = dest_path.display().to_string();
 
     // Check if destination exists and is non-empty
     if dest_path.exists() {
@@ -247,5 +261,22 @@ mod tests {
     fn test_extract_repo_name_invalid() {
         assert_eq!(extract_repo_name(""), None);
         assert_eq!(extract_repo_name(".git"), None);
+    }
+
+    #[test]
+    fn test_extract_repo_name_trailing_slash() {
+        assert_eq!(
+            extract_repo_name("https://github.com/user/repo/"),
+            Some("repo".to_string())
+        );
+    }
+
+    #[test]
+    fn test_expand_home() {
+        let home = || Some(PathBuf::from("/home/me"));
+        assert_eq!(expand_home("~/repo/x", home()), Path::new("/home/me/repo/x"));
+        assert_eq!(expand_home("~", home()), Path::new("/home/me"));
+        assert_eq!(expand_home("/srv/~x", home()), Path::new("/srv/~x"));
+        assert_eq!(expand_home("~other/x", home()), Path::new("~other/x"));
     }
 }
