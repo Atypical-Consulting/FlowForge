@@ -1,5 +1,9 @@
 # ExtensionAPI Reference
 
+::: warning Built-in extensions only
+FlowForge only runs its built-in extensions for now: this is the API they use. See [trust levels](./trust-levels.md).
+:::
+
 Each extension receives its own `ExtensionAPI` instance when activated. All registrations are automatically namespaced with `ext:{extensionId}:` and tracked for atomic cleanup on deactivation.
 
 Source: `src/framework/extension-system/ExtensionAPI.ts`
@@ -24,7 +28,7 @@ Source: `src/framework/extension-system/ExtensionAPI.ts`
 | `getMachineActor(id)`, `onMachineTransition(id, handler)` | requires-trust | Read and follow a registered machine |
 | `cleanup()` | internal | Remove all registrations (called by host) |
 
-Methods marked **requires-trust** accept React components, closures, or store references that cannot be serialized across a Worker boundary. Only `built-in` and `user-trusted` extensions may call these methods.
+Methods marked **requires-trust** accept React components, closures, or store references that cannot be serialized across a Worker boundary. Only `built-in` extensions can call these methods today; `user-trusted` ones are planned.
 
 Methods marked **sandbox-safe** use serializable inputs/outputs and can be proxied to Worker-based sandboxed extensions via `postMessage`.
 
