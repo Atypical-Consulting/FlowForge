@@ -133,3 +133,35 @@ it("tells the store about a sync started from the palette", async () => {
   expect(mockCommands.pullFromRemote).toHaveBeenCalled();
   expect(useGitOpsStore.getState().syncOperation).toBeNull();
 });
+
+it("tells how far a long push is on its button", async () => {
+  const label = () =>
+    useToolbarRegistry.getState().items.get("ext:sync:push")?.status?.().label;
+  const usual = label();
+  const now = vi.spyOn(Date, "now").mockReturnValue(0);
+  let finish = (_: unknown) => {};
+  mockCommands.pushToRemote.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const push = run("push");
+  await vi.waitFor(() => expect(mockCommands.pushToRemote).toHaveBeenCalled());
+  const channel = mockCommands.pushToRemote.mock.calls[0][1];
+  const send = (current: number) =>
+    channel.onmessage({
+      event: "transferring",
+      data: { current, total: 200, bytes: 9 },
+    });
+
+  send(10);
+  expect(label()).toBe(usual);
+  now.mockReturnValue(5_000);
+  send(84);
+  expect(label()).toBe("Transferring 42%");
+
+  finish(pushed);
+  await push;
+  expect(label()).toBe(usual);
+  now.mockRestore();
+});
