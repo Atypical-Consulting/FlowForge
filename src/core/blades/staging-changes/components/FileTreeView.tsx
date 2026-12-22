@@ -72,15 +72,26 @@ export function FileTreeView({
 
   return (
     <div className="pl-1">
-      {Array.from(tree.children, ([key, node]) => (
-        <TreeNode
-          key={key}
-          node={node}
-          section={section}
-          depth={0}
-          onStageFolder={onStageFolder}
-          partiallyStagedPaths={partiallyStagedPaths}
-        />
+      {chunksOf(Array.from(tree.children)).map((chunk, i) => (
+        <LazyRows
+          // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the root
+          key={i}
+          files={chunk.flatMap(([, node]) => collectAllFiles(node))}
+          rowHeight={ROW_HEIGHT}
+        >
+          {() =>
+            chunk.map(([key, node]) => (
+              <TreeNode
+                key={key}
+                node={node}
+                section={section}
+                depth={0}
+                onStageFolder={onStageFolder}
+                partiallyStagedPaths={partiallyStagedPaths}
+              />
+            ))
+          }
+        </LazyRows>
       ))}
     </div>
   );

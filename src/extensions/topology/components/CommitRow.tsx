@@ -97,6 +97,8 @@ export const CommitRow = memo(function CommitRow({
           />
         )}
         <span
+          // Or the start of a subject in Arabic or Hebrew is what gets cut
+          dir="auto"
           title={commit.messageSubject}
           className={cn(
             "truncate",
@@ -120,7 +122,9 @@ export const CommitRow = memo(function CommitRow({
               size="xs"
             />
           </span>
-          <span className="truncate">{commit.authorName}</span>
+          <span dir="auto" className="truncate">
+            {commit.authorName}
+          </span>
         </div>
       )}
       {widths.date !== undefined && (

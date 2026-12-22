@@ -17,7 +17,15 @@ export const insightsChartTheme = buildChartTheme({
   colors: CATPPUCCIN_CHART_COLORS,
   gridColor: "rgba(49, 50, 68, 0.5)",
   gridColorDark: "rgba(69, 71, 90, 0.3)",
-  svgLabelSmall: { fill: "#a6adc8", fontSize: 11, fontFamily: "inherit" },
-  svgLabelBig: { fill: "#cdd6f4", fontSize: 13, fontFamily: "inherit" },
+  svgLabelSmall: {
+    fill: "var(--catppuccin-color-subtext0)",
+    fontSize: 11,
+    fontFamily: "inherit",
+  },
+  svgLabelBig: {
+    fill: "var(--catppuccin-color-text)",
+    fontSize: 13,
+    fontFamily: "inherit",
+  },
   tickLength: 4,
 });

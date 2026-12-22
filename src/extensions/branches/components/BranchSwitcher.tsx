@@ -11,6 +11,11 @@ import {
 import { cn } from "@/framework/lib/utils";
 import type { BranchInfo } from "../../../bindings";
 import {
+  chunksOf,
+  LazyRows,
+  ROWS_PER_CHUNK,
+} from "../../../core/blades/_shared/LazyRows";
+import {
   selectCurrentBranchName,
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useRepositoryStore,
@@ -18,6 +23,8 @@ import {
 import { usePreferencesStore as useNavigationStore } from "../../../core/stores/domain/preferences";
 import { BranchSwitcherItem } from "./BranchSwitcherItem";
 import { SwitcherSearch } from "./SwitcherSearch";
+
+const ROW_HEIGHT = 36;
 
 const slideDown = {
   hidden: { opacity: 0, y: -8 },
@@ -304,18 +311,32 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
               <div className="px-3 py-1.5 text-xs font-semibold text-ctp-overlay0 uppercase tracking-wider">
                 {includeRemote ? "All branches" : "Local branches"}
               </div>
-              {filteredBranches.map((branch, idx) => (
-                <BranchSwitcherItem
-                  key={branch.name}
-                  id={`${listId}-${recentBranches.length + idx}`}
-                  branch={branch}
-                  isCurrent={branch.name === currentBranch}
-                  isHighlighted={
-                    highlightedIndex === recentBranches.length + idx
-                  }
-                  onSelect={() => handleSelectBranch(branch)}
-                />
-              ))}
+              {chunksOf(filteredBranches).map((chunk, i) => {
+                const start = recentBranches.length + i * ROWS_PER_CHUNK;
+                return (
+                  <LazyRows
+                    key={start}
+                    height={chunk.length * ROW_HEIGHT}
+                    isNeeded={
+                      highlightedIndex >= start &&
+                      highlightedIndex < start + ROWS_PER_CHUNK
+                    }
+                  >
+                    {() =>
+                      chunk.map((branch, idx) => (
+                        <BranchSwitcherItem
+                          key={branch.name}
+                          id={`${listId}-${start + idx}`}
+                          branch={branch}
+                          isCurrent={branch.name === currentBranch}
+                          isHighlighted={highlightedIndex === start + idx}
+                          onSelect={() => handleSelectBranch(branch)}
+                        />
+                      ))
+                    }
+                  </LazyRows>
+                );
+              })}
 
               {/* No results */}
               {filteredBranches.length === 0 && (

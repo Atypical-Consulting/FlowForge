@@ -43,6 +43,16 @@ test("a 3D model comes back after the graphics context was lost", async ({
     .toBeGreaterThan(300);
 });
 
+test("says so when a 3D model is damaged", async ({ app, page, repo }) => {
+  repo.commit("model", { "cube.glb": "glTF\u0002\0\0\0damaged" });
+  await browseTo({ app, page }, repo, "cube.glb");
+  await expect(
+    page.getByText("This file is not a valid 3D model"),
+  ).toBeVisible();
+  await expect(page.getByText(/console/)).toHaveCount(0);
+  app.problems = [];
+});
+
 /** The app's "Mod" key; the chromium project claims to be Windows on any host. */
 const mod = (page: Page) =>
   page.evaluate(() => (/Mac/.test(navigator.userAgent) ? "Meta" : "Control"));
@@ -159,4 +169,22 @@ test("a link to a heading of another document opens there", async ({
   await browseTo({ app, page }, repo, "README.md");
   await page.getByRole("link", { name: "jump" }).click();
   await expect(page.getByRole("heading", { name: "The end" })).toBeInViewport();
+});
+
+test("an image inside a sentence of a README stays in the line", async ({
+  app,
+  page,
+  repo,
+}) => {
+  const dot =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  repo.commit("icons", {
+    "README.md": `Click ![one](${dot}) or ![two](${dot})\n`,
+  });
+  await browseTo({ app, page }, repo, "README.md");
+
+  const box = async (name: string) =>
+    await page.getByRole("img", { name }).boundingBox();
+  await expect(page.getByRole("img", { name: "two" })).toBeVisible();
+  expect((await box("two"))?.y).toBe((await box("one"))?.y);
 });

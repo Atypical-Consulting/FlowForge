@@ -13,7 +13,7 @@ import {
   selectDirtyBladeIds,
   selectLastAction,
 } from "./navigation/selectors";
-import { useBladeFocus } from "./useBladeFocus";
+import { useBladeFocus, useLostFocus } from "./useBladeFocus";
 
 const STRIP_WIDTH = 40;
 /** Below these, the parent of the open blade collapses to a strip too. */
@@ -49,6 +49,7 @@ export function BladeContainer({
   const [width, setWidth] = useState(0);
   const [previewWidth, setPreviewWidth] = useState<number | null>(null);
   useBladeFocus(containerRef, bladeStack, lastAction);
+  useLostFocus(containerRef);
 
   useLayoutEffect(() => {
     const container = containerRef.current;

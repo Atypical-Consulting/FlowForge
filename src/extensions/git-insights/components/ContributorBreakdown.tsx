@@ -51,7 +51,10 @@ export function ContributorBreakdown({ contributors, totalCommits }: Props) {
               />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between">
-                  <span className="truncate text-xs font-medium text-ctp-text">
+                  <span
+                    dir="auto"
+                    className="truncate text-xs font-medium text-ctp-text"
+                  >
                     {contributor.name}
                   </span>
                   <span className="ml-2 shrink-0 text-[10px] text-ctp-subtext0">

@@ -69,6 +69,7 @@ export function StagingDiffEditor({
   const hunkDecorationRef = useRef<editor.IEditorDecorationsCollection | null>(
     null,
   );
+  const hunkButtonsRef = useRef<HTMLButtonElement[]>([]);
   const announcementRef = useRef<HTMLDivElement>(null);
 
   // Store callbacks in refs so ViewZone DOM nodes always have current values
@@ -124,6 +125,12 @@ export function StagingDiffEditor({
   // Build ViewZone DOM nodes and glyph margin decorations
   const updateViewZonesAndDecorations = useCallback(() => {
     if (!modifiedEditor) return;
+
+    // The buttons are made again: the focus goes to the one in the same place.
+    const focused = hunkButtonsRef.current.indexOf(
+      document.activeElement as HTMLButtonElement,
+    );
+    hunkButtonsRef.current = [];
 
     // Clear existing ViewZones
     modifiedEditor.changeViewZones((accessor) => {
@@ -245,6 +252,7 @@ export function StagingDiffEditor({
         // The button first: a narrow view cuts the text, not the action.
         button.style.flexShrink = "0";
         row.append(button, headerSpan);
+        hunkButtonsRef.current.push(button);
 
         const zoneId = accessor.addZone({
           afterLineNumber: Math.max(0, hunk.newStart - 1),
@@ -254,6 +262,25 @@ export function StagingDiffEditor({
         viewZoneIdsRef.current.push(zoneId);
       }
     });
+
+    // Monaco hides its zones from screen readers, and the buttons with them.
+    hunkButtonsRef.current[0]
+      ?.closest("[aria-hidden]")
+      ?.removeAttribute("aria-hidden");
+
+    if (focused >= 0) {
+      const next = Math.min(focused, hunks.length - 1);
+      // Monaco shows new zones in its next frame, too late to have the focus.
+      modifiedEditor.render(true);
+      hunkButtonsRef.current[next]?.focus();
+      // Its zone may be out of sight, where nothing can have the focus.
+      if (document.activeElement === document.body) {
+        const lineNumber = hunks[next]?.newStart || 1;
+        modifiedEditor.setPosition({ lineNumber, column: 1 });
+        modifiedEditor.revealLineInCenterIfOutsideViewport(lineNumber);
+        modifiedEditor.focus();
+      }
+    }
 
     // Update glyph margin decorations for hunk first lines
     const hunkGlyphClassName = staged
@@ -320,8 +347,8 @@ export function StagingDiffEditor({
                 : "line-stage-checkbox",
               glyphMarginHoverMessage: {
                 value: isSelected
-                  ? "Click to deselect line"
-                  : "Click to select line for staging (Shift+click for range)",
+                  ? "Click or press Space to deselect line"
+                  : "Click or press Space to select line for staging (Shift+click for range)",
               },
             },
           };
@@ -410,6 +437,43 @@ export function StagingDiffEditor({
         handleMouseDown(kind === "deleted" ? "-" : "+"),
       ),
       originalEditor?.onMouseDown(handleMouseDown("-")),
+    ];
+    return () => {
+      for (const d of disposables) d?.dispose();
+    };
+  }, [modifiedEditor, originalEditor, kind]);
+
+  // Space ticks the line of the cursor, or every changed line of the selection
+  useEffect(() => {
+    const toggle = (sign: "+" | "-") => (target: editor.ICodeEditor) => {
+      const ls = lineSelectionRef.current;
+      const range = target.getSelection();
+      if (!ls || !range || isOperationPendingRef.current) return;
+      const ids = hunksRef.current
+        .flatMap(changedLineIds)
+        .filter(
+          (id) =>
+            id[0] === sign &&
+            Number(id.slice(1)) >= range.startLineNumber &&
+            Number(id.slice(1)) <= range.endLineNumber,
+        );
+      const unticked = ids.filter((id) => !ls.selectedLines.has(id));
+      for (const id of unticked.length > 0 ? unticked : ids) ls.toggleLine(id);
+      if (announcementRef.current && ids.length > 0)
+        announcementRef.current.textContent = `${ids.length} ${ids.length === 1 ? "line" : "lines"} ${unticked.length > 0 ? "selected" : "deselected"}`;
+    };
+    const action = {
+      id: "staging.toggleLine",
+      label: "Select Line for Staging",
+      // KeyCode.Space
+      keybindings: [10],
+    };
+    const disposables = [
+      modifiedEditor?.addAction({
+        ...action,
+        run: toggle(kind === "deleted" ? "-" : "+"),
+      }),
+      originalEditor?.addAction({ ...action, run: toggle("-") }),
     ];
     return () => {
       for (const d of disposables) d?.dispose();

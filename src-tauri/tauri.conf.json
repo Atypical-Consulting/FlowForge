@@ -17,6 +17,8 @@
         "title": "FlowForge",
         "width": 1200,
         "height": 800,
+        "minWidth": 560,
+        "minHeight": 400,
         "resizable": true,
         "fullscreen": false,
         "visible": true

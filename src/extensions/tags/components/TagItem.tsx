@@ -47,7 +47,10 @@ export function TagItem({ tag, onSelect, onDelete }: TagItemProps) {
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium">{tag.name}</span>
           {tag.message && (
-            <span className="block text-xs text-ctp-overlay0 truncate">
+            <span
+              dir="auto"
+              className="block text-left text-xs text-ctp-overlay0 truncate"
+            >
               {tag.message}
             </span>
           )}

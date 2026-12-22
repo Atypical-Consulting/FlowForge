@@ -369,6 +369,7 @@ export function CommitForm({ slot }: CommitFormProps) {
           <textarea
             ref={messageRef}
             data-commit-message
+            dir="auto"
             aria-label="Commit message"
             value={message}
             onChange={(e) => setMessage(e.target.value)}

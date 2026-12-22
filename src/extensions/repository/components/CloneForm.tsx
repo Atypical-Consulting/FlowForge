@@ -218,7 +218,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
             placeholder="Select folder..."
             className={cn(
               "flex-1 px-3 py-2 text-sm bg-ctp-mantle border border-ctp-surface1",
-              "rounded focus:outline-none text-ctp-text placeholder:text-ctp-overlay0",
+              "rounded focus:outline-none focus:ring-1 focus:ring-ctp-blue text-ctp-text placeholder:text-ctp-overlay0",
             )}
           />
           <Button

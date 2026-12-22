@@ -375,6 +375,36 @@ test("insights: counts what git counts", async ({ app, page, repo }) => {
   await expect(page.getByTestId("stat-card-contributors")).toContainText("1");
 });
 
+test("insights: the scale of the chart can be read in the light theme", async ({
+  app,
+  page,
+  repo,
+}) => {
+  app.settings.theme = "light";
+  await app.open(repo);
+  await run(page, "Show Insights Dashboard");
+  const label = page.getByTestId("commit-activity-chart").locator("text");
+  // Latte's subtext0; the dark theme's grey is almost the same as the panel.
+  const expected = await page.evaluate(() => {
+    const el = document.body.appendChild(document.createElement("i"));
+    el.style.color = "var(--catppuccin-color-subtext0)";
+    return getComputedStyle(el).color;
+  });
+  await expect(label.first()).toHaveCSS("fill", expected);
+});
+
+test("insights: the chart does not count in half commits", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await app.open(repo);
+  await run(page, "Show Insights Dashboard");
+  const label = page.getByTestId("commit-activity-chart").locator("text");
+  await expect(label.filter({ hasText: "2" }).first()).toBeVisible();
+  await expect(label.filter({ hasText: /\.\d/ })).toHaveCount(0);
+});
+
 test("changelog: covers the commits since a tag", async ({
   app,
   page,
@@ -686,4 +716,18 @@ test("an extension is fetched with the saved credentials", async ({
   });
   server.close();
   expect(seen).toContain(`Basic ${btoa("me:secret")}`);
+});
+
+test("stash: the palette opens the dialog with the cursor in the message", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.write("new.txt", "x\n");
+  await app.open(repo);
+  // A field that the palette gives the focus back to when it closes
+  await page.getByPlaceholder("Filter files...").focus();
+  await run(page, "Save Stash");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page.getByLabel("Message (optional)")).toBeFocused();
 });

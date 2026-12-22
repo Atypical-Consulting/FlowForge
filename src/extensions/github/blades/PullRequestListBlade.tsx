@@ -183,7 +183,12 @@ function PullRequestList({
               />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm text-ctp-text truncate">{pr.title}</p>
+              <p
+                dir="auto"
+                className="text-left text-sm text-ctp-text truncate"
+              >
+                {pr.title}
+              </p>
               <div className="flex items-center gap-2 mt-1 text-xs text-ctp-overlay0">
                 <span className="text-ctp-subtext0">#{pr.number}</span>
                 <span>{pr.authorLogin}</span>

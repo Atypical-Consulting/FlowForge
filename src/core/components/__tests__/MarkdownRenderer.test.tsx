@@ -136,4 +136,78 @@ describe("MarkdownRenderer", () => {
     );
     expect(await screen.findByRole("img", { name: "pic" })).toBeInTheDocument();
   });
+
+  describe("raw HTML", () => {
+    it("shows what READMEs use, with the Markdown inside it", () => {
+      const { container } = renderMarkdown(
+        [
+          '<p align="center">\n  <img src="data:image/png;base64,aGk=" width="120" alt="Logo">\n</p>',
+          "Press <kbd>K</kbd> then<br>go",
+          "<details open>\n<summary>More</summary>\n\n- a **bold** item\n\n</details>",
+          '<table><tr><td align="center">\n\n**cell**\n\n</td></tr></table>',
+        ].join("\n\n"),
+      );
+
+      expect(screen.getByRole("img", { name: "Logo" })).toHaveStyle({
+        width: "120px",
+      });
+      expect(container.querySelector('p[align="center"] img')).not.toBeNull();
+      expect(container.querySelector("kbd")).toHaveTextContent("K");
+      expect(container.querySelector("br")).not.toBeNull();
+      expect(
+        container.querySelector("details[open] > ul strong"),
+      ).toHaveTextContent("bold");
+      expect(container.querySelector("td strong")).toHaveTextContent("cell");
+    });
+
+    it("lets a link reach an anchor written as <a name>", () => {
+      const { container } = renderMarkdown('<a name="setup"></a>\n\ntext');
+      expect(container.querySelector("#user-content-setup")).not.toBeNull();
+      expect(container.querySelector("[name]")).toBeNull();
+    });
+
+    it("runs no script and keeps no handler, style, class or unsafe address", () => {
+      const { container } = renderMarkdown(
+        [
+          "before",
+          "<script>alert(1)</script>",
+          '<img src="x.png" onerror="alert(1)" srcset="https://spy.test/a 2x">',
+          '<picture><source srcset="https://spy.test/b"></picture>',
+          '<a href="javascript:alert(1)" onclick="alert(1)">one</a>',
+          '<a href="java&#10;script:alert(1)">two</a> <a href=" &#1;javascript:alert(1)">three</a>',
+          '<a href="data:text/html,<b>x">four</a>',
+          '<div style="position:fixed" class="fixed inset-0" id="root">five</div>',
+          '<iframe src="https://spy.test"></iframe><object data="x"></object><embed src="x">',
+          '<svg><a xlink:href="javascript:alert(1)"><circle onload="alert(1)"/></a></svg>',
+          '<form action="https://spy.test"><button formaction="javascript:alert(1)">six</button></form>',
+          '<base href="https://spy.test"><meta http-equiv="refresh" content="0"><link rel="stylesheet" href="https://spy.test">',
+          "after",
+        ].join("\n\n"),
+      );
+
+      expect(
+        container.querySelector(
+          "script, iframe, object, embed, svg, form, button, base, meta, link, style",
+        ),
+      ).toBeNull();
+      for (const el of container.querySelectorAll("[data-markdown-root] *"))
+        for (const { name, value } of el.attributes) {
+          expect(name).not.toMatch(/^on|srcset|action|xlink/);
+          expect(value).not.toMatch(/script:|spy\.test|text\/html|fixed/);
+        }
+      expect(container.querySelector("#root")).toBeNull();
+      // Nothing of the text is lost
+      for (const text of ["one", "two", "three", "four", "five", "six"])
+        expect(container).toHaveTextContent(text);
+      expect(container).toHaveTextContent("<script>alert(1)</script>");
+      expect(container).toHaveTextContent(/^before.*after$/);
+    });
+
+    it("shows the source of broken HTML instead of losing the text after it", () => {
+      const { container } = renderMarkdown(
+        '<div title="\n\nswallowed **text**\n\n"> end',
+      );
+      expect(container).toHaveTextContent("swallowed text");
+    });
+  });
 });

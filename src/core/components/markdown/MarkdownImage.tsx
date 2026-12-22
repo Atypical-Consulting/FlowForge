@@ -5,6 +5,10 @@ import { resolveRelativePath } from "../../lib/resolveRelativePath";
 interface MarkdownImageProps {
   src?: string;
   alt?: string;
+  /** Size and side asked by an `<img>` tag, e.g. "120", "50%" and "right" */
+  width?: string | number;
+  height?: string | number;
+  align?: string;
   currentFilePath: string;
 }
 
@@ -27,6 +31,11 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   tif: "image/tiff",
 };
 
+/** The style resets the `width` and `height` attributes: say it in CSS. */
+const cssSize = (size?: string | number) =>
+  size &&
+  `${Number.parseFloat(String(size))}${String(size).endsWith("%") ? "%" : "px"}`;
+
 /**
  * Custom image component for markdown rendering.
  * data: URLs are used directly.
@@ -38,6 +47,9 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
 export function MarkdownImage({
   src,
   alt,
+  width,
+  height,
+  align,
   currentFilePath,
 }: MarkdownImageProps) {
   const [imageSrc, setImageSrc] = useState<string | null>(null);
@@ -147,6 +159,15 @@ export function MarkdownImage({
   }
 
   return (
-    <img src={imageSrc} alt={alt || ""} className="max-w-full rounded my-2" />
+    <img
+      src={imageSrc}
+      alt={alt || ""}
+      {...{ align }}
+      style={{
+        width: cssSize(width),
+        height: width ? "auto" : cssSize(height),
+      }}
+      className="inline-block max-w-full rounded my-2"
+    />
   );
 }

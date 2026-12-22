@@ -144,7 +144,7 @@ describe("Toolbar state", () => {
     ]);
     useGitOpsStore.setState({ branchIsLoading: true });
     render(<Toolbar />);
-    expect(button("Refresh All")).toBeDisabled();
+    expect(button("Refresh All")).toHaveAttribute("aria-disabled", "true");
     expect(button("Undo")).not.toBeInTheDocument();
 
     act(() =>
@@ -153,7 +153,7 @@ describe("Toolbar state", () => {
         undoInfo: { canUndo: true } as never,
       }),
     );
-    expect(button("Refresh All")).toBeEnabled();
+    expect(button("Refresh All")).toHaveAttribute("aria-disabled", "false");
     expect(button("Undo")).toBeInTheDocument();
   });
 
@@ -180,6 +180,22 @@ describe("Toolbar state", () => {
     expect(button("Push 3")).toHaveTextContent("Push 3");
   });
 
+  it("moves with the arrows from the button that has the focus", () => {
+    useToolbarRegistry.getState().registerMany(
+      ["One", "Two", "Three"].map((label, i) => ({
+        ...staging,
+        id: label,
+        label,
+        priority: 90 - i,
+      })),
+    );
+    render(<Toolbar />);
+    // As a click does
+    act(() => button("Three")?.focus());
+    fireEvent.keyDown(screen.getByRole("toolbar"), { key: "ArrowLeft" });
+    expect(button("Two")).toHaveFocus();
+  });
+
   it("does not run an action again while it is running", async () => {
     let finish = () => {};
     const execute = vi.fn(
@@ -193,9 +209,9 @@ describe("Toolbar state", () => {
     fireEvent.click(screen.getByRole("button", { name: "Staging" }));
     fireEvent.click(screen.getByRole("button", { name: "Staging" }));
     expect(execute).toHaveBeenCalledOnce();
-    expect(button("Staging")).toBeDisabled();
+    expect(button("Staging")).toHaveAttribute("aria-disabled", "true");
     await act(async () => finish());
-    expect(button("Staging")).toBeEnabled();
+    expect(button("Staging")).toHaveAttribute("aria-disabled", "false");
   });
 
   it("stays reachable with Tab when the focused action disappears", () => {

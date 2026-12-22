@@ -191,6 +191,31 @@ export function createMarkdownComponents(currentFilePath: string): Components {
       return <input type={type} {...props} />;
     },
 
+    // Raw HTML
+    details: ({ children, ...props }) => (
+      <details className="text-sm text-ctp-text mb-3" {...props}>
+        {children}
+      </details>
+    ),
+    summary: ({ children, ...props }) => (
+      <summary className="cursor-pointer mb-2" {...props}>
+        {children}
+      </summary>
+    ),
+    div: ({ children, ...props }) => (
+      <div className="text-sm text-ctp-text" {...props}>
+        {children}
+      </div>
+    ),
+    kbd: ({ children, ...props }) => (
+      <kbd
+        className="bg-ctp-surface0 text-ctp-text border border-ctp-surface2 px-1.5 py-0.5 rounded text-xs font-mono"
+        {...props}
+      >
+        {children}
+      </kbd>
+    ),
+
     // Horizontal rule
     hr: (props) => <hr className="my-6 border-ctp-surface1" {...props} />,
 

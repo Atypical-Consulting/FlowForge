@@ -411,6 +411,32 @@ test("a detached HEAD, and a repository without commits", async ({
   await expect(page.getByRole("region", { name: "Changes" })).toBeVisible();
 });
 
+test("a long subject in Arabic is cut at its end, not at its start", async ({
+  app,
+  page,
+  repo,
+}) => {
+  const subject = `إصلاح ${"كلمة طويلة في الرسالة ".repeat(15)}`.trim();
+  repo.commit(subject);
+  await app.open(repo);
+  await page.getByRole("button", { name: "History" }).click();
+  const cell = page.getByTitle(subject);
+  await expect(cell).toBeVisible();
+  const [isCut, startsInside] = await cell.evaluate((el) => {
+    const range = document.createRange();
+    range.setStart(el.firstChild as Node, 0);
+    range.setEnd(el.firstChild as Node, 1);
+    const first = range.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    return [
+      el.scrollWidth > el.clientWidth,
+      first.left >= box.left && first.right <= box.right + 1,
+    ];
+  });
+  expect(isCut).toBe(true);
+  expect(startsInside).toBe(true);
+});
+
 test("the history is loaded before it is asked for", async ({ app, repo }) => {
   await app.open(repo);
   await expect

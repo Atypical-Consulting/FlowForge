@@ -8,6 +8,7 @@ import "@catppuccin/highlightjs/css/catppuccin-variables.css";
 import { useMemo } from "react";
 import { createMarkdownComponents } from "./markdownComponents";
 import { rehypeHeadingIds } from "./rehypeHeadingIds";
+import { rehypeRawHtml } from "./rehypeRawHtml";
 
 /**
  * Sanitize schema that allows highlight.js class names.
@@ -15,8 +16,8 @@ import { rehypeHeadingIds } from "./rehypeHeadingIds";
  */
 const sanitizeSchema = {
   ...defaultSchema,
-  // remark-rehype already prefixes the only ids there are (footnotes); a second
-  // prefix would break the links to them. Raw HTML never reaches the output.
+  // remark-rehype (footnotes) and rehypeRawHtml already prefix every id; a second
+  // prefix would break the links to them.
   clobberPrefix: "",
   // Only images reach here with a data: URL, see urlTransform
   protocols: {
@@ -50,7 +51,7 @@ interface MarkdownRendererProps {
 
 /**
  * Reusable markdown renderer with GFM support, syntax highlighting,
- * XSS sanitization, and Catppuccin-themed styling.
+ * raw HTML behind an allow-list, and Catppuccin-themed styling.
  *
  * Used by:
  * - ViewerMarkdownBlade (standalone markdown file preview)
@@ -71,6 +72,7 @@ export function MarkdownRenderer({
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[
+          rehypeRawHtml,
           rehypeHighlight,
           [rehypeSanitize, sanitizeSchema],
           rehypeHeadingIds,
