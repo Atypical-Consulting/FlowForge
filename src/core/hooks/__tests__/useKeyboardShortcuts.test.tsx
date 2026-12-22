@@ -174,3 +174,21 @@ describe("Enter", () => {
     expect(topBlade()).toBe("commit-details");
   });
 });
+
+it("syncs with the default remote chosen in the settings", async () => {
+  const push = vi
+    .spyOn(commands, "pushToRemote")
+    .mockReturnValue(new Promise(() => {}));
+  const { settingsData } = usePreferencesStore.getState();
+  usePreferencesStore.setState({
+    settingsData: {
+      ...settingsData,
+      git: { ...settingsData.git, defaultRemote: "upstream" },
+    },
+  });
+  render(<Harness />);
+  press("U", "KeyU", { ctrlKey: true, shiftKey: true });
+  await waitFor(() =>
+    expect(push).toHaveBeenCalledWith("upstream", expect.anything()),
+  );
+});

@@ -20,6 +20,12 @@ import {
 } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
 
+/** The "Default remote" setting. */
+export function getDefaultRemote(): string {
+  const { settingsData } = usePreferencesStore.getState();
+  return settingsData.git.defaultRemote.trim() || "origin";
+}
+
 const ASCII = /^[ -~]$/;
 
 const PALETTE_KEYS = ["mod+k", "mod+shift+p"];
@@ -113,10 +119,10 @@ export function useKeyboardShortcuts() {
   const pushMutation = useMutation({
     mutationFn: () => {
       const channel = new Channel<SyncProgress>();
-      return commands.pushToRemote("origin", channel);
+      return commands.pushToRemote(getDefaultRemote(), channel);
     },
     onSuccess: (result) => {
-      const outcome = describeSyncResult("push", result, "origin");
+      const outcome = describeSyncResult("push", result, getDefaultRemote());
       if (!outcome.ok) {
         toast.error(outcome.message);
         return;
@@ -136,10 +142,10 @@ export function useKeyboardShortcuts() {
   const pullMutation = useMutation({
     mutationFn: () => {
       const channel = new Channel<SyncProgress>();
-      return commands.pullFromRemote("origin", channel);
+      return commands.pullFromRemote(getDefaultRemote(), channel);
     },
     onSuccess: (result) => {
-      const outcome = describeSyncResult("pull", result, "origin");
+      const outcome = describeSyncResult("pull", result, getDefaultRemote());
       if (!outcome.ok) {
         toast.error(outcome.message);
         return;
@@ -160,10 +166,10 @@ export function useKeyboardShortcuts() {
   const fetchMutation = useMutation({
     mutationFn: () => {
       const channel = new Channel<SyncProgress>();
-      return commands.fetchFromRemote("origin", channel);
+      return commands.fetchFromRemote(getDefaultRemote(), channel);
     },
     onSuccess: (result) => {
-      const outcome = describeSyncResult("fetch", result, "origin");
+      const outcome = describeSyncResult("fetch", result, getDefaultRemote());
       if (!outcome.ok) {
         toast.error(outcome.message);
         return;
