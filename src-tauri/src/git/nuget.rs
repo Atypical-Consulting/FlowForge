@@ -85,7 +85,7 @@ impl SearchResult {
 /// combined package metadata.
 #[tauri::command]
 pub async fn fetch_nuget_info(package_id: String) -> Result<NugetPackageInfo, GitError> {
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
 
     // 1. Search API for package metadata
     let search_url = format!(

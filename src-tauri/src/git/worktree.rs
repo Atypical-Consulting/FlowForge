@@ -6,7 +6,7 @@ use tauri::State;
 use crate::git::branch::{ensure_merged, head_commit};
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, Untracked, file_statuses};
+use crate::git::repository::{RepositoryState, Untracked, file_statuses, patiently};
 
 /// Status of a worktree's working directory.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -234,7 +234,7 @@ pub fn create_worktree_internal(
     }
 
     if let Some(tip) = &new_branch_tip {
-        repo.branch(&branch_name, tip, false)?;
+        patiently(|| repo.branch(&branch_name, tip, false))?;
     }
     let mut branch = repo
         .find_branch(&branch_name, git2::BranchType::Local)
@@ -354,7 +354,7 @@ pub fn delete_worktree_internal(
     worktree.prune(Some(&mut prune_opts))?;
 
     if let Some(mut branch) = branch_to_delete {
-        branch.delete()?;
+        patiently(|| branch.delete())?;
     }
 
     Ok(())

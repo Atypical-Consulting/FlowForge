@@ -199,6 +199,12 @@ export const commands = {
 	 * into the current branch. Fast-forward merges are preferred.
 	 */
 	pullFromRemote: (remote: string, onProgress: Channel<SyncProgress>, options?: InvokeOptions) => typedError<SyncResult, GitError>(__TAURI_INVOKE("pull_from_remote", { remote, onProgress }, options)),
+	/**
+	 * Stop the push, pull or fetch in progress; it then fails with "Cancelled".
+	 * 
+	 * ponytail: without git, libgit2 goes on to the end.
+	 */
+	cancelSync: (options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("cancel_sync", undefined, options)),
 	/** List all local branches in the repository. */
 	listBranches: (options?: InvokeOptions) => typedError<BranchInfo[], GitError>(__TAURI_INVOKE("list_branches", undefined, options)),
 	/** Create a new branch from `target_oid`, or from HEAD. */

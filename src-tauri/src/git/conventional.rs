@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::git::history::{commit_summary, CommitSummary};
-use crate::git::staging::FileChange;
+use crate::git::staging::{FileChange, FileStatus};
 
 /// Valid conventional commit types.
 pub const VALID_TYPES: &[&str] = &[
@@ -571,7 +571,7 @@ pub fn extract_scopes_from_history(
 // ============================================================================
 
 use crate::git::error::GitError;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, Untracked, file_statuses};
 use tauri::State;
 
 /// Validate a conventional commit message.
@@ -580,6 +580,23 @@ use tauri::State;
 #[tauri::command]
 pub async fn validate_conventional_commit(message: String) -> ValidationResult {
     validate_commit_message(&message)
+}
+
+fn staged_files(repo: &git2::Repository) -> Result<Vec<FileChange>, GitError> {
+    use git2::Status;
+    let files = file_statuses(repo, Untracked::No)?.into_iter().filter_map(|(path, status)| {
+        let status = if status.contains(Status::INDEX_NEW) {
+            FileStatus::Added
+        } else if status.contains(Status::INDEX_DELETED) {
+            FileStatus::Deleted
+        } else if status.intersects(Status::INDEX_MODIFIED | Status::INDEX_RENAMED) {
+            FileStatus::Modified
+        } else {
+            return None;
+        };
+        Some(FileChange { path, status, additions: None, deletions: None })
+    });
+    Ok(files.collect())
 }
 
 /// Suggest a commit type based on staged files.
@@ -598,46 +615,7 @@ pub async fn suggest_commit_type(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&path)?;
 
-        let mut opts = git2::StatusOptions::new();
-        opts.update_index(false)
-            .include_untracked(true)
-            .recurse_untracked_dirs(true)
-            .exclude_submodules(true)
-            .include_ignored(false);
-
-        let statuses = repo.statuses(Some(&mut opts))?;
-
-        let mut staged_files = Vec::new();
-
-        for entry in statuses.iter() {
-            let status = entry.status();
-            let file_path = entry.path().unwrap_or("").to_string();
-
-            // Check for staged changes (INDEX_*)
-            if status.intersects(
-                git2::Status::INDEX_NEW
-                    | git2::Status::INDEX_MODIFIED
-                    | git2::Status::INDEX_DELETED
-                    | git2::Status::INDEX_RENAMED,
-            ) {
-                let file_status = if status.contains(git2::Status::INDEX_NEW) {
-                    crate::git::staging::FileStatus::Added
-                } else if status.contains(git2::Status::INDEX_DELETED) {
-                    crate::git::staging::FileStatus::Deleted
-                } else {
-                    crate::git::staging::FileStatus::Modified
-                };
-
-                staged_files.push(FileChange {
-                    path: file_path,
-                    status: file_status,
-                    additions: None,
-                    deletions: None,
-                });
-            }
-        }
-
-        Ok(infer_commit_type(&staged_files))
+        Ok(infer_commit_type(&staged_files(&repo)?))
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -699,37 +677,7 @@ pub async fn infer_scope_from_staged(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&path)?;
 
-        let mut opts = git2::StatusOptions::new();
-        opts.update_index(false)
-            .include_untracked(true)
-            .recurse_untracked_dirs(true)
-            .exclude_submodules(true)
-            .include_ignored(false);
-
-        let statuses = repo.statuses(Some(&mut opts))?;
-
-        let mut staged_files = Vec::new();
-
-        for entry in statuses.iter() {
-            let status = entry.status();
-            let file_path = entry.path().unwrap_or("").to_string();
-
-            if status.intersects(
-                git2::Status::INDEX_NEW
-                    | git2::Status::INDEX_MODIFIED
-                    | git2::Status::INDEX_DELETED
-                    | git2::Status::INDEX_RENAMED,
-            ) {
-                staged_files.push(FileChange {
-                    path: file_path,
-                    status: crate::git::staging::FileStatus::Modified,
-                    additions: None,
-                    deletions: None,
-                });
-            }
-        }
-
-        Ok(infer_scope_from_files(&staged_files))
+        Ok(infer_scope_from_files(&staged_files(&repo)?))
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -738,6 +686,24 @@ pub async fn infer_scope_from_staged(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_may_not_be_read_does_not_prevent_a_suggestion() {
+        use crate::gitflow::test_support::{commit_file, init_repo, stage_file, write_file};
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "secret", "a\n", "a");
+        write_file(&repo, "guide.md", "x\n");
+        stage_file(&repo, "guide.md");
+        let mode = std::fs::Permissions::from_mode(0o0);
+        std::fs::set_permissions(dir.path().join("secret"), mode).unwrap();
+
+        let staged = staged_files(&repo).unwrap();
+
+        assert_eq!(staged.len(), 1);
+        assert_eq!(infer_commit_type(&staged).suggested_type, CommitType::Docs);
+    }
 
     #[test]
     fn test_parse_simple_commit() {

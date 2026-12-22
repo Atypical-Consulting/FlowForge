@@ -5,7 +5,7 @@ use serde::Serialize;
 use specta::Type;
 use tauri::State;
 
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 use crate::git::tag::create_annotated_tag;
 use crate::gitflow::checkout::{checkout_branch_safe, ensure_clean_working_tree, start_branch};
 use crate::gitflow::error::GitflowError;
@@ -68,12 +68,9 @@ fn restore_on_error<T>(
             return;
         }
         for (name, tip) in tips {
-            let _ = repo.reference(
-                &format!("refs/heads/{name}"),
-                tip,
-                true,
-                "gitflow finish: undo after failure",
-            );
+            let refname = format!("refs/heads/{name}");
+            let log = "gitflow finish: undo after failure";
+            let _ = patiently(|| repo.reference(&refname, tip, true, log));
         }
     })
 }
@@ -103,7 +100,8 @@ fn finish_into_main_and_develop(
         Ok(())
     })?;
 
-    repo.find_branch(branch, BranchType::Local)?.delete()?;
+    let mut branch = repo.find_branch(branch, BranchType::Local)?;
+    patiently(|| branch.delete())?;
     Ok(())
 }
 
@@ -193,7 +191,7 @@ fn finish_feature_in_repo(repo: &git2::Repository) -> Result<(), GitflowError> {
 
     // Delete feature branch (we're now on develop after merge)
     let mut branch = repo.find_branch(&current, BranchType::Local)?;
-    branch.delete()?;
+    patiently(|| branch.delete())?;
 
     Ok(())
 }
@@ -484,7 +482,7 @@ fn abort_gitflow_in_repo(repo: &git2::Repository) -> Result<(), GitflowError> {
 
     // Delete the workflow branch
     let mut branch = repo.find_branch(&branch_to_delete, BranchType::Local)?;
-    branch.delete()?;
+    patiently(|| branch.delete())?;
 
     Ok(())
 }

@@ -157,7 +157,7 @@ fn add_bundled_names(names: &mut Vec<String>) {
 #[tauri::command]
 pub async fn list_gitignore_templates() -> Result<GitignoreTemplateList, GitError> {
     // Try GitHub API first
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
     let result = client
         .get("https://api.github.com/gitignore/templates")
         .header("User-Agent", "FlowForge")
@@ -211,7 +211,7 @@ pub async fn list_gitignore_templates() -> Result<GitignoreTemplateList, GitErro
 #[tauri::command]
 pub async fn get_gitignore_template(name: String) -> Result<GitignoreTemplate, GitError> {
     // Try GitHub API first
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
     let url = format!("https://api.github.com/gitignore/templates/{}", name);
     let result = client
         .get(&url)

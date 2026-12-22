@@ -3,6 +3,7 @@ use specta::Type;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use crate::git::cli::{git_available, run_git};
 use crate::git::error::GitError;
@@ -117,6 +118,90 @@ pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
     INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How long to wait for another git, such as the one in the prompt of a shell, to
+/// let go of a file of `.git`. Most hold it for some milliseconds. Not longer: a
+/// crash leaves a lock for ever, and every click then waits this long, twice.
+const LOCK_PATIENCE: Duration = Duration::from_secs(1);
+
+/// Do what takes a lock in `.git`, again while something else has it. libgit2
+/// gives up at once.
+pub(crate) fn patiently<T>(
+    mut attempt: impl FnMut() -> Result<T, git2::Error>,
+) -> Result<T, git2::Error> {
+    let start = Instant::now();
+    loop {
+        match attempt() {
+            Err(e) if e.code() == git2::ErrorCode::Locked && start.elapsed() < LOCK_PATIENCE => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
+}
+
+fn ensure_index_unlocked(repo_dir: &Path) -> Result<(), git2::Error> {
+    match repo_dir.join("index.lock").exists() {
+        true => Err(git2::Error::new(
+            git2::ErrorCode::Locked,
+            git2::ErrorClass::Index,
+            "the index is locked; this might be due to a concurrent or crashed process",
+        )),
+        false => Ok(()),
+    }
+}
+
+/// Wait until no other git is changing the index, for the commands that give up
+/// at once. A lock that stays is theirs to report.
+fn wait_for_index(repo: &git2::Repository) -> Result<(), git2::Error> {
+    patiently(|| ensure_index_unlocked(repo.path()))
+}
+
+pub(crate) type IndexVersion = Option<(std::time::SystemTime, u64)>;
+
+/// Changes when another program writes the index. Writing a copy read before
+/// that would take back what was staged there.
+pub(crate) fn index_version(index: &git2::Index) -> IndexVersion {
+    let file = index.path()?.metadata().ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
+/// The index as it is on disk, and its [`index_version`].
+pub(crate) fn fresh_index(
+    repo: &git2::Repository,
+) -> Result<(git2::Index, IndexVersion), git2::Error> {
+    let mut index = repo.index()?;
+    index.read(false)?;
+    let version = index_version(&index);
+    Ok((index, version))
+}
+
+/// Write an index from [`fresh_index`] in which only `paths` were changed. When
+/// another git wrote it since, put just those in what it left.
+pub(crate) fn write_paths<P: AsRef<Path>>(
+    index: &mut git2::Index,
+    mut version: IndexVersion,
+    paths: &[P],
+) -> Result<(), git2::Error> {
+    // ponytail: a git that takes and leaves the lock in the few milliseconds between
+    // this look and the write is still undone; libgit2 cannot check under its lock.
+    patiently(|| {
+        if let Some(folder) = index.path().and_then(Path::parent) {
+            ensure_index_unlocked(folder)?;
+        }
+        let current = index_version(index);
+        if current != version {
+            let ours: Vec<_> = paths.iter().map(|path| index.get_path(path.as_ref(), 0)).collect();
+            index.read(true)?;
+            for (path, entry) in paths.iter().zip(ours) {
+                index.remove_path(path.as_ref())?;
+                entry.map_or(Ok(()), |entry| index.add(&entry))?;
+            }
+            version = current;
+        }
+        index.write()
+    })
+}
+
 /// Which untracked files [`file_statuses`] lists.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Untracked {
@@ -149,7 +234,7 @@ pub(crate) fn file_statuses(
     let mut files: Vec<(String, Status)> = match repo.statuses(Some(&mut opts)) {
         Ok(statuses) => statuses
             .iter()
-            .map(|entry| (entry.path().unwrap_or("").to_string(), entry.status()))
+            .map(|entry| (String::from_utf8_lossy(entry.path_bytes()).into_owned(), entry.status()))
             .collect(),
         // One file that may not be read is enough for libgit2 to give up.
         Err(e) if git_available() => git_statuses(repo, untracked).ok_or(e)?,
@@ -165,6 +250,11 @@ pub(crate) fn file_statuses(
                 .is_some_and(|entry| entry.flags_extended & SKIP_WORKTREE != 0)
         {
             status.remove(Status::WT_DELETED);
+        }
+        if status.contains(Status::WT_DELETED) && is_there_under_another_form(repo, path) {
+            status.remove(Status::WT_DELETED);
+            status.insert(Status::WT_MODIFIED);
+            filtered.insert(path.clone());
         }
         if status.contains(Status::WT_MODIFIED) && has_external_filter(repo, Path::new(path)) {
             filtered.insert(path.clone());
@@ -213,6 +303,54 @@ pub(crate) fn file_statuses(
         !status.is_empty() && !folder.is_some_and(|folder| conflicted.contains(folder))
     });
     Ok(files)
+}
+
+/// Whether a file that libgit2 takes for deleted is on disk. An accent can be a
+/// character of its own, which macOS treats as the same name and libgit2 does
+/// not when `core.precomposeUnicode` is set.
+pub(crate) fn is_there_under_another_form(repo: &git2::Repository, path: &str) -> bool {
+    let on_disk = repo.workdir().unwrap_or(repo.path()).join(path);
+    !path.is_ascii() && on_disk.symlink_metadata().is_ok_and(|file| !file.is_dir())
+}
+
+/// The paths behind those that [`file_statuses`] lists: a name that is not UTF-8
+/// is only shown approximately, and does not name the file.
+#[cfg(unix)]
+pub(crate) fn real_paths<P: AsRef<Path>>(
+    repo: &git2::Repository,
+    shown: &[P],
+) -> Result<Vec<PathBuf>, git2::Error> {
+    use std::os::unix::ffi::OsStrExt;
+    let approximate = |path: &Path| path.to_string_lossy().contains('\u{FFFD}');
+    let mut changed: Vec<PathBuf> = Vec::new();
+    if shown.iter().any(|path| approximate(path.as_ref())) {
+        let mut opts = git2::StatusOptions::new();
+        opts.update_index(false).include_untracked(true).recurse_untracked_dirs(true);
+        for entry in repo.statuses(Some(&mut opts))?.iter() {
+            changed.push(std::ffi::OsStr::from_bytes(entry.path_bytes()).into());
+        }
+    }
+    let mut paths = Vec::new();
+    for path in shown.iter().map(AsRef::as_ref) {
+        let known = paths.len();
+        if approximate(path) {
+            let name = path.to_string_lossy();
+            paths.extend(changed.iter().filter(|real| real.to_string_lossy() == name).cloned());
+        }
+        if paths.len() == known {
+            paths.push(path.to_path_buf());
+        }
+    }
+    Ok(paths)
+}
+
+/// Names are Unicode here.
+#[cfg(not(unix))]
+pub(crate) fn real_paths<P: AsRef<Path>>(
+    _: &git2::Repository,
+    shown: &[P],
+) -> Result<Vec<PathBuf>, git2::Error> {
+    Ok(shown.iter().map(|path| path.as_ref().to_path_buf()).collect())
 }
 
 /// The status according to git itself.
@@ -283,6 +421,7 @@ fn has_nested_unignore(
 pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Error> {
     use std::time::UNIX_EPOCH;
     let mut index = repo.index()?;
+    let version = index_version(&index);
     let written = index
         .path()
         .and_then(|path| path.metadata().ok()?.modified().ok())
@@ -306,7 +445,11 @@ pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Err
         entry.file_size = 0;
         index.add(&entry)?;
     }
-    index.write()
+    if index_version(&index) != version {
+        // Git did the same when it wrote it.
+        return index.read(true);
+    }
+    patiently(|| index.write())
 }
 
 /// Root of the repository `path` belongs to: itself, or a parent that tracks
@@ -500,7 +643,7 @@ impl RepositoryState {
             let _guard = lock_index();
             let mut repo = git2::Repository::open(&path).map_err(GitError::from)?;
             // Failing here must not prevent the operation itself.
-            let _ = unhide_racy_edits(&repo);
+            let _ = wait_for_index(&repo).and_then(|()| unhide_racy_edits(&repo));
             f(&mut repo)
         })
         .await
@@ -631,6 +774,80 @@ mod index_lock_tests {
 
         let size = |name| repo.index().unwrap().get_path(Path::new(name), 0).unwrap().file_size;
         assert_eq!((size("edited.txt"), size("clean.txt")), (0, 4));
+    }
+
+    /// The prompt of a shell runs `git status`, which locks the index.
+    #[test]
+    fn a_lock_that_another_git_holds_for_a_moment_is_waited_for() {
+        let (dir, repo) = init_repo();
+        std::fs::write(dir.path().join("a"), "a\n").unwrap();
+        let while_locked = |file: &str, action: &dyn Fn()| {
+            let lock = repo.path().join(file);
+            std::fs::write(&lock, "").unwrap();
+            let release = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                std::fs::remove_file(lock).unwrap();
+            });
+            action();
+            release.join().unwrap();
+        };
+        while_locked("index.lock", &|| crate::git::staging::stage_paths(&repo, &["a"]).unwrap());
+        while_locked("refs/heads/main.lock", &|| {
+            crate::git::commit::create_commit_in_repo(&repo, "a", false).unwrap();
+        });
+        assert!(file_statuses(&repo, Untracked::Files).unwrap().is_empty());
+    }
+
+    /// Only macOS finds the file under both names.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_committed_with_separate_accents_is_not_deleted() {
+        let (dir, repo) = init_repo();
+        repo.config().unwrap().set_bool("core.precomposeunicode", false).unwrap();
+        for name in ["cafe\u{301}", "the\u{301}"] {
+            commit_file(&repo, name, "a\n", name);
+        }
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        repo.config().unwrap().set_bool("core.precomposeunicode", true).unwrap();
+        std::fs::write(dir.path().join("the\u{301}"), "edited\n").unwrap();
+
+        let files = file_statuses(&repo, Untracked::No).unwrap();
+
+        assert_eq!(files, [("the\u{301}".to_string(), git2::Status::WT_MODIFIED)]);
+        let mut opts = git2::DiffOptions::new();
+        opts.pathspec("the\u{301}").unwrap();
+        let diff = crate::git::diff::workdir_diff(&repo, "the\u{301}", &mut opts, 3).unwrap();
+        assert_eq!(diff.deltas().next().unwrap().status(), git2::Delta::Modified);
+    }
+
+    /// macOS refuses such a name on disk, but not in what others committed.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_utf8_can_be_listed_staged_and_unstaged() {
+        use crate::git::staging::{stage_all_in_repo, stage_paths, unstage_paths};
+        use std::os::unix::ffi::OsStrExt;
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "a", "a\n", "a");
+        let name = Path::new(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        let mut index = repo.index().unwrap();
+        let mut entry = index.get_path(Path::new("a"), 0).unwrap();
+        entry.path = b"caf\xe9".to_vec();
+        index.add(&entry).unwrap();
+        index.write().unwrap();
+        commit_file(&repo, "b", "b\n", "b");
+        let status = || file_statuses(&repo, Untracked::Files).unwrap();
+        let listed = |status| vec![("caf\u{FFFD}".to_string(), status)];
+        assert_eq!(status(), listed(git2::Status::WT_DELETED));
+
+        stage_paths(&repo, &["caf\u{FFFD}"]).unwrap();
+        assert_eq!(status(), listed(git2::Status::INDEX_DELETED));
+
+        unstage_paths(&repo, &["caf\u{FFFD}"]).unwrap();
+        assert_eq!(status(), listed(git2::Status::WT_DELETED));
+        assert!(repo.index().unwrap().get_path(name, 0).is_some());
+
+        stage_all_in_repo(&repo).unwrap();
+        assert_eq!(status(), listed(git2::Status::INDEX_DELETED));
     }
 
     #[cfg(unix)]

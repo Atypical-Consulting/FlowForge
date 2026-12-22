@@ -33,7 +33,7 @@ struct RateLimitData {
 #[tauri::command]
 pub async fn github_check_rate_limit() -> Result<RateLimitInfo, GitHubError> {
     let access_token = token::get_token().await?;
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
 
     let resp = client
         .get("https://api.github.com/rate_limit")

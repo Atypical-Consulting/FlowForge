@@ -14,7 +14,7 @@ use specta::Type;
 use tauri::State;
 
 use crate::git::remote::push_branch;
-use crate::git::repository::RepositoryState;
+use crate::git::repository::{RepositoryState, patiently};
 use crate::gitflow::checkout::checkout_branch_safe;
 use crate::gitflow::error::GitflowError;
 
@@ -290,7 +290,7 @@ pub fn init_gitflow_in_repo(
             // Develop doesn't exist - create it from main branch HEAD
             let main_branch = repo.find_branch(&config.main_branch, git2::BranchType::Local)?;
             let main_commit = main_branch.get().peel_to_commit()?;
-            repo.branch(&config.develop_branch, &main_commit, false)?;
+            patiently(|| repo.branch(&config.develop_branch, &main_commit, false))?;
             true // Branch was created
         }
     };

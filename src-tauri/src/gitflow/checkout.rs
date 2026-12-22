@@ -9,7 +9,7 @@ use git2::{Repository, RepositoryState};
 
 use crate::git::branch::switch_to_local_branch;
 use crate::git::error::GitError;
-use crate::git::repository::{Untracked, file_statuses};
+use crate::git::repository::{Untracked, file_statuses, patiently};
 use crate::gitflow::error::GitflowError;
 use crate::gitflow::state::get_current_branch_name;
 
@@ -44,7 +44,7 @@ pub fn checkout_branch_safe(repo: &Repository, branch: &str) -> Result<bool, Git
 /// Create `branch` at HEAD and switch to it, or leave nothing behind.
 pub fn start_branch(repo: &Repository, branch: &str) -> Result<(), GitflowError> {
     let head = repo.head()?.peel_to_commit()?;
-    let mut created = repo.branch(branch, &head, false)?;
+    let mut created = patiently(|| repo.branch(branch, &head, false))?;
     checkout_branch_safe(repo, branch).inspect_err(|_| {
         let _ = created.delete();
     })?;
