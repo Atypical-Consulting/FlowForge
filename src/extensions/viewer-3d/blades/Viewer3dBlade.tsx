@@ -14,6 +14,8 @@ import { getErrorMessage } from "../../../core/lib/errors";
 
 interface Viewer3dBladeProps {
   filePath: string;
+  /** If provided, the model as of this commit; otherwise at HEAD */
+  oid?: string;
 }
 
 interface SceneRefs {
@@ -25,7 +27,7 @@ interface SceneRefs {
   resizeObserver: ResizeObserver;
 }
 
-export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
+export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [modelReady, setModelReady] = useState(false);
@@ -70,7 +72,9 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
     }
 
     try {
-      const result = await commands.readRepoFile(filePath);
+      const result = oid
+        ? await readAtCommit(oid, filePath)
+        : await commands.readRepoFile(filePath);
       // Stale check: a newer loadModel call has started, discard this result
       if (myVersion !== loadVersionRef.current) return;
 
@@ -126,7 +130,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       );
       setLoading(false);
     }
-  }, [filePath]);
+  }, [filePath, oid]);
 
   // Initial load
   useEffect(() => {
@@ -496,6 +500,16 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       )}
     </div>
   );
+}
+
+async function readAtCommit(oid: string, filePath: string) {
+  const result = await commands.getCommitFileBase64(oid, filePath);
+  if (result.status !== "ok") return result;
+  const content = result.data.slice(result.data.indexOf(",") + 1);
+  return {
+    status: "ok" as const,
+    data: { content, isBinary: true, size: atob(content).length },
+  };
 }
 
 function decodeBase64(base64: string): ArrayBuffer {
