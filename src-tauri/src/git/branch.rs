@@ -115,7 +115,7 @@ pub fn list_local_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, GitError
 
         // Leave out a branch that cannot be shown (non-UTF-8 name, missing tip
         // commit) rather than failing the whole list because of it.
-        let Some(name) = branch.name()?.map(str::to_string) else {
+        let Ok(name) = branch.name().map(str::to_string) else {
             continue;
         };
         let Ok(commit) = branch.get().peel_to_commit() else {
@@ -375,7 +375,7 @@ fn is_checked_out_in_a_worktree(repo: &git2::Repository, branch_name: &str) -> b
     let Ok(names) = repo.worktrees() else {
         return false;
     };
-    names.iter().filter_map(|n| n.ok().flatten()).any(|name| {
+    names.iter().filter_map(Result::ok).any(|name| {
         repo.find_worktree(name)
             .and_then(|wt| git2::Repository::open_from_worktree(&wt))
             .is_ok_and(|wt| head_is_branch(&wt))
@@ -569,9 +569,9 @@ pub async fn list_all_branches(
             for branch_result in repo.branches(Some(git2::BranchType::Remote))? {
                 let (branch, _branch_type) = branch_result?;
 
-                let name = match branch.name()? {
-                    Some(n) => n.to_string(),
-                    None => continue,
+                // Not UTF-8: leave it out, not the whole list.
+                let Ok(name) = branch.name().map(str::to_string) else {
+                    continue;
                 };
 
                 // Skip HEAD references (e.g., "origin/HEAD")
@@ -864,7 +864,7 @@ fn ahead_behind(repo: &git2::Repository, name: &str) -> Result<AheadBehind, git2
     Ok(AheadBehind {
         ahead: ahead as u32,
         behind: behind as u32,
-        upstream: upstream.name()?.map(str::to_string),
+        upstream: upstream.name().ok().map(str::to_string),
     })
 }
 
@@ -1006,6 +1006,20 @@ mod tests {
             Err(GitError::BranchNotFound(n)) if n == "nope"
         ));
         assert_eq!(current_branch(&repo), "feature");
+    }
+
+    #[test]
+    fn a_branch_name_that_is_not_utf8_does_not_hide_the_others() {
+        let (dir, repo) = init_repo();
+        // Packed: some file systems refuse such a file name.
+        let tip = repo.head().unwrap().target().unwrap();
+        let line = [format!("{tip} refs/heads/caf").as_bytes(), b"\xe9\n"].concat();
+        std::fs::write(repo.path().join("packed-refs"), line).unwrap();
+        assert_eq!(repo.branches(None).unwrap().count(), 2);
+
+        let names: Vec<_> =
+            list_local_branches(dir.path()).unwrap().into_iter().map(|b| b.name).collect();
+        assert_eq!(names, ["main"]);
     }
 
     #[test]

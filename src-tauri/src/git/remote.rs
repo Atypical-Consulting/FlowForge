@@ -105,7 +105,7 @@ fn list_remotes(repo: &git2::Repository) -> Result<Vec<RemoteInfo>, GitError> {
         of_branch("pushRemote").or_else(|| get("remote.pushDefault")).or_else(|| pull.clone());
 
     let mut result = Vec::new();
-    for name in repo.remotes()?.iter().filter_map(|n| n.ok().flatten()) {
+    for name in repo.remotes()?.iter().filter_map(Result::ok) {
         if let Ok(remote) = repo.find_remote(name) {
             result.push(RemoteInfo {
                 name: name.to_string(),
@@ -851,7 +851,7 @@ mod tests {
 
         let work_path = dir.path().join("work");
         let mut init_opts = git2::RepositoryInitOptions::new();
-        init_opts.initial_head("main");
+        init_opts.initial_head("main").unwrap();
         let work = git2::Repository::init_opts(&work_path, &init_opts).unwrap();
         work.remote("origin", bare.to_str().unwrap()).unwrap();
         let mut config = work.config().unwrap();
@@ -883,7 +883,7 @@ mod tests {
         let bare = dir.path().join("server.git");
         git2::Repository::init_bare(&bare).unwrap();
         let mut init_opts = git2::RepositoryInitOptions::new();
-        init_opts.initial_head("feature/payments");
+        init_opts.initial_head("feature/payments").unwrap();
         let work = git2::Repository::init_opts(dir.path().join("work"), &init_opts).unwrap();
         work.remote("origin", bare.to_str().unwrap()).unwrap();
         commit_file(&work, "a.txt", "a");
@@ -903,7 +903,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             branch.upstream().unwrap().name().unwrap(),
-            Some("origin/feature/payments")
+            "origin/feature/payments"
         );
     }
 
@@ -1289,7 +1289,7 @@ mod tests {
         let fx = fixture();
         let path = fx._dir.path().join("fresh");
         let mut opts = git2::RepositoryInitOptions::new();
-        opts.initial_head("main");
+        opts.initial_head("main").unwrap();
         let fresh = git2::Repository::init_opts(&path, &opts).unwrap();
         fresh.remote("origin", fx.bare.to_str().unwrap()).unwrap();
         fs::write(path.join("a.txt"), "mine").unwrap();

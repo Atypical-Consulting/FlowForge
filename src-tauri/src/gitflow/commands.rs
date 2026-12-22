@@ -25,7 +25,7 @@ fn find_branch_with_prefix(
     }
     for branch in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = branch?;
-        if let Ok(Some(name)) = branch.name()
+        if let Ok(name) = branch.name()
             && name.starts_with(prefix)
         {
             return Ok(Some(name.to_string()));

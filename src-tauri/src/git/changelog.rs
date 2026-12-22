@@ -318,7 +318,7 @@ pub fn find_previous_tag(repo: &Repository, current: &str) -> Option<String> {
     let tag_names = repo.tag_names(None).ok()?;
     let mut tags_with_time: Vec<(String, i64)> = Vec::new();
 
-    for name in tag_names.iter().filter_map(|n| n.ok().flatten()) {
+    for name in tag_names.iter().filter_map(Result::ok) {
         let ref_name = format!("refs/tags/{}", name);
         if let Ok(reference) = repo.find_reference(&ref_name)
             && let Some(target) = reference.target()

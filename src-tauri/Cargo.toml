@@ -24,7 +24,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 thiserror = "2"
 base64 = "0.23"
-git2 = { version = "0.21", features = ["https", "ssh"] }
+git2 = { version = "0.22", features = ["https", "ssh"] }
 statig = "0.4"
 git-conventional = "1.0"
 tera = "2"
@@ -32,6 +32,10 @@ chrono = "0.4"
 notify = "9"
 reqwest = { version = "0.13", features = ["json", "rustls", "form"], default-features = false }
 keyring = "4"
+
+# Otherwise the app loads Homebrew's OpenSSL, and does not start without it.
+[target.'cfg(target_os = "macos")'.dependencies]
+git2 = { version = "0.22", features = ["vendored-openssl"] }
 
 [features]
 # Headless command bridge used by the Playwright suite in `e2e/`. Never enabled

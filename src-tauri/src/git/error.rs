@@ -138,7 +138,18 @@ impl From<git2::Error> for GitError {
     }
 }
 
-/// What to do about the repository formats that only git itself can read, where
+/// libgit2 opens reftable and SHA-256 repositories, but this app reads and writes
+/// files of `.git` itself (operations in progress, refs to watch), which it gets
+/// wrong there: an author or the work put aside by a merge would be lost.
+pub(crate) fn refuse_untested_formats() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: called before anything opens a repository.
+    ONCE.call_once(|| unsafe {
+        git2::opts::set_extensions(&["!refstorage", "!objectformat"]).expect("plain names");
+    });
+}
+
+/// What to do about the repository formats that this app cannot handle, where
 /// libgit2 just names what it does not know.
 pub(crate) fn explain(message: &str) -> String {
     let (what, instead) = if message.contains("extension: 'sdir'") {
@@ -154,7 +165,7 @@ pub(crate) fn explain(message: &str) -> String {
             "the reftable format",
             "Run `git refs migrate --ref-format=files` in it to open it.",
         )
-    } else if message.contains("object format 'sha256'") {
+    } else if message.contains("extensions.objectformat") {
         ("SHA-256 object names", "FlowForge can only open SHA-1 repositories.")
     } else if message.contains("not allowed against bare repositories") {
         return "This is a bare repository, without files to work on. Open a clone or a worktree \
@@ -183,6 +194,7 @@ mod tests {
     #[test]
     fn unsupported_repositories_are_explained() {
         use crate::gitflow::test_support::{git, init_repo};
+        refuse_untested_formats();
         let bare = tempfile::TempDir::new().unwrap();
         let repo = git2::Repository::init_bare(bare.path()).unwrap();
         let message = |err| GitError::from(err).to_string();
@@ -198,5 +210,10 @@ mod tests {
         repo.config().unwrap().set_str("extensions.refstorage", "reftable").unwrap();
         let err = git2::Repository::open(dir.path()).err().unwrap();
         assert!(message(err).contains("refs migrate"));
+
+        repo.config().unwrap().remove("extensions.refstorage").unwrap();
+        repo.config().unwrap().set_str("extensions.objectformat", "sha256").unwrap();
+        let err = git2::Repository::open(dir.path()).err().unwrap();
+        assert!(message(err).contains("SHA-256"));
     }
 }

@@ -396,7 +396,7 @@ pub(crate) fn abort_merge_in_repo(repo: &git2::Repository) -> Result<(), GitErro
     let mut restore = false;
     for path in &touched {
         if head_tree.get_path(path).is_ok() {
-            checkout.path(path);
+            checkout.path(path)?;
             restore = true;
             continue;
         }

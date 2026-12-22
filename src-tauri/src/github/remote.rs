@@ -72,7 +72,7 @@ pub async fn github_detect_remotes(
 
         let mut github_remotes = Vec::new();
 
-        for name in remotes.iter().filter_map(|n| n.ok().flatten()) {
+        for name in remotes.iter().filter_map(Result::ok) {
             if let Ok(remote) = repo.find_remote(name)
                 && let Ok(url) = remote.url()
                     && let Some((owner, repo_name)) = parse_github_url(url) {

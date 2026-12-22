@@ -171,7 +171,7 @@ pub fn list_worktrees_internal(repo_path: &Path) -> Result<Vec<WorktreeInfo>, Gi
 
     // Add linked worktrees
     if let Ok(wt_names) = repo.worktrees() {
-        for name in wt_names.iter().filter_map(|n| n.ok().flatten()) {
+        for name in wt_names.iter().filter_map(Result::ok) {
             if let Ok(wt) = repo.find_worktree(name)
                 && let Ok(info) = get_worktree_info(&repo, &wt) {
                     worktrees.push(info);
@@ -334,7 +334,7 @@ pub fn delete_worktree_internal(
         None
     };
     if let Some(branch) = &branch_to_delete {
-        ensure_merged(&repo, branch, branch.name()?.unwrap_or_default())?;
+        ensure_merged(&repo, branch, branch.name()?)?;
     }
 
     // Check if worktree is dirty (unless forcing). If its state cannot be read

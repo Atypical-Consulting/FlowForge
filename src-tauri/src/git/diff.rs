@@ -159,10 +159,10 @@ pub fn extract_hunks_from_diff(
 
 /// Options to diff exactly the file `path`. Without the flag libgit2 reads the
 /// path as a glob pattern, and `[id].tsx` selects `i.tsx` but not itself.
-pub(crate) fn file_diff_options(path: &str) -> git2::DiffOptions {
+pub(crate) fn file_diff_options(path: &str) -> Result<git2::DiffOptions, git2::Error> {
     let mut opts = git2::DiffOptions::new();
-    opts.pathspec(path).disable_pathspec_match(true);
-    opts
+    opts.pathspec(path)?.disable_pathspec_match(true);
+    Ok(opts)
 }
 
 /// Patch of `path` in `diff`, if the file is part of it.
@@ -322,7 +322,7 @@ pub async fn get_file_diff(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let mut diff_opts = file_diff_options(&file_path);
+        let mut diff_opts = file_diff_options(&file_path)?;
         diff_opts.context_lines(context_lines);
 
         let (old_content, new_content, hunks, is_binary) = if staged {
@@ -365,7 +365,7 @@ pub async fn get_file_diff_hunks(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let mut diff_opts = file_diff_options(&file_path);
+        let mut diff_opts = file_diff_options(&file_path)?;
 
         let diff = if staged {
             // Staged diff: HEAD -> index
@@ -560,8 +560,8 @@ fn commit_file_diff(
     };
     let old_path = renamed_from.as_deref().unwrap_or(&path);
 
-    let mut diff_opts = file_diff_options(&path);
-    diff_opts.pathspec(old_path).context_lines(context_lines);
+    let mut diff_opts = file_diff_options(&path)?;
+    diff_opts.pathspec(old_path)?.context_lines(context_lines);
     let mut diff = repo.diff_tree_to_tree(
         parent_tree.as_ref(),
         Some(&commit_tree),
@@ -821,7 +821,7 @@ mod tests {
     /// `(old, new, is_binary)` as the unstaged diff viewer gets them.
     fn unstaged(repo: &git2::Repository, path: &str) -> (String, String, bool) {
         let (old, new, _, binary) =
-            get_unstaged_diff(repo, path, &mut file_diff_options(path)).unwrap();
+            get_unstaged_diff(repo, path, &mut file_diff_options(path).unwrap()).unwrap();
         (old, new, binary)
     }
 
@@ -836,7 +836,7 @@ mod tests {
         crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
 
         let (_, new, _, _) =
-            get_unstaged_diff(&repo, "a.txt", &mut file_diff_options("a.txt")).unwrap();
+            get_unstaged_diff(&repo, "a.txt", &mut file_diff_options("a.txt").unwrap()).unwrap();
         assert!(new.contains("<<<<<<<") && new.contains("theirs\n"), "{new}");
     }
 

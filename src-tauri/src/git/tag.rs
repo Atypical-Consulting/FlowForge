@@ -33,7 +33,7 @@ fn collect_tags(repo: &git2::Repository) -> Result<Vec<TagInfo>, GitError> {
     let tag_names = repo.tag_names(None)?;
     let mut tags = Vec::new();
 
-    for name in tag_names.iter().filter_map(|n| n.ok().flatten()) {
+    for name in tag_names.iter().filter_map(Result::ok) {
         // A tag may legally name a tree, a file or a missing commit. Such a tag
         // has nothing to show here and must not hide all the others.
         let ref_name = format!("refs/tags/{}", name);
