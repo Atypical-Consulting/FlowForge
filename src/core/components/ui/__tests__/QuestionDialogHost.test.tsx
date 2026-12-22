@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useToastStore } from "@/framework/stores/toast";
 import type { SyncProgress } from "../../../../bindings";
 import { runSync } from "../../../lib/syncRemote";
 import { ok } from "../../../test-utils/mocks/tauri-commands";
@@ -68,4 +69,16 @@ it("goes away with the push that asked", async () => {
   await vi.waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
+});
+
+it("says when the answer could not be given", async () => {
+  mocks.answerQuestion.mockRejectedValue(new Error("gone"));
+  const end = await pushThatAsks("Password:");
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await vi.waitFor(() =>
+    expect(useToastStore.getState().toasts.map((t) => t.message)).toContain(
+      "The answer could not be given: Error: gone",
+    ),
+  );
+  await end();
 });
