@@ -114,6 +114,14 @@ pub(crate) fn merge_into_working_tree(
     source: &git2::AnnotatedCommit<'_>,
     message: Option<&str>,
 ) -> Result<bool, GitError> {
+    // Before touching anything: without an identity the merge would stop halfway.
+    repo.signature().map_err(|e| {
+        GitError::SignatureError(format!(
+            "Could not determine commit author. Please configure git: {}",
+            e.message()
+        ))
+    })?;
+
     if !git_available() {
         return merge_with_libgit2(repo, source, message);
     }
@@ -280,14 +288,6 @@ pub(crate) fn merge_branch_in_repo(
             conflicted_files: vec![],
         });
     }
-
-    // Before touching anything: without an identity the merge would stop halfway.
-    repo.signature().map_err(|e| {
-        GitError::SignatureError(format!(
-            "Could not determine commit author. Please configure git: {}",
-            e.message()
-        ))
-    })?;
 
     if !merge_into_working_tree(repo, &annotated, Some(&subject))? {
         let conflicted_files = conflicted_paths(&repo.index()?)?;

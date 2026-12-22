@@ -854,6 +854,9 @@ mod tests {
         init_opts.initial_head("main");
         let work = git2::Repository::init_opts(&work_path, &init_opts).unwrap();
         work.remote("origin", bare.to_str().unwrap()).unwrap();
+        let mut config = work.config().unwrap();
+        config.set_str("user.name", "Test").unwrap();
+        config.set_str("user.email", "test@example.com").unwrap();
         commit_file(&work, "a.txt", "a");
 
         // Seed the remote so later tests start from a synced state.
@@ -1174,6 +1177,18 @@ mod tests {
         assert_eq!(work_file(&fx, "b.txt"), "unsaved work");
         assert_eq!(work_file(&fx, "a.txt"), "local");
         assert_eq!(fx.work.head().unwrap().target(), Some(tip));
+        assert_eq!(fx.work.state(), git2::RepositoryState::Clean);
+    }
+
+    #[test]
+    fn a_pull_that_must_merge_asks_for_an_identity_first() {
+        let fx = fixture_with_remote_commit();
+        commit_file(&fx.work, "b.txt", "b");
+        fx.work.config().unwrap().set_str("user.name", "").unwrap();
+
+        let err = pull_branch(&fx.work, "origin", noop_sink()).unwrap_err();
+
+        assert!(matches!(err, GitError::SignatureError(_)), "{err}");
         assert_eq!(fx.work.state(), git2::RepositoryState::Clean);
     }
 
