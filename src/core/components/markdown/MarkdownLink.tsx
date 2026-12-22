@@ -11,6 +11,14 @@ interface MarkdownLinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
   currentFilePath: string;
 }
 
+function decodeFragment(fragment: string): string {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
 export function MarkdownLink({
   href,
   children,
@@ -26,6 +34,12 @@ export function MarkdownLink({
 
     // Anchor links (same page)
     if (href.startsWith("#")) {
+      const name = decodeFragment(href.slice(1)).replace(/^user-content-/, "");
+      // Several documents can be on screen (issue comments): stay in this one
+      e.currentTarget
+        .closest("[data-markdown-root]")
+        ?.querySelector(`[id=${JSON.stringify(`user-content-${name}`)}]`)
+        ?.scrollIntoView();
       return;
     }
 

@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import "@catppuccin/highlightjs/css/catppuccin-variables.css";
 import { useMemo } from "react";
 import { createMarkdownComponents } from "./markdownComponents";
+import { rehypeHeadingIds } from "./rehypeHeadingIds";
 
 /**
  * Sanitize schema that allows highlight.js class names.
@@ -14,6 +15,9 @@ import { createMarkdownComponents } from "./markdownComponents";
  */
 const sanitizeSchema = {
   ...defaultSchema,
+  // remark-rehype already prefixes the only ids there are (footnotes); a second
+  // prefix would break the links to them. Raw HTML never reaches the output.
+  clobberPrefix: "",
   attributes: {
     ...defaultSchema.attributes,
     code: [
@@ -52,10 +56,14 @@ export function MarkdownRenderer({
   );
 
   return (
-    <div className={className}>
+    <div className={className} data-markdown-root>
       <Markdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeHighlight, [rehypeSanitize, sanitizeSchema]]}
+        rehypePlugins={[
+          rehypeHighlight,
+          [rehypeSanitize, sanitizeSchema],
+          rehypeHeadingIds,
+        ]}
         components={components}
       >
         {content}

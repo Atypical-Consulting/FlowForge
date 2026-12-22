@@ -70,4 +70,25 @@ describe("MarkdownRenderer", () => {
       }),
     );
   });
+
+  it("scrolls to the heading or footnote an in-page link points to", () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this.textContent ?? "");
+    };
+    const { container } = renderMarkdown(
+      "[toc](#set-up--run) [again](#usage-1) Note[^1]\n\n## Set up & Run\n\n## Usage\n\n## Usage\n\n[^1]: The footnote",
+    );
+
+    fireEvent.click(screen.getByText("toc"));
+    fireEvent.click(screen.getByText("again"));
+    fireEvent.click(screen.getByText("1"));
+
+    expect(scrolled[0]).toBe("Set up & Run");
+    expect(scrolled[1]).toBe("Usage");
+    expect(scrolled[2]).toContain("The footnote");
+    expect(
+      container.querySelectorAll('[id="user-content-usage-1"]'),
+    ).toHaveLength(1);
+  });
 });
