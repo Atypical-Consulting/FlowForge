@@ -502,8 +502,8 @@ pub fn infer_scope_from_files(staged_files: &[FileChange]) -> Option<String> {
         let prefix = prefix_parts.join("/");
 
         let all_match = paths.iter().all(|p| {
-            p.starts_with(&prefix)
-                && (p.len() == prefix.len() || p.chars().nth(prefix.len()) == Some('/'))
+            p.strip_prefix(&prefix)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         });
 
         if all_match {
@@ -948,5 +948,17 @@ mod tests {
         assert_eq!(suggested(&["docs/specification.md"]), CommitType::Docs);
         // A fix that comes with its test is still a fix.
         assert_eq!(suggested(&["src/a.ts", "src/a.test.ts"]), CommitType::Fix);
+    }
+
+    #[test]
+    fn scope_is_inferred_from_a_non_ascii_directory() {
+        let file = |path: &str| FileChange {
+            path: path.to_string(),
+            status: crate::git::staging::FileStatus::Modified,
+            additions: None,
+            deletions: None,
+        };
+        let files = [file("src/caf\u{e9}/a.ts"), file("src/caf\u{e9}/b.ts")];
+        assert_eq!(infer_scope_from_files(&files).as_deref(), Some("caf\u{e9}"));
     }
 }
