@@ -508,6 +508,10 @@ fn get_unstaged_diff(
     let conflicted = index.conflict_get(Path::new(file_path)).is_ok();
     let new_content = match file_patch(&diff, file_path)? {
         // Nor any for a conflicted file: its markers are only on disk.
+        _ if conflicted && repo.workdir().is_some_and(|dir| dir.join(file_path).is_dir()) => {
+            let commit = repo.find_submodule(file_path).ok().and_then(|sub| sub.workdir_id());
+            commit.map(submodule_text).unwrap_or_default().into_bytes()
+        }
         _ if conflicted => match std::fs::read(repo.workdir().unwrap_or(repo.path()).join(file_path)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             content => content.map_err(|e| {
@@ -928,6 +932,27 @@ mod tests {
             unstaged(&repo, "file"),
             ("text\n".to_string(), "gone".to_string(), false)
         );
+    }
+
+    #[test]
+    fn a_submodule_in_conflict_is_shown_as_the_commit_checked_out_in_it() {
+        let (dir, repo) = init_repo();
+        let head = repo.head().unwrap().peel_to_commit().unwrap().id();
+        let sub = git2::Repository::init(dir.path().join("sub")).unwrap();
+        let sig = repo.signature().unwrap();
+        let tree = sub.find_tree(sub.index().unwrap().write_tree().unwrap()).unwrap();
+        let checked_out = sub.commit(Some("HEAD"), &sig, &sig, "sub", &tree, &[]).unwrap();
+        std::fs::write(dir.path().join(".gitmodules"), "[submodule \"sub\"]\npath = sub\nurl = ./sub\n").unwrap();
+        let mut index = repo.index().unwrap();
+        for stage in 1..=3u16 {
+            let mut entry = crate::git::staging::index_entry("sub", head, 0o160000);
+            entry.flags = stage << 12;
+            index.add(&entry).unwrap();
+        }
+        index.write().unwrap();
+
+        let (_, new, _) = unstaged(&repo, "sub");
+        assert_eq!(new, submodule_text(checked_out));
     }
 
     #[test]
