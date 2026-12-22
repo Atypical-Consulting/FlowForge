@@ -175,6 +175,15 @@ pub async fn extension_install(
         .await
         .map_err(|e| format!("Failed to create extensions directory: {}", e))?;
 
+    // The extension lives in the user's repository, where a nested .git would
+    // make git track it as an embedded repository, without its files.
+    match tokio::fs::remove_dir_all(temp.join(".git")).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("Failed to prepare the extension: {}", e));
+        }
+        _ => {}
+    }
+
     // Try rename (same filesystem) first, fall back to copy
     if tokio::fs::rename(&temp, &target).await.is_err() {
         // Cross-filesystem: copy recursively then delete temp.
@@ -391,5 +400,21 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(copied, ["index.js"]);
+    }
+
+    #[tokio::test]
+    async fn installs_without_the_git_directory() {
+        let (dir, _repo) = extension_repo(
+            r#"{"id":"demo","name":"Demo","version":"1.0.0","apiVersion":"1","main":"index.js"}"#,
+        );
+        let url = dir.path().to_string_lossy().into_owned();
+        let fetched = extension_fetch_manifest(url).await.unwrap();
+        let extensions = tempfile::tempdir().unwrap();
+        let target = extensions.path().to_string_lossy().into_owned();
+        extension_install(fetched.temp_path, target).await.unwrap();
+
+        let installed = extensions.path().join("demo");
+        assert!(installed.join("flowforge.extension.json").exists());
+        assert!(!installed.join(".git").exists());
     }
 }
