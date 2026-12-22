@@ -12,6 +12,33 @@ type SaveStatus = "idle" | "saving" | "saved" | "error";
 const inputClassName =
   "w-full max-w-xs px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded-md text-sm text-ctp-text placeholder-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue focus:border-transparent disabled:opacity-50";
 
+/** Leaves the text alone while typing, and only reports valid values. */
+function MinutesInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (minutes: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      aria-label="Minutes between fetches"
+      min="1"
+      max="60"
+      value={draft ?? value}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const n = Number(e.target.value);
+        if (Number.isInteger(n) && n >= 1 && n <= 60) onChange(n);
+      }}
+      onBlur={() => setDraft(null)}
+      className="w-20 px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded-md text-sm text-ctp-text focus:outline-none focus:ring-2 focus:ring-ctp-blue focus:border-transparent"
+    />
+  );
+}
+
 export function GitSettings() {
   const { settingsData: settings, updateSetting } = useSettingsStore();
   const autoFetchEnabled = settings.git.autoFetchInterval !== null;
@@ -237,20 +264,11 @@ export function GitSettings() {
               </label>
               {autoFetchEnabled && (
                 <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="1"
-                    max="60"
+                  <MinutesInput
                     value={settings.git.autoFetchInterval ?? 5}
-                    onChange={(e) => {
-                      const n = parseInt(e.target.value, 10);
-                      updateSetting(
-                        "git",
-                        "autoFetchInterval",
-                        Number.isNaN(n) ? 5 : Math.min(60, Math.max(1, n)),
-                      );
-                    }}
-                    className="w-20 px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded-md text-sm text-ctp-text focus:outline-none focus:ring-2 focus:ring-ctp-blue focus:border-transparent"
+                    onChange={(n) =>
+                      updateSetting("git", "autoFetchInterval", n)
+                    }
                   />
                   <span className="text-sm text-ctp-subtext0">minutes</span>
                 </div>

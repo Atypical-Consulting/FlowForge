@@ -33,4 +33,16 @@ describe("GitSettings", () => {
       "Jane Doe",
     );
   });
+
+  it("lets the auto-fetch interval be cleared and retyped", () => {
+    render(<GitSettings />);
+    fireEvent.click(screen.getByLabelText("Enable auto-fetch"));
+    const minutes = screen.getByRole("spinbutton");
+    fireEvent.change(minutes, { target: { value: "" } });
+    expect(minutes).toHaveValue(null);
+    fireEvent.change(minutes, { target: { value: "30" } });
+    fireEvent.change(minutes, { target: { value: "300" } });
+    fireEvent.blur(minutes);
+    expect(minutes).toHaveValue(30);
+  });
 });
