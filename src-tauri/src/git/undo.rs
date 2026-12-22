@@ -43,6 +43,10 @@ struct LastOperation {
 /// entry" is only right for commits: after a checkout that entry belongs to
 /// another branch, and resetting to it would throw away the current one.
 fn last_operation(repo: &git2::Repository) -> Result<Option<LastOperation>, GitError> {
+    // The reset would wipe the pending merge, cherry-pick or rebase.
+    if repo.state() != git2::RepositoryState::Clean || repo.index()?.has_conflicts() {
+        return Ok(None);
+    }
     let (Ok(reflog), Ok(head)) = (repo.reflog("HEAD"), repo.head()) else {
         return Ok(None);
     };
@@ -316,5 +320,21 @@ mod tests {
             write_file(&repo, "mine.txt", "one\n");
             assert!(is_clean(&repo));
         }
+    }
+
+    #[test]
+    fn undo_is_not_offered_during_a_merge() {
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "a.txt", "topic\n", "topic");
+        checkout(&repo, "main");
+        commit_file(&repo, "a.txt", "main\n", "main");
+        crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
+
+        assert!(!undo_info(&repo).unwrap().can_undo);
+        undo_in_repo(&repo).unwrap_err();
+        assert_eq!(repo.state(), git2::RepositoryState::Merge);
+        assert!(repo.index().unwrap().has_conflicts());
     }
 }
