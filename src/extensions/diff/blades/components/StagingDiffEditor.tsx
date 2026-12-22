@@ -69,6 +69,7 @@ export function StagingDiffEditor({
   const hunkDecorationRef = useRef<editor.IEditorDecorationsCollection | null>(
     null,
   );
+  const hunkButtonsRef = useRef<HTMLButtonElement[]>([]);
   const announcementRef = useRef<HTMLDivElement>(null);
 
   // Store callbacks in refs so ViewZone DOM nodes always have current values
@@ -124,6 +125,8 @@ export function StagingDiffEditor({
   // Build ViewZone DOM nodes and glyph margin decorations
   const updateViewZonesAndDecorations = useCallback(() => {
     if (!modifiedEditor) return;
+
+    hunkButtonsRef.current = [];
 
     // Clear existing ViewZones
     modifiedEditor.changeViewZones((accessor) => {
@@ -245,6 +248,7 @@ export function StagingDiffEditor({
         // The button first: a narrow view cuts the text, not the action.
         button.style.flexShrink = "0";
         row.append(button, headerSpan);
+        hunkButtonsRef.current.push(button);
 
         const zoneId = accessor.addZone({
           afterLineNumber: Math.max(0, hunk.newStart - 1),
@@ -254,6 +258,11 @@ export function StagingDiffEditor({
         viewZoneIdsRef.current.push(zoneId);
       }
     });
+
+    // Monaco hides its zones from screen readers, and the buttons with them.
+    hunkButtonsRef.current[0]
+      ?.closest("[aria-hidden]")
+      ?.removeAttribute("aria-hidden");
 
     // Update glyph margin decorations for hunk first lines
     const hunkGlyphClassName = staged
