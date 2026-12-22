@@ -141,7 +141,7 @@ export function BranchHealthOverview({ branches }: Props) {
             </div>
 
             {/* Quick actions */}
-            <div className="flex shrink-0 items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            <div className="flex shrink-0 items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
               {!branch.isHead && !branch.isRemote && (
                 <>
                   <button

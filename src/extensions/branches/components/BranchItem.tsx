@@ -130,7 +130,7 @@ export function BranchItem({
               "p-0.5 rounded shrink-0 transition-opacity",
               branch.isPinned
                 ? "text-ctp-blue hover:text-ctp-sapphire opacity-100"
-                : "text-ctp-overlay0 hover:text-ctp-subtext0 opacity-0 group-hover/item:opacity-100",
+                : "text-ctp-overlay0 hover:text-ctp-subtext0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100",
             )}
             title={branch.isPinned ? "Unpin branch" : "Pin branch"}
             aria-label={branch.isPinned ? "Unpin branch" : "Pin branch"}
