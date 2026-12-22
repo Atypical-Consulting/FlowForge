@@ -1,4 +1,4 @@
-import { assign, fromCallback, sendTo, setup } from "xstate";
+import { assign, fromCallback, raise, sendTo, setup } from "xstate";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import { useGitOpsStore } from "@/core/stores/domain/git-ops";
 import { useConflictStore } from "@/extensions/conflict-resolution/store";
@@ -332,14 +332,18 @@ export const mergeMachine = setup({
           target: "idle",
           actions: ["emitMergeAbortDid", "clearState", "refreshRepoStatus"],
         },
+        // Go back to the merge so it can be aborted again, unless the failure
+        // was that somebody else already ended it.
         onError: {
-          target: "error",
-          actions: assign(({ event }) => ({
-            error:
-              event.error instanceof Error
-                ? event.error.message
-                : "Unknown error",
-          })),
+          target: "conflicted",
+          actions: [
+            ({ event }) => {
+              toast.error(
+                `Failed to abort the merge: ${event.error instanceof Error ? event.error.message : "Unknown error"}`,
+              );
+            },
+            raise({ type: "REPOSITORY_CHANGED" }),
+          ],
         },
       },
     },
