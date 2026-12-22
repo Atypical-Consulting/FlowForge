@@ -241,7 +241,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
             initial="hidden"
             animate="show"
             exit="exit"
-            className="absolute top-full left-0 z-40 mt-1 w-full min-w-[320px] max-w-100 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-lg"
+            className="absolute top-full left-0 max-md:left-auto max-md:right-0 z-40 mt-1 w-full min-w-[320px] max-w-100 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-lg"
             onKeyDown={handleKeyDown}
           >
             <SwitcherSearch
