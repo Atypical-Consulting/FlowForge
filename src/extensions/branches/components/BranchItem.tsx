@@ -89,7 +89,7 @@ export function BranchItem({
       className={cn(
         // The row itself is not clickable (actions are the hover buttons and
         // the context menu), so use the default arrow rather than the I-beam.
-        "group/item flex items-center justify-between px-2 py-1 rounded-md cursor-default",
+        "@container group/item flex items-center justify-between px-2 py-1 rounded-md cursor-default",
         branch.isHead
           ? "bg-ctp-blue/20 border border-ctp-blue/50"
           : "hover:bg-ctp-surface0",
@@ -118,7 +118,7 @@ export function BranchItem({
           });
       }}
     >
-      <div className="@container flex items-center gap-1.5 min-w-0 flex-1">
+      <div className="flex items-center gap-1.5 min-w-0 flex-1">
         {onTogglePin && (
           <button
             type="button"
