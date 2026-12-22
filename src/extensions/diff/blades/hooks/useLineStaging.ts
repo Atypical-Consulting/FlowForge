@@ -1,10 +1,11 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { orThrow } from "@/core/lib/orThrow";
 import { toast } from "@/framework/stores/toast";
 import type { DiffHunkDetail } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { changedLineIds, type LineId, selectedRanges } from "../lib/diffUtils";
+import { usePartialStaging } from "./useHunkStaging";
 
 interface UseLineStagingOptions {
   filePath: string;
@@ -17,15 +18,10 @@ export function useLineStaging({
   staged,
   hunks,
 }: UseLineStagingOptions) {
-  const queryClient = useQueryClient();
   const [selectedLines, setSelectedLines] = useState<Set<LineId>>(new Set());
   const lastClickedLine = useRef<LineId | null>(null);
 
-  const invalidateAll = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
-    queryClient.invalidateQueries({ queryKey: ["fileDiff", filePath] });
-    queryClient.invalidateQueries({ queryKey: ["fileDiffHunks", filePath] });
-  }, [queryClient, filePath]);
+  const { invalidateAll, whenIdle, mutationKey } = usePartialStaging(filePath);
 
   const toggleLine = useCallback((line: LineId) => {
     setSelectedLines((prev) => {
@@ -60,6 +56,7 @@ export function useLineStaging({
   useEffect(clearSelection, [hunks]);
 
   const { mutate, isPending: isLineStagingPending } = useMutation({
+    mutationKey,
     mutationFn: async () => {
       const run = staged ? commands.unstageLines : commands.stageLines;
       // Last hunk first: staging one shifts the index of those after it.
@@ -78,8 +75,8 @@ export function useLineStaging({
   });
 
   const stageSelectedLines = useCallback(() => {
-    if (selectedLines.size > 0) mutate();
-  }, [selectedLines, mutate]);
+    if (selectedLines.size > 0) whenIdle(mutate);
+  }, [selectedLines, mutate, whenIdle]);
 
   return {
     selectedLines,

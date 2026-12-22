@@ -8,6 +8,34 @@ import { commands } from "../../../../bindings";
 /** Stable, so that "no hunks yet" is not a change on every render. */
 const NO_HUNKS: DiffHunkDetail[] = [];
 
+const PARTIAL_STAGING = ["partialStaging"];
+
+/**
+ * Hunk indices and line numbers go stale as soon as anything is staged. An
+ * operation therefore lasts until the hunks have been read again, and no other
+ * one may start before that.
+ */
+export function usePartialStaging(filePath: string) {
+  const queryClient = useQueryClient();
+
+  const invalidateAll = useCallback(async () => {
+    queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
+    queryClient.invalidateQueries({ queryKey: ["fileDiff", filePath] });
+    await queryClient.invalidateQueries({
+      queryKey: ["fileDiffHunks", filePath],
+    });
+  }, [queryClient, filePath]);
+
+  const whenIdle = useCallback(
+    (run: () => void) => {
+      if (queryClient.isMutating({ mutationKey: PARTIAL_STAGING }) === 0) run();
+    },
+    [queryClient],
+  );
+
+  return { invalidateAll, whenIdle, mutationKey: PARTIAL_STAGING };
+}
+
 interface UseHunkStagingOptions {
   filePath: string;
   staged: boolean;
@@ -19,8 +47,6 @@ export function useHunkStaging({
   staged,
   enabled = true,
 }: UseHunkStagingOptions) {
-  const queryClient = useQueryClient();
-
   const hunkQuery = useQuery({
     queryKey: ["fileDiffHunks", filePath, staged],
     queryFn: () => commands.getFileDiffHunks(filePath, staged),
@@ -29,13 +55,10 @@ export function useHunkStaging({
     refetchInterval: 2000,
   });
 
-  const invalidateAll = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
-    queryClient.invalidateQueries({ queryKey: ["fileDiff", filePath] });
-    queryClient.invalidateQueries({ queryKey: ["fileDiffHunks", filePath] });
-  }, [queryClient, filePath]);
+  const { invalidateAll, whenIdle, mutationKey } = usePartialStaging(filePath);
 
   const stageHunksMutation = useMutation({
+    mutationKey,
     mutationFn: (hunkIndices: number[]) =>
       orThrow(commands.stageHunks(filePath, hunkIndices)),
     onError: (error) => toast.error(`Could not stage: ${error.message}`),
@@ -43,21 +66,26 @@ export function useHunkStaging({
   });
 
   const unstageHunksMutation = useMutation({
+    mutationKey,
     mutationFn: (hunkIndices: number[]) =>
       orThrow(commands.unstageHunks(filePath, hunkIndices)),
     onError: (error) => toast.error(`Could not unstage: ${error.message}`),
     onSettled: invalidateAll,
   });
 
+  const { mutate: stage } = stageHunksMutation;
+  const { mutate: unstage } = unstageHunksMutation;
+  const stageHunks = useCallback(
+    (indices: number[]) => whenIdle(() => stage(indices)),
+    [whenIdle, stage],
+  );
+  const unstageHunks = useCallback(
+    (indices: number[]) => whenIdle(() => unstage(indices)),
+    [whenIdle, unstage],
+  );
   const toggleHunk = useCallback(
-    (hunkIndex: number) => {
-      if (staged) {
-        unstageHunksMutation.mutate([hunkIndex]);
-      } else {
-        stageHunksMutation.mutate([hunkIndex]);
-      }
-    },
-    [staged, stageHunksMutation, unstageHunksMutation],
+    (hunkIndex: number) => (staged ? unstageHunks : stageHunks)([hunkIndex]),
+    [staged, stageHunks, unstageHunks],
   );
 
   const isOperationPending =
@@ -70,9 +98,8 @@ export function useHunkStaging({
     hunks,
     isLoadingHunks: hunkQuery.isLoading,
     toggleHunk,
-    stageHunks: stageHunksMutation.mutate,
-    unstageHunks: unstageHunksMutation.mutate,
+    stageHunks,
+    unstageHunks,
     isOperationPending,
-    invalidateAll,
   };
 }
