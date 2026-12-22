@@ -391,7 +391,7 @@ pub async fn delete_worktree(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitflow::test_support::{commit_file, create_and_checkout, init_repo, write_file};
+    use crate::gitflow::test_support::{commit_file, init_repo, write_file};
 
     fn options(path: &Path, branch: Option<&str>, create_branch: bool) -> CreateWorktreeOptions {
         CreateWorktreeOptions {

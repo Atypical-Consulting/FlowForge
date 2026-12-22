@@ -165,6 +165,107 @@ pub async fn get_commit_history(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+fn commit_details(repo: &git2::Repository, oid: &str) -> Result<CommitDetails, GitError> {
+    let commit_oid = git2::Oid::from_str(oid)
+        .map_err(|e| GitError::OperationFailed(format!("Invalid OID: {}", e)))?;
+
+    let commit = repo.find_commit(commit_oid)?;
+    let author = commit.author();
+    let committer = commit.committer();
+
+    // Get parent OIDs
+    let parent_oids: Vec<String> = commit.parent_ids().map(|id| id.to_string()).collect();
+
+    // Get files changed by diffing against first parent (or empty tree)
+    let commit_tree = commit.tree()?;
+    let parent_tree = if commit.parent_count() > 0 {
+        Some(commit.parent(0)?.tree()?)
+    } else {
+        None
+    };
+
+    let mut diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&commit_tree), None)?;
+    diff.find_similar(None)?;
+
+    // Use RefCell to allow interior mutability for the closures
+    let files_changed: RefCell<Vec<FileChanged>> = RefCell::new(Vec::new());
+    let stats_map: RefCell<HashMap<String, (i32, i32)>> = RefCell::new(HashMap::new());
+
+    // First pass: collect file list and initialize stats
+    diff.foreach(
+        &mut |delta, _| {
+            let path = delta
+                .new_file()
+                .path()
+                .or_else(|| delta.old_file().path())
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+
+            let status = match delta.status() {
+                git2::Delta::Added => "added",
+                git2::Delta::Deleted => "deleted",
+                git2::Delta::Modified => "modified",
+                git2::Delta::Renamed => "renamed",
+                git2::Delta::Copied => "copied",
+                _ => "modified",
+            };
+
+            files_changed.borrow_mut().push(FileChanged {
+                path: path.clone(),
+                status: status.to_string(),
+                additions: 0,
+                deletions: 0,
+            });
+
+            stats_map.borrow_mut().insert(path, (0, 0));
+            true
+        },
+        None,
+        None,
+        Some(&mut |delta, _hunk, line| {
+            let path = delta
+                .new_file()
+                .path()
+                .or_else(|| delta.old_file().path())
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+
+            if let Some(stats) = stats_map.borrow_mut().get_mut(&path) {
+                match line.origin() {
+                    '+' => stats.0 += 1,
+                    '-' => stats.1 += 1,
+                    _ => {}
+                }
+            }
+            true
+        }),
+    )?;
+
+    // Apply stats to files_changed
+    let stats = stats_map.into_inner();
+    let mut files = files_changed.into_inner();
+    for file in &mut files {
+        if let Some((additions, deletions)) = stats.get(&file.path) {
+            file.additions = *additions;
+            file.deletions = *deletions;
+        }
+    }
+
+    Ok(CommitDetails {
+        oid: commit_oid.to_string(),
+        short_oid: format!("{:.7}", commit_oid),
+        message: commit.message().unwrap_or("").to_string(),
+        author_name: author.name().unwrap_or("Unknown").to_string(),
+        author_email: author.email().unwrap_or("").to_string(),
+        author_timestamp_ms: (author.when().seconds() as f64) * 1000.0,
+        committer_name: committer.name().unwrap_or("Unknown").to_string(),
+        committer_email: committer.email().unwrap_or("").to_string(),
+        committer_timestamp_ms: (committer.when().seconds() as f64) * 1000.0,
+        parent_oids,
+        files_changed: files,
+    })
+}
+
 /// Get full details of a specific commit.
 #[tauri::command]
 pub async fn get_commit_details(
@@ -179,103 +280,7 @@ pub async fn get_commit_details(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let commit_oid = git2::Oid::from_str(&oid)
-            .map_err(|e| GitError::OperationFailed(format!("Invalid OID: {}", e)))?;
-
-        let commit = repo.find_commit(commit_oid)?;
-        let author = commit.author();
-        let committer = commit.committer();
-
-        // Get parent OIDs
-        let parent_oids: Vec<String> = commit.parent_ids().map(|id| id.to_string()).collect();
-
-        // Get files changed by diffing against first parent (or empty tree)
-        let commit_tree = commit.tree()?;
-        let parent_tree = if commit.parent_count() > 0 {
-            Some(commit.parent(0)?.tree()?)
-        } else {
-            None
-        };
-
-        let diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&commit_tree), None)?;
-
-        // Use RefCell to allow interior mutability for the closures
-        let files_changed: RefCell<Vec<FileChanged>> = RefCell::new(Vec::new());
-        let stats_map: RefCell<HashMap<String, (i32, i32)>> = RefCell::new(HashMap::new());
-
-        // First pass: collect file list and initialize stats
-        diff.foreach(
-            &mut |delta, _| {
-                let path = delta
-                    .new_file()
-                    .path()
-                    .or_else(|| delta.old_file().path())
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_default();
-
-                let status = match delta.status() {
-                    git2::Delta::Added => "added",
-                    git2::Delta::Deleted => "deleted",
-                    git2::Delta::Modified => "modified",
-                    git2::Delta::Renamed => "renamed",
-                    git2::Delta::Copied => "copied",
-                    _ => "modified",
-                };
-
-                files_changed.borrow_mut().push(FileChanged {
-                    path: path.clone(),
-                    status: status.to_string(),
-                    additions: 0,
-                    deletions: 0,
-                });
-
-                stats_map.borrow_mut().insert(path, (0, 0));
-                true
-            },
-            None,
-            None,
-            Some(&mut |delta, _hunk, line| {
-                let path = delta
-                    .new_file()
-                    .path()
-                    .or_else(|| delta.old_file().path())
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_default();
-
-                if let Some(stats) = stats_map.borrow_mut().get_mut(&path) {
-                    match line.origin() {
-                        '+' => stats.0 += 1,
-                        '-' => stats.1 += 1,
-                        _ => {}
-                    }
-                }
-                true
-            }),
-        )?;
-
-        // Apply stats to files_changed
-        let stats = stats_map.into_inner();
-        let mut files = files_changed.into_inner();
-        for file in &mut files {
-            if let Some((additions, deletions)) = stats.get(&file.path) {
-                file.additions = *additions;
-                file.deletions = *deletions;
-            }
-        }
-
-        Ok(CommitDetails {
-            oid: commit_oid.to_string(),
-            short_oid: format!("{:.7}", commit_oid),
-            message: commit.message().unwrap_or("").to_string(),
-            author_name: author.name().unwrap_or("Unknown").to_string(),
-            author_email: author.email().unwrap_or("").to_string(),
-            author_timestamp_ms: (author.when().seconds() as f64) * 1000.0,
-            committer_name: committer.name().unwrap_or("Unknown").to_string(),
-            committer_email: committer.email().unwrap_or("").to_string(),
-            committer_timestamp_ms: (committer.when().seconds() as f64) * 1000.0,
-            parent_oids,
-            files_changed: files,
-        })
+        commit_details(&repo, &oid)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -305,6 +310,7 @@ pub async fn search_commits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gitflow::test_support::{commit_file, init_repo};
 
     const T0: i64 = 1_700_000_000;
 
@@ -448,5 +454,26 @@ mod tests {
 
         let limited = find_commits_by_message(&repo, "c", 2).unwrap();
         assert_eq!(subjects(&limited), &expected_matches[..2]);
+    }
+
+    #[test]
+    fn details_show_a_moved_file_as_a_rename() {
+        let (_dir, repo) = init_repo();
+        let old = commit_file(&repo, "old.txt", "1\n2\n3\n4\n5\n", "add");
+        let mut index = repo.index().unwrap();
+        let mut entry = index.get_path(std::path::Path::new("old.txt"), 0).unwrap();
+        index.remove_path(std::path::Path::new("old.txt")).unwrap();
+        entry.path = b"new.txt".to_vec();
+        index.add(&entry).unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+        let parent = repo.find_commit(old).unwrap();
+        let oid = repo.commit(Some("HEAD"), &sig, &sig, "move", &tree, &[&parent]).unwrap();
+
+        let files = commit_details(&repo, &oid.to_string()).unwrap().files_changed;
+
+        assert_eq!(files.len(), 1);
+        assert_eq!((files[0].path.as_str(), files[0].status.as_str()), ("new.txt", "renamed"));
+        assert_eq!((files[0].additions, files[0].deletions), (0, 0));
     }
 }
