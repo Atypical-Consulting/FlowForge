@@ -157,6 +157,7 @@ fn get_type_title(commit_type: &str) -> &'static str {
         "chore" => "Chores",
         "ci" => "Continuous Integration",
         "build" => "Build System",
+        "revert" => "Reverts",
         _ => "Other Changes",
     }
 }
@@ -179,12 +180,23 @@ fn get_type_emoji(commit_type: &str) -> &'static str {
     }
 }
 
+/// Group a commit belongs to. Types are case-insensitive, and all the types
+/// without a section of their own share "Other Changes".
+fn changelog_type(commit_type: &str) -> String {
+    let lower = commit_type.to_lowercase();
+    if lower == "revert" || TYPE_ORDER.contains(&lower.as_str()) {
+        lower
+    } else {
+        "other".to_string()
+    }
+}
+
 /// Get the sort order for a commit type (lower = higher priority).
 fn get_type_order(commit_type: &str) -> usize {
     TYPE_ORDER
         .iter()
         .position(|&t| t == commit_type)
-        .unwrap_or(TYPE_ORDER.len())
+        .unwrap_or(TYPE_ORDER.len() + usize::from(commit_type != "revert"))
 }
 
 /// Internal struct to hold parsed commit info with type.
@@ -279,7 +291,7 @@ fn get_commits_in_range(
                     author: decode(author.name_bytes()),
                     date: commit_day(author.when()),
                 },
-                commit_type: conv.type_().to_string(),
+                commit_type: changelog_type(conv.type_().as_str()),
             };
             commits.push(parsed);
         }
@@ -698,5 +710,20 @@ mod tests {
 
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].commit.description, "wrapped subject");
+    }
+
+    #[test]
+    fn unknown_and_capitalised_types_get_one_section_each() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        for msg in ["feat: a", "Feat: b", "deps: c", "wip: d", "revert: e"] {
+            let parent = repo.head().ok().and_then(|h| h.target());
+            commit_to(&repo, msg, parent.as_slice(), Some("HEAD"));
+        }
+
+        let groups = generate_changelog(&repo, ChangelogOptions::default()).unwrap().groups;
+
+        let titles: Vec<_> = groups.iter().map(|g| (g.title.as_str(), g.commits.len())).collect();
+        assert_eq!(titles, [("Features", 2), ("Reverts", 1), ("Other Changes", 2)]);
     }
 }
