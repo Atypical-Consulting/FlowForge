@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
+import { chunksOf, LazyRows } from "../../../core/blades/_shared/LazyRows";
 import { useBranchScopes } from "../../../core/hooks/useBranchScopes";
 import { useBulkSelect } from "../../../core/hooks/useBulkSelect";
 import { useMergeWorkflow } from "../../../core/hooks/useMergeWorkflow";
@@ -25,6 +26,9 @@ import { BulkDeleteDialog } from "./BulkDeleteDialog";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { CreateBranchDialog } from "./CreateBranchDialog";
 import { MergeDialog } from "./MergeDialog";
+
+/** A row and the gap before the next one. */
+const ROW_HEIGHT = 32;
 
 interface BranchListProps {
   showCreateDialog: boolean;
@@ -307,38 +311,47 @@ export function BranchList({
           </CollapsibleSection>
         )}
 
-        {branches.map((branch) => (
-          <div key={branch.name} className="flex items-center gap-1">
-            {bulkSelect.selectionMode && protectedBranches.has(branch.name) && (
-              <span title="Protected branch" className="shrink-0 ml-1">
-                <Shield className="w-3.5 h-3.5 text-ctp-blue" />
-              </span>
-            )}
-            {bulkSelect.selectionMode && deletableNames.has(branch.name) && (
-              <input
-                type="checkbox"
-                checked={bulkSelect.isSelected(branch.name)}
-                onChange={(e) => {
-                  const shiftKey =
-                    e.nativeEvent instanceof MouseEvent
-                      ? (e.nativeEvent as MouseEvent).shiftKey
-                      : false;
-                  bulkSelect.toggleSelect(branch.name, shiftKey);
-                }}
-                className="accent-ctp-blue shrink-0 ml-1"
-                aria-label={`Select ${branch.name}`}
-              />
-            )}
-            <div className="flex-1 min-w-0">
-              <BranchItem
-                branch={branch}
-                onCheckout={() => handleCheckout(branch)}
-                onDelete={() => handleDelete(branch.name)}
-                onMerge={() => handleMerge(branch.name)}
-                onTogglePin={() => handleTogglePin(branch.name)}
-              />
-            </div>
-          </div>
+        {chunksOf(branches).map((chunk, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the list
+          <LazyRows key={i} height={chunk.length * ROW_HEIGHT}>
+            {() =>
+              chunk.map((branch) => (
+                <div key={branch.name} className="flex items-center gap-1">
+                  {bulkSelect.selectionMode &&
+                    protectedBranches.has(branch.name) && (
+                      <span title="Protected branch" className="shrink-0 ml-1">
+                        <Shield className="w-3.5 h-3.5 text-ctp-blue" />
+                      </span>
+                    )}
+                  {bulkSelect.selectionMode &&
+                    deletableNames.has(branch.name) && (
+                      <input
+                        type="checkbox"
+                        checked={bulkSelect.isSelected(branch.name)}
+                        onChange={(e) => {
+                          const shiftKey =
+                            e.nativeEvent instanceof MouseEvent
+                              ? (e.nativeEvent as MouseEvent).shiftKey
+                              : false;
+                          bulkSelect.toggleSelect(branch.name, shiftKey);
+                        }}
+                        className="accent-ctp-blue shrink-0 ml-1"
+                        aria-label={`Select ${branch.name}`}
+                      />
+                    )}
+                  <div className="flex-1 min-w-0">
+                    <BranchItem
+                      branch={branch}
+                      onCheckout={() => handleCheckout(branch)}
+                      onDelete={() => handleDelete(branch.name)}
+                      onMerge={() => handleMerge(branch.name)}
+                      onTogglePin={() => handleTogglePin(branch.name)}
+                    />
+                  </div>
+                </div>
+              ))
+            }
+          </LazyRows>
         ))}
       </div>
 

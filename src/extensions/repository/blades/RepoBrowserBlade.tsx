@@ -8,12 +8,19 @@ import { commands } from "../../../bindings";
 import { BladeContentEmpty } from "../../../core/blades/_shared/BladeContentEmpty";
 import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
 import { BladeContentLoading } from "../../../core/blades/_shared/BladeContentLoading";
+import {
+  chunksOf,
+  LazyRows,
+  ROWS_PER_CHUNK,
+} from "../../../core/blades/_shared/LazyRows";
 import { FileTypeIcon } from "../../../core/components/icons/FileTypeIcon";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { bladeTypeForFile } from "../../../core/lib/fileDispatch";
 import { orThrow } from "../../../core/lib/orThrow";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import { formatBytes } from "../lib/formatBytes";
+
+const ROW_HEIGHT = 32;
 
 interface RepoBrowserBladeProps {
   path?: string;
@@ -147,19 +154,37 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
           onKeyDown={handleKeyDown}
           tabIndex={0}
         >
-          {entries.map((entry, index) => (
-            <FileRow
-              key={entry.path}
-              entry={entry}
-              isFocused={index === focusedIndex}
-              isOpen={entry.path === openPath?.filePath}
-              onClick={() => openFile(entry)}
-              onFocus={() => setFocusedIndex(index)}
-              ref={(el) => {
-                itemRefs.current[index] = el;
-              }}
-            />
-          ))}
+          {chunksOf(entries).map((chunk, i) => {
+            const start = i * ROWS_PER_CHUNK;
+            return (
+              <LazyRows
+                key={start}
+                height={chunk.length * ROW_HEIGHT}
+                isNeeded={
+                  focusedIndex >= start && focusedIndex < start + ROWS_PER_CHUNK
+                }
+              >
+                {() =>
+                  chunk.map((entry, j) => {
+                    const index = start + j;
+                    return (
+                      <FileRow
+                        key={entry.path}
+                        entry={entry}
+                        isFocused={index === focusedIndex}
+                        isOpen={entry.path === openPath?.filePath}
+                        onClick={() => openFile(entry)}
+                        onFocus={() => setFocusedIndex(index)}
+                        ref={(el) => {
+                          itemRefs.current[index] = el;
+                        }}
+                      />
+                    );
+                  })
+                }
+              </LazyRows>
+            );
+          })}
         </div>
       )}
     </div>
