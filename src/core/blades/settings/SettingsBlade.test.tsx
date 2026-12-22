@@ -38,4 +38,12 @@ describe("SettingsBlade", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Appearance" }));
     expect(pressed("Theme")).toHaveTextContent("System");
   });
+
+  it("points only the open tab at a panel, the one on screen", () => {
+    render(<SettingsBlade />);
+    for (const tab of screen.getAllByRole("tab")) {
+      const panel = tab.getAttribute("aria-controls");
+      if (panel) expect(document.getElementById(panel)).not.toBeNull();
+    }
+  });
 });

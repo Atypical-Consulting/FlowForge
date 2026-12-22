@@ -95,6 +95,7 @@ export function ResizablePanel({
 export function ResizeHandle({ className }: { className?: string }) {
   return (
     <Separator
+      aria-label="Resize panels"
       className={cn(
         "w-1 bg-ctp-surface0 transition-colors cursor-col-resize",
         "data-[separator='hover']:bg-ctp-blue data-[separator='active']:bg-ctp-blue",
