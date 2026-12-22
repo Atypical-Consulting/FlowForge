@@ -244,6 +244,11 @@ pub fn init_gitflow_in_repo(
     // Validate all branch names and prefixes
     validate_branch_name(&config.main_branch)?;
     validate_branch_name(&config.develop_branch)?;
+    if config.main_branch == config.develop_branch {
+        return Err(GitflowError::InvalidBranchName(
+            "Main and develop must be two different branches".to_string(),
+        ));
+    }
     validate_prefix(&config.feature_prefix, "Feature")?;
     validate_prefix(&config.release_prefix, "Release")?;
     validate_prefix(&config.hotfix_prefix, "Hotfix")?;

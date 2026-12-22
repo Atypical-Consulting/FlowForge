@@ -214,3 +214,14 @@ test.describe("gitflow commands", () => {
     }
   });
 });
+
+test.describe("gitflow init", () => {
+  test("refuses the same branch as main and develop", async ({ app, repo }) => {
+    await call(app, "open_repository", { path: repo.path });
+    const reply = await call(app, "init_gitflow", {
+      config: { ...CONFIG, developBranch: "main" },
+      pushDevelop: false,
+    });
+    expect(reply.err).toBeDefined();
+  });
+});
