@@ -43,6 +43,11 @@ export interface ToolbarSettings {
   hiddenActions: string[];
 }
 
+export interface AppearanceSettings {
+  /** Ask gravatar.com for the picture of each author */
+  authorPictures: boolean;
+}
+
 export interface WindowSettings {
   /**
    * Client-side title bar policy. `auto` defers to the Rust runtime detection
@@ -65,6 +70,7 @@ export interface Settings {
   git: GitSettings;
   integrations: IntegrationsSettings;
   toolbar: ToolbarSettings;
+  appearance: AppearanceSettings;
   window: WindowSettings;
   history: HistorySettings;
 }
@@ -83,6 +89,9 @@ const defaultSettings: Settings = {
   },
   toolbar: {
     hiddenActions: [],
+  },
+  appearance: {
+    authorPictures: true,
   },
   window: {
     decorations: "auto",
@@ -111,6 +120,7 @@ function mergeSettings(saved: Partial<Settings>): Settings {
       defaultSettings.integrations,
     ),
     toolbar: { hiddenActions: listOf(saved.toolbar?.hiddenActions, isString) },
+    appearance: withDefaults(saved.appearance, defaultSettings.appearance),
     window,
     history: {
       scope: saved.history?.scope === "head" ? "head" : "all",

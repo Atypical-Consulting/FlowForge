@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { usePreferencesStore } from "../../../core/stores/domain/preferences";
 import { cachedGravatarUrl, getGravatarUrl } from "../lib/gravatar";
 
 interface GravatarAvatarProps {
@@ -22,9 +23,13 @@ export function GravatarAvatar({
   size = "sm",
   className = "",
 }: GravatarAvatarProps) {
-  const [url, setUrl] = useState(() =>
+  const isAllowed = usePreferencesStore(
+    (s) => s.settingsData.appearance.authorPictures,
+  );
+  const [address, setUrl] = useState(() =>
     cachedGravatarUrl(email, SIZE_PX[size] * 2),
   );
+  const url = isAllowed ? address : null;
   // With its address: another author may take the place of this one.
   const [loaded, setLoaded] = useState<{ url: string; isShown: boolean }>();
   const isLoaded = loaded?.url === url;

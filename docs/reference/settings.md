@@ -50,6 +50,7 @@ Each section supports adding custom items, deleting items, and resetting to defa
 | --- | --- | --- |
 | Theme | **Light** (Catppuccin Latte), **Dark** (Catppuccin Mocha), or **System** to follow your operating system. | System |
 | Window title bar | Whether FlowForge shows its own title bar. **Auto** hides it on Linux tiling compositors. | Auto |
+| Pictures of the authors | The pictures in the history and the insights come from [gravatar.com](https://gravatar.com), which gets a hash of the email address of each author shown. Turned off, FlowForge shows initials and sends nothing. | On |
 
 ## Toolbar
 
