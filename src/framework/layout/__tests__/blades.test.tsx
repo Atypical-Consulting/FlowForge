@@ -41,3 +41,10 @@ it("leaves the error of a workflow behind when switching to another", () => {
   rerender(<BladeRenderer blade={blade("sound")} goBack={() => {}} />);
   expect(screen.getByText("all good")).toBeInTheDocument();
 });
+
+it("offers a way out of a page whose extension is disabled", () => {
+  const goBack = vi.fn();
+  render(<BladeRenderer blade={blade("gone", "id-1")} goBack={goBack} />);
+  fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+  expect(goBack).toHaveBeenCalledOnce();
+});
