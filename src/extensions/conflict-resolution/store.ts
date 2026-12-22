@@ -229,13 +229,24 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       });
     }
 
+    let blocked: string | undefined;
+    if (/[\0\uFFFD]/.test(oursContent + theirsContent)) {
+      // Blobs are decoded lossily: writing them back would destroy the file.
+      blocked = `This is not a text file (or not UTF-8). Pick a version in a terminal with "git checkout --ours" or "--theirs", then "git add" it.`;
+    } else if (data.ours === null && data.theirs === null) {
+      blocked = `Both branches removed or renamed this file. Run "git rm" on it in a terminal.`;
+    }
+
     const file: ConflictFile = {
       path,
       loaded: true,
-      // Blobs are decoded lossily: writing such text back would destroy the file.
-      blocked: /[\0\uFFFD]/.test(oursContent + theirsContent)
-        ? `This is not a text file (or not UTF-8). Pick a version in a terminal with "git checkout --ours" or "--theirs", then "git add" it.`
-        : undefined,
+      blocked,
+      deletedBy:
+        data.ours === null
+          ? "ours"
+          : data.theirs === null
+            ? "theirs"
+            : undefined,
       status: deriveStatus(hunks),
       hunks,
       oursFullContent: oursContent,
@@ -265,6 +276,14 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
     const hunkIndex = file.hunks.findIndex((h) => h.id === hunkId);
     if (hunkIndex === -1) return;
+    if (choice === file.deletedBy) {
+      // The backend can only write a file, which would leave an empty one.
+      const branch = choice === "ours" ? file.oursName : file.theirsName;
+      toast.error(
+        `${branch} deleted this file. To accept the deletion, run "git rm ${filePath}" in a terminal.`,
+      );
+      return;
+    }
 
     // Push undo entry
     const undoEntry: UndoEntry = {

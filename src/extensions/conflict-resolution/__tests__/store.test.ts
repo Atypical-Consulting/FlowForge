@@ -302,4 +302,35 @@ describe("conflict store", () => {
     expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
     expect(file?.blocked).toMatch(/not a text file/);
   });
+
+  it("does not turn an accepted deletion into an empty file", async () => {
+    mockCommands.getConflictContent.mockResolvedValue(
+      ok({ ...README_CONFLICT, theirs: null }),
+    );
+    const store = useConflictStore.getState();
+    await store.openConflictFile("README.md");
+
+    store.resolveHunk("README.md", "hunk-0", "theirs");
+    expect(mockToast.error).toHaveBeenCalledWith(
+      expect.stringContaining("git rm"),
+    );
+    expect(store.isFileFullyResolved("README.md")).toBe(false);
+
+    store.resolveHunk("README.md", "hunk-0", "ours");
+    await store.markFileResolved("README.md");
+    expect(mockCommands.resolveConflictFile).toHaveBeenCalledWith(
+      "README.md",
+      README_CONFLICT.ours,
+    );
+  });
+
+  it("does not write an empty file when both sides removed it", async () => {
+    mockCommands.getConflictContent.mockResolvedValue(
+      ok({ ...README_CONFLICT, ours: null, theirs: null }),
+    );
+    const store = useConflictStore.getState();
+    await store.openConflictFile("README.md");
+    expect(await store.markFileResolved("README.md")).toBe(false);
+    expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
+  });
 });

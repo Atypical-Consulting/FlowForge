@@ -30,6 +30,8 @@ export interface ConflictFile {
   loaded: boolean;
   /** Why this file cannot be resolved in the app, when that is the case. */
   blocked?: string;
+  /** The side that deleted the file, in a modify/delete conflict. */
+  deletedBy?: "ours" | "theirs";
   status: FileResolutionStatus;
   hunks: ConflictHunk[];
   oursFullContent: string;
