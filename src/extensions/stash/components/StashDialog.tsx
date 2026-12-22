@@ -15,13 +15,10 @@ interface StashDialogProps {
 }
 
 export function StashDialog({ onClose }: StashDialogProps) {
-  const {
-    saveStash,
-    stashIsLoading: isLoading,
-    stashError: error,
-    clearStashError,
-  } = useStashStore();
+  const { saveStash, stashError: error, clearStashError } = useStashStore();
   const [message, setMessage] = useState("");
+  // Not the flag of the store: it is also up while the list is refreshed
+  const [isLoading, setIsLoading] = useState(false);
   const [includeUntracked, setIncludeUntracked] = useState(false);
 
   // Do not show an error left by an earlier apply, pop or drop.
@@ -31,7 +28,10 @@ export function StashDialog({ onClose }: StashDialogProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
+    setIsLoading(true);
     const success = await saveStash(message || null, includeUntracked);
+    setIsLoading(false);
     if (success) onClose();
   };
 
