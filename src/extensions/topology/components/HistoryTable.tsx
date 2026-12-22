@@ -367,6 +367,8 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
     return row ? Number(row.dataset.index) : -1;
   };
 
+  const pressed = useRef<{ oid?: string; y: number }>({ y: 0 });
+
   const [dialog, setDialog] = useState<{
     kind: "branch" | "tag";
     target: CommitSummary;
@@ -522,7 +524,8 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
             1 + lead + (isFiltered ? commits.length : (heads?.total ?? 0))
           }
           aria-activedescendant={
-            selectedIndex < 0
+            // Scrolled out of view, the row is not there to point at
+            selectedIndex < start || selectedIndex >= end
               ? undefined
               : selectedIndex < lead
                 ? UNCOMMITTED
@@ -552,8 +555,17 @@ export function HistoryTable({ showGraph = true }: { showGraph?: boolean }) {
               panRef.current.scrollLeft += e.deltaX;
           }}
           onKeyDown={onKeyDown}
+          onMouseDown={(e) => {
+            const at = rowAt(e.target) - lead;
+            pressed.current = { oid: commits[at]?.oid, y: e.clientY };
+          }}
           onClick={(e) => {
-            const index = rowAt(e.target);
+            let index = rowAt(e.target);
+            // A new commit may push the rows down before the button is
+            // released, and the click then lands on what holds the rows.
+            const { oid, y } = pressed.current;
+            if (index < 0 && oid && Math.abs(e.clientY - y) < 5)
+              index = commits.findIndex((c) => c.oid === oid) + lead;
             if (index < 0) return;
             select(index);
             open(index);
