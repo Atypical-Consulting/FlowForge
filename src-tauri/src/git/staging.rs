@@ -161,7 +161,7 @@ fn text_patch<'d>(
 ///
 /// The timestamps are zero on purpose: with the working file's own stat data,
 /// git would report the file as unmodified without comparing its content.
-fn index_entry(path: &str, id: git2::Oid, mode: u32) -> git2::IndexEntry {
+pub(crate) fn index_entry(path: &str, id: git2::Oid, mode: u32) -> git2::IndexEntry {
     git2::IndexEntry {
         ctime: git2::IndexTime::new(0, 0),
         mtime: git2::IndexTime::new(0, 0),

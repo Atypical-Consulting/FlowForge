@@ -5,6 +5,7 @@ use tauri::State;
 
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
+use crate::git::staging::index_entry;
 
 /// Content from all three sides of a merge conflict.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -129,28 +130,42 @@ pub async fn get_conflict_content(
 fn resolve_in_repo(repo: &git2::Repository, path: &str, content: &str) -> Result<(), GitError> {
     // The index is what tells whether there is a conflict, whichever command
     // caused it: merge, any kind of rebase, cherry-pick, revert, stash pop...
-    let index = repo.index()?;
-    index
+    let mut index = repo.index()?;
+    let conflict = index
         .conflict_get(Path::new(path))
         .map_err(|_| GitError::FileNotConflicted(path.to_string()))?;
-    drop(index);
 
-    // Write resolved content to the working directory file
-    let file_path = repo.workdir().unwrap_or(repo.path()).join(path);
-    if let Some(parent) = file_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            GitError::OperationFailed(format!("Failed to create directories: {}", e))
-        })?;
+    // The editor got a lossy UTF-8 view of each side. When one was picked as it
+    // is, stage that side's own blob rather than the text shown on screen.
+    let mut picked = None;
+    let mut mode = None;
+    let mut is_text = true;
+    for side in [&conflict.our, &conflict.their].into_iter().flatten() {
+        let blob = repo.find_blob(side.id)?;
+        is_text &= std::str::from_utf8(blob.content()).is_ok();
+        if picked.is_none() && String::from_utf8_lossy(blob.content()) == content {
+            picked = Some(side);
+        }
+        mode = mode.or(Some(side.mode));
     }
-    std::fs::write(&file_path, content).map_err(|e| {
-        GitError::OperationFailed(format!("Failed to write resolved file: {}", e))
-    })?;
+    if picked.is_none() && !is_text {
+        return Err(GitError::OperationFailed(format!(
+            "{path} is not UTF-8 text: pick one of the two versions as it is"
+        )));
+    }
+    index.remove_path(Path::new(path))?; // the conflict entries
+    if let Some(side) = picked {
+        index.add(&index_entry(path, side.id, side.mode))?;
+    } else {
+        let entry = index_entry(path, git2::Oid::ZERO_SHA1, mode.unwrap_or(0o100644));
+        index.add_frombuffer(&entry, content.as_bytes())?;
+    }
 
-    // Stage the file — this clears the conflict entry from the index
-    let mut index = repo.index()?;
-    index.add_path(Path::new(path))?;
+    // Let git write the file: it handles links, the exec bit and line endings.
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force().disable_pathspec_match(true).path(path);
+    repo.checkout_index(Some(&mut index), Some(&mut checkout))?;
     index.write()?;
-
     Ok(())
 }
 
@@ -173,7 +188,7 @@ pub async fn resolve_conflict_file(
 mod tests {
     use super::*;
     use crate::gitflow::test_support::{
-        commit_file, init_repo, read_file, write_file,
+        checkout, commit_file, create_and_checkout, init_repo, read_file, write_file,
     };
 
     #[test]
@@ -192,5 +207,79 @@ mod tests {
         assert_eq!(read_file(&repo, "a.txt"), "resolved\n");
         let err = resolve_in_repo(&repo, "a.txt", "again\n").unwrap_err();
         assert!(matches!(err, GitError::FileNotConflicted(_)), "got {err:?}");
+    }
+
+    /// `main` and `topic` both changed every file of `files`:
+    /// `(name, ours, theirs)`, with `None` for a deletion.
+    #[cfg(unix)]
+    fn conflicting(
+        files: &[(&str, Option<&[u8]>, Option<&[u8]>)],
+        link: bool,
+    ) -> (tempfile::TempDir, git2::Repository) {
+        let (dir, repo) = init_repo();
+        let commit = |side: usize| {
+            let mut index = repo.index().unwrap();
+            for (name, ours, theirs) in files {
+                let file = dir.path().join(name);
+                let _ = std::fs::remove_file(&file);
+                match [Some(&b"base\n"[..]), *ours, *theirs][side] {
+                    None => index.remove_path(Path::new(name)).unwrap(),
+                    Some(content) if link => {
+                        let target = std::str::from_utf8(content).unwrap().trim();
+                        std::os::unix::fs::symlink(target, &file).unwrap();
+                        index.add_path(Path::new(name)).unwrap();
+                    }
+                    Some(content) => {
+                        std::fs::write(&file, content).unwrap();
+                        index.add_path(Path::new(name)).unwrap();
+                    }
+                }
+            }
+            index.write().unwrap();
+            commit_file(&repo, &format!("side{side}"), "x", "side");
+        };
+        commit(0);
+        create_and_checkout(&repo, "topic");
+        commit(2);
+        checkout(&repo, "main");
+        commit(1);
+        crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
+        (dir, repo)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn picking_a_side_of_a_binary_conflict_keeps_its_bytes() {
+        let ours = Some(&b"\0\x01\xffours"[..]);
+        let theirs = Some(&b"\0\x02\xfetheirs"[..]);
+        let (dir, repo) = conflicting(&[("a.bin", ours, theirs), ("b.bin", ours, theirs)], false);
+        std::fs::write(dir.path().join("b.bin"), "in progress").unwrap();
+        let shown = String::from_utf8_lossy(theirs.unwrap()).to_string();
+
+        resolve_in_repo(&repo, "a.bin", &format!("{shown} edited")).unwrap_err();
+        resolve_in_repo(&repo, "a.bin", &shown).unwrap();
+
+        assert_eq!(std::fs::read(dir.path().join("a.bin")).unwrap(), theirs.unwrap());
+        let index = repo.index().unwrap();
+        let staged = index.get_path(Path::new("a.bin"), 0).unwrap();
+        assert_eq!(repo.find_blob(staged.id).unwrap().content(), theirs.unwrap());
+        // The other conflict is left alone.
+        assert_eq!(read_file(&repo, "b.bin"), "in progress");
+        assert!(index.conflict_get(Path::new("a.bin")).is_err());
+        assert!(index.conflict_get(Path::new("b.bin")).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolving_a_symlink_conflict_changes_the_link_not_its_target() {
+        let (dir, repo) = conflicting(&[("link", Some(b"ours"), Some(b"theirs"))], true);
+        std::fs::write(dir.path().join("ours"), "a real file").unwrap();
+
+        resolve_in_repo(&repo, "link", "theirs").unwrap();
+        assert_eq!(
+            std::fs::read_link(dir.path().join("link")).unwrap(),
+            Path::new("theirs")
+        );
+        assert_eq!(read_file(&repo, "ours"), "a real file");
     }
 }
