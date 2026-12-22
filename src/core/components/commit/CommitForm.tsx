@@ -50,7 +50,7 @@ export function stripCommentLines(text: string): string {
 }
 
 /** Unfinished messages by repository, for when the user comes back to one. */
-const drafts = new Map<string, string>();
+export const drafts = new Map<string, string>();
 
 export function CommitForm() {
   const [useConventional, setUseConventional] = useState(false);

@@ -68,7 +68,7 @@ vi.mock(
 import type { RepoStatus } from "../../../../bindings";
 import { useGitOpsStore } from "../../../stores/domain/git-ops";
 import { createRepoStatus } from "../../../test-utils/mocks/tauri-commands";
-import { CommitForm } from "../CommitForm";
+import { CommitForm, drafts } from "../CommitForm";
 
 /**
  * RepoStatus for a repository with a merge in progress. Cast because the
@@ -112,6 +112,7 @@ describe("CommitForm graceful degradation", () => {
   let queryClient: QueryClient;
 
   beforeEach(() => {
+    drafts.clear();
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });

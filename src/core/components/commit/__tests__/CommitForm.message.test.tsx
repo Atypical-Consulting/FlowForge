@@ -34,7 +34,7 @@ import {
   createBranchInfo,
   createRepoStatus,
 } from "../../../test-utils/mocks/tauri-commands";
-import { CommitForm } from "../CommitForm";
+import { CommitForm, drafts } from "../CommitForm";
 
 const box = () => screen.getByPlaceholderText("Commit message...");
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
@@ -51,6 +51,7 @@ const renderForm = () =>
 /** What the user typed is only ever cleared by the commit that used it. */
 describe("CommitForm message", () => {
   beforeEach(() => {
+    drafts.clear();
     vi.clearAllMocks();
     mocks.getStagingStatus.mockResolvedValue({
       status: "ok",
@@ -62,7 +63,6 @@ describe("CommitForm message", () => {
     });
     useGitOpsStore.setState({ repoStatus: createRepoStatus() });
     renderForm();
-    type("");
   });
 
   it("keeps text typed while the commit was still running", async () => {
@@ -174,7 +174,5 @@ describe("CommitForm message", () => {
     expect(box()).toHaveValue("half-written");
     visit("/b"); // the amend text is not a draft
     expect(box()).toHaveValue("");
-    visit("/a");
-    type("");
   });
 });
