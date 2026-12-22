@@ -5,6 +5,7 @@ import { fadeInUp } from "@/framework/theme/animations";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
 import { getErrorMessage } from "../../../core/lib/errors";
+import { pathBaseName } from "../../../core/lib/utils";
 
 interface GitInitFallbackBannerProps {
   path: string;
@@ -17,7 +18,7 @@ export function GitInitFallbackBanner({
   onDismiss,
   onComplete,
 }: GitInitFallbackBannerProps) {
-  const folderName = path.split("/").pop() || path.split("\\").pop() || path;
+  const folderName = pathBaseName(path);
 
   const [isInitializing, setIsInitializing] = useState(false);
   const [error, setError] = useState<string | null>(null);

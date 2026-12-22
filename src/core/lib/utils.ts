@@ -27,3 +27,8 @@ export function debounce<T extends (...args: any[]) => any>(
 
   return debounced as T & { cancel: () => void };
 }
+
+/** Last segment of a file system path, whichever separator it uses */
+export function pathBaseName(path: string): string {
+  return path.split(/[/\\]/).filter(Boolean).pop() || path;
+}
