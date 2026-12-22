@@ -121,8 +121,10 @@ export function SidebarSection({
         onClick={handleSummaryClick}
         className="p-3 cursor-pointer hover:bg-ctp-surface0/50 flex items-center gap-2 select-none sticky top-0 z-10 bg-ctp-base/70 backdrop-blur-lg border-b border-ctp-surface0/50"
       >
-        <Icon className="w-4 h-4" />
-        <span className="font-semibold text-sm flex-1">{title}</span>
+        <Icon className="w-4 h-4 shrink-0" />
+        <span className="font-semibold text-sm flex-1 min-w-0 truncate">
+          {title}
+        </span>
         {showBadge && (
           <span
             data-testid="sidebar-section-count"

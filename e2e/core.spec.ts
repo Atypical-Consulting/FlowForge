@@ -222,3 +222,42 @@ test("the welcome page can be scrolled in a low window", async ({
     ratio: 1,
   });
 });
+
+test("nothing to click is cut off in a small window", async ({
+  app,
+  page,
+  repo,
+}) => {
+  // The default window at 200%
+  await page.setViewportSize({ width: 600, height: 400 });
+  repo.git("branch", "other");
+  repo.write("README.md", "# Changed\n");
+  repo.git("add", "-A");
+  repo.write("README.md", "# Stashed\n");
+  repo.git("stash", "push", "-m", "my work");
+  await app.open(repo);
+  const whole = (name: string) =>
+    expect(
+      page.getByRole("button", { name, exact: true }).first(),
+    ).toBeInViewport({ ratio: 1 });
+
+  await whole("Save new stash");
+  await expect(page.getByText("my work")).toBeHidden();
+  await page.getByText("Stashes", { exact: true }).click();
+  await expect(page.getByText("my work")).toBeVisible();
+
+  await page.getByRole("button", { name: "Clean up" }).click();
+  await whole("Delete");
+  await whole("Cancel selection");
+  await page.getByRole("button", { name: "Cancel selection" }).click();
+
+  await page.getByRole("button", { name: /^Branch: / }).click();
+  await expect(page.getByPlaceholder("Filter branches...")).toBeInViewport({
+    ratio: 1,
+  });
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press(`${mod()}+,`);
+  await page.getByRole("tab", { name: "Appearance" }).click();
+  await whole("System");
+});
