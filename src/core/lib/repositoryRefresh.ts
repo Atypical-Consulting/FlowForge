@@ -96,15 +96,14 @@ function refreshInTurn(name: string, refresh: () => Promise<unknown>) {
     return;
   }
   underWay.set(name, false);
-  const { repoStatus } = useGitOpsStore.getState();
   refresh()
     .catch((e) => console.error("Failed to refresh repository state:", e))
     .finally(() => {
       const hasChanged = underWay.get(name);
       underWay.delete(name);
-      const isOpen =
-        useGitOpsStore.getState().repoStatus?.repoPath === repoStatus?.repoPath;
-      if (hasChanged && isOpen) refreshInTurn(name, refresh);
+      // Whichever repository is open by now: the change may be in that one
+      if (hasChanged && useGitOpsStore.getState().repoStatus)
+        refreshInTurn(name, refresh);
     });
 }
 
