@@ -20,7 +20,7 @@ import { TemplatePicker } from "./TemplatePicker";
 
 interface InitRepoFormProps {
   onCancel?: () => void;
-  onComplete?: (path: string) => void;
+  onComplete?: (path: string) => void | Promise<void>;
 }
 
 export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
@@ -91,7 +91,7 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
 
       // Step 3: Open repository
       if (onComplete) {
-        onComplete(store.directoryPath);
+        await onComplete(store.directoryPath);
       } else {
         await openRepository(store.directoryPath);
         await addRecentRepo(store.directoryPath);

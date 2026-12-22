@@ -9,7 +9,7 @@ import { useInitRepoStore } from "../store";
 interface InitRepoBladeProps {
   directoryPath: string;
   onCancel?: () => void;
-  onComplete?: (path: string) => void;
+  onComplete?: (path: string) => void | Promise<void>;
 }
 
 export function InitRepoBlade({
