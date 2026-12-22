@@ -254,7 +254,9 @@ export function WelcomeContent() {
               <div className="text-sm font-medium text-ctp-red">
                 Failed to open repository
               </div>
-              <div className="text-sm text-ctp-red/80 mt-1">{error}</div>
+              <div className="text-sm text-ctp-red/80 mt-1 [overflow-wrap:anywhere]">
+                {error}
+              </div>
             </div>
           </motion.div>
         )}
