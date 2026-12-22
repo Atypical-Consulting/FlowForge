@@ -41,3 +41,25 @@ it("fetches the open repository at the chosen interval", async () => {
   expect(fetch).toHaveBeenCalledTimes(2);
   vi.useRealTimers();
 });
+
+it("leaves a repository without a remote alone", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.spyOn(commands, "fetchFromRemote").mockClear();
+  vi.spyOn(commands, "getRemotes").mockResolvedValue({
+    status: "ok",
+    data: [],
+  });
+  const { settingsData } = usePreferencesStore.getState();
+  usePreferencesStore.setState({
+    settingsData: {
+      ...settingsData,
+      git: { defaultRemote: "origin", autoFetchInterval: 5 },
+    },
+  });
+  useGitOpsStore.setState({ repoStatus: createRepoStatus() });
+  const { unmount } = render(<Harness />);
+  await vi.advanceTimersByTimeAsync(6 * 60_000);
+  expect(fetch).not.toHaveBeenCalled();
+  unmount();
+  vi.useRealTimers();
+});
