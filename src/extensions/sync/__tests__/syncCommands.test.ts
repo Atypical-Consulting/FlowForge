@@ -48,3 +48,14 @@ it("reports a failed Stage All as a failure", async () => {
   await run("stage-all");
   expect(toasts()).toEqual(["error: Failed to stage: index is locked"]);
 });
+
+it("uses the only remote when it is not called origin", async () => {
+  mockCommands.getRemotes.mockResolvedValue(
+    ok([{ name: "upstream", url: "" }]),
+  );
+  await run("push");
+  expect(mockCommands.pushToRemote).toHaveBeenCalledWith(
+    "upstream",
+    expect.anything(),
+  );
+});

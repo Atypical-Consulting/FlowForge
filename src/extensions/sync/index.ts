@@ -38,18 +38,24 @@ const SYNC_COMMANDS = {
   fetch: tauriCommands.fetchFromRemote,
 } as const;
 
+/** `origin` when it exists, like git; otherwise the first configured remote. */
+async function getDefaultRemote(): Promise<string> {
+  const remotes = await tauriCommands.getRemotes();
+  if (remotes.status === "error") return "origin";
+  const names = remotes.data.map((r) => r.name);
+  return names.includes("origin") ? "origin" : (names[0] ?? "origin");
+}
+
 /**
- * Run a sync operation against `remote` and toast its outcome.
+ * Run a sync operation against the default remote and toast its outcome.
  *
  * The toast text comes from the backend result (branch, remote, counts), so
  * it stays correct even when the toolbar's branch display is stale.
  * Returns true when the operation succeeded.
  */
-async function runSync(
-  operation: SyncOperation,
-  remote = "origin",
-): Promise<boolean> {
+async function runSync(operation: SyncOperation): Promise<boolean> {
   try {
+    const remote = await getDefaultRemote();
     const channel = new Channel<SyncProgress>();
     const result = await SYNC_COMMANDS[operation](remote, channel);
     const outcome = describeSyncResult(operation, result, remote);
