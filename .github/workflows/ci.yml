@@ -100,3 +100,26 @@ jobs:
         with:
           name: playwright-report
           path: playwright-report
+
+  rust-cross-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Rust tests
+        run: |
+          mkdir -p dist
+          cargo test --manifest-path src-tauri/Cargo.toml
+        shell: bash
