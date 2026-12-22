@@ -251,11 +251,13 @@ describe("BranchList actions", () => {
   });
 
   it("says why a sixth branch cannot be pinned", async () => {
-    await renderWith([main]);
+    const pinned = ["a", "b", "c", "d", "e"];
+    await renderWith([
+      main,
+      ...pinned.map((name) => createBranchInfo({ name, isHead: false })),
+    ]);
     act(() =>
-      usePreferencesStore.setState({
-        metaPinnedBranches: { "/repo": ["a", "b", "c", "d", "e"] },
-      }),
+      usePreferencesStore.setState({ metaPinnedBranches: { "/repo": pinned } }),
     );
 
     await click(screen.getByTitle("Pin branch"));
