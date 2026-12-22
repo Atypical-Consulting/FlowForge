@@ -6,6 +6,7 @@ import {
 } from "@/framework/extension-system/toolbarRegistry";
 import { formatShortcut } from "../../hooks/useKeyboardShortcuts";
 import { Button } from "../ui/button";
+import { useToolbarActionState } from "./useToolbarActionState";
 
 interface ToolbarOverflowMenuProps {
   actions: ToolbarAction[];
@@ -18,7 +19,7 @@ interface OverflowMenuItemProps {
 
 function OverflowMenuItem({ action, onSelect }: OverflowMenuItemProps) {
   const Icon = action.icon;
-  const loading = action.isLoading?.() ?? false;
+  const { loading, run } = useToolbarActionState(action);
   const shortcut = useToolbarActionShortcut(action);
 
   return (
@@ -27,7 +28,7 @@ function OverflowMenuItem({ action, onSelect }: OverflowMenuItemProps) {
       role="menuitem"
       disabled={loading}
       onClick={() => {
-        action.execute();
+        run();
         onSelect();
       }}
       className="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-ctp-subtext1 hover:bg-ctp-surface0 hover:text-ctp-text disabled:opacity-50 transition-colors"

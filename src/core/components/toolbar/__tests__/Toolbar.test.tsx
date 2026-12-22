@@ -4,7 +4,13 @@ import {
   useToolbarRegistry,
 } from "@/framework/extension-system/toolbarRegistry";
 import { useGitOpsStore } from "../../../stores/domain/git-ops";
-import { act, createRepoStatus, render, screen } from "../../../test-utils";
+import {
+  act,
+  createRepoStatus,
+  fireEvent,
+  render,
+  screen,
+} from "../../../test-utils";
 import { Toolbar } from "../Toolbar";
 
 /** Core action with no `when()` -- always visible, like Staging. */
@@ -118,5 +124,53 @@ describe("Toolbar visibility", () => {
     authenticated = true;
     act(() => useToolbarRegistry.getState().refreshVisibility());
     expect(button("Pull Requests")).toBeInTheDocument();
+  });
+});
+
+describe("Toolbar state", () => {
+  it("follows the git store for loading and visibility", () => {
+    useToolbarRegistry.getState().registerMany([
+      {
+        ...staging,
+        label: "Refresh All",
+        isLoading: () => useGitOpsStore.getState().branchIsLoading,
+      },
+      {
+        ...push,
+        label: "Undo",
+        when: () => !!useGitOpsStore.getState().undoInfo?.canUndo,
+      },
+    ]);
+    useGitOpsStore.setState({ branchIsLoading: true });
+    render(<Toolbar />);
+    expect(button("Refresh All")).toBeDisabled();
+    expect(button("Undo")).not.toBeInTheDocument();
+
+    act(() =>
+      useGitOpsStore.setState({
+        branchIsLoading: false,
+        undoInfo: { canUndo: true } as never,
+      }),
+    );
+    expect(button("Refresh All")).toBeEnabled();
+    expect(button("Undo")).toBeInTheDocument();
+  });
+
+  it("does not run an action again while it is running", async () => {
+    let finish = () => {};
+    const execute = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    useToolbarRegistry.getState().registerMany([{ ...staging, execute }]);
+    render(<Toolbar />);
+    fireEvent.click(screen.getByRole("button", { name: "Staging" }));
+    fireEvent.click(screen.getByRole("button", { name: "Staging" }));
+    expect(execute).toHaveBeenCalledOnce();
+    expect(button("Staging")).toBeDisabled();
+    await act(async () => finish());
+    expect(button("Staging")).toBeEnabled();
   });
 });
