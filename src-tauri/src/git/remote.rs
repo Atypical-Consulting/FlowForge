@@ -1161,7 +1161,9 @@ mod tests {
             return; // Git LFS is not installed
         }
         let other = other_clone(&fx);
-        let server = format!("file://{}", fx.bare.display());
+        // Three slashes on every platform: file:///home/x, file:///C:/x
+        let path = fx.bare.display().to_string().replace('\\', "/");
+        let server = format!("file:///{}", path.trim_start_matches('/'));
         for repo in [&fx.work, &other] {
             git(repo, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
             git(repo, &["config", "filter.lfs.required", "true"]);
