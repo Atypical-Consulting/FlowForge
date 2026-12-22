@@ -48,10 +48,15 @@ export function GitflowPanel() {
   );
   const [showInitDialog, setShowInitDialog] = useState(false);
 
-  // Refresh gitflow status when branches change (includes checkout, create, delete)
+  const repoPath = useBranchStore((s) => s.repoStatus?.repoPath);
+
+  // Another repository: load its status and drop the previous one's outcome
+  // (the machine is shared). Branch changes refresh through the store.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: repoPath is the trigger
   useEffect(() => {
+    dismiss();
     refresh();
-  }, [refresh]);
+  }, [repoPath]);
 
   const handleAbort = async () => {
     const confirmed = await confirm({

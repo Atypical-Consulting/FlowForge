@@ -325,4 +325,33 @@ test.describe("gitflow panel", () => {
     await expect.poll(() => branch(repo)).toBe("develop");
     expect(repo.git("branch", "--list", "feature/x")).toBe("");
   });
+
+  test("follows the repository when another one is opened", async ({
+    app,
+    page,
+    repo,
+    createRepo,
+  }) => {
+    await openAndInit(app, repo);
+    await call(app, "start_feature", { name: "x" });
+    repo.write("README.md", "dirty\n");
+    await app.launch();
+    await page.getByText("Gitflow", { exact: true }).click();
+    await page.getByRole("button", { name: "Finish Feature" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Finish" }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    const other = createRepo("other");
+    other.commit("feat: other");
+    other.git("branch", "develop");
+    other.git("config", "gitflow.branch.main", "main");
+    app.dialogAnswers.push(other.path);
+    await page.keyboard.press("ControlOrMeta+o");
+    await expect(
+      page.getByRole("button", { name: "Hotfix" }).first(),
+    ).toBeEnabled();
+    await expect(page.getByText(/uncommitted changes/)).toHaveCount(0);
+  });
 });
