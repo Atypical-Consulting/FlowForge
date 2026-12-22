@@ -266,8 +266,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
         if (!node || !isTopMost(node)) return;
         const target = e.target as Node | null;
         if (target && !node.contains(target)) {
-          const focusable = getFocusable(node);
-          (focusable[0] ?? node).focus();
+          (initialFocusRef?.current ?? getInitialFocusTarget(node)).focus();
         }
       };
 
@@ -277,7 +276,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
         document.removeEventListener("keydown", handleTab);
         document.removeEventListener("focusin", handleFocusIn);
       };
-    }, [open]);
+    }, [open, initialFocusRef]);
 
     // Autofocus first field on open; restore focus to the trigger on close.
     React.useEffect(() => {

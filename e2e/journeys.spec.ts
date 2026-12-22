@@ -687,3 +687,17 @@ test("an extension is fetched with the saved credentials", async ({
   server.close();
   expect(seen).toContain(`Basic ${btoa("me:secret")}`);
 });
+
+test("stash: the palette opens the dialog with the cursor in the message", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.write("new.txt", "x\n");
+  await app.open(repo);
+  // A field that the palette gives the focus back to when it closes
+  await page.getByPlaceholder("Filter files...").focus();
+  await run(page, "Save Stash");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page.getByLabel("Message (optional)")).toBeFocused();
+});
