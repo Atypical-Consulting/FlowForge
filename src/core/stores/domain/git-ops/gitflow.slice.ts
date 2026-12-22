@@ -7,7 +7,7 @@ import type {
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
-import { trackRepository } from "./trackRepository";
+import { trackFailure, trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 // Gitflow operations (start/finish/abort) moved to src/extensions/gitflow/machines/
@@ -69,11 +69,13 @@ export const createGitflowSlice: StateCreator<
       undefined,
       "gitOps:gitflow/init",
     );
+    const belongsElsewhere = trackFailure(get);
     const result = await commands.initGitflow(config, pushDevelop);
     if (result.status === "ok") {
       await get().refreshGitflow();
       return result.data;
     }
+    if (belongsElsewhere(result.error)) return null;
     set({
       gitflowError: getErrorMessage(result.error),
       gitflowIsLoading: false,

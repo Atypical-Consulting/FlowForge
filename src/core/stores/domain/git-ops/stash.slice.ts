@@ -3,7 +3,7 @@ import type { StashEntry } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
-import { trackRepository } from "./trackRepository";
+import { trackFailure, trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface StashSlice {
@@ -75,11 +75,13 @@ export const createStashSlice: StateCreator<
         undefined,
         "gitOps:stash/save",
       );
+      const belongsElsewhere = trackFailure(get);
       const result = await commands.stashSave(message, includeUntracked);
       if (result.status === "ok") {
         await get().loadStashes();
         return true;
       }
+      if (belongsElsewhere(result.error)) return false;
       set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
       return false;
     },
@@ -90,11 +92,13 @@ export const createStashSlice: StateCreator<
         undefined,
         "gitOps:stash/apply",
       );
+      const belongsElsewhere = trackFailure(get);
       const result = await onStash(oid, commands.stashApply);
       if (result.status === "ok") {
         set({ stashIsLoading: false }, undefined, "gitOps:stash/applyOk");
         return true;
       }
+      if (belongsElsewhere(result.error)) return false;
       set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
       return false;
     },
@@ -105,11 +109,13 @@ export const createStashSlice: StateCreator<
         undefined,
         "gitOps:stash/pop",
       );
+      const belongsElsewhere = trackFailure(get);
       const result = await onStash(oid, commands.stashPop);
       if (result.status === "ok") {
         await get().loadStashes();
         return true;
       }
+      if (belongsElsewhere(result.error)) return false;
       set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
       return false;
     },
@@ -120,11 +126,13 @@ export const createStashSlice: StateCreator<
         undefined,
         "gitOps:stash/drop",
       );
+      const belongsElsewhere = trackFailure(get);
       const result = await onStash(oid, commands.stashDrop);
       if (result.status === "ok") {
         await get().loadStashes();
         return true;
       }
+      if (belongsElsewhere(result.error)) return false;
       set({ stashError: getErrorMessage(result.error), stashIsLoading: false });
       return false;
     },

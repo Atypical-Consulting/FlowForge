@@ -3,7 +3,7 @@ import type { TagInfo } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
-import { trackRepository } from "./trackRepository";
+import { trackFailure, trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface TagSlice {
@@ -44,11 +44,13 @@ export const createTagSlice: StateCreator<
 
   deleteTag: async (name: string) => {
     set({ tagIsLoading: true, tagError: null }, undefined, "gitOps:tag/delete");
+    const belongsElsewhere = trackFailure(get);
     const result = await commands.deleteTag(name);
     if (result.status === "ok") {
       await get().loadTags();
       return true;
     }
+    if (belongsElsewhere(result.error)) return false;
     set({ tagError: getErrorMessage(result.error), tagIsLoading: false });
     return false;
   },

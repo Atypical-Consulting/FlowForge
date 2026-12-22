@@ -659,6 +659,46 @@ describe("useGitOpsStore", () => {
     expect(useToastStore.getState().toasts[0].action).toBeUndefined();
   });
 
+  it.each([
+    ["deleteBranch", "deleteBranch"],
+    ["checkoutBranch", "checkoutBranch"],
+    ["createBranch", "createBranch"],
+    ["deleteTag", "deleteTag"],
+    ["dropStash", "stashDrop"],
+    ["saveStash", "stashSave"],
+    ["deleteWorktree", "deleteWorktree"],
+    ["initGitflow", "initGitflow"],
+  ] as const)(
+    "a late failure of %s does not appear as one of the new repository",
+    async (mutate, command) => {
+      useGitOpsStore.setState({
+        ...useGitOpsStore.getInitialState(),
+        repoStatus: { repoPath: "/a", repoName: "a" } as never,
+      });
+      useToastStore.setState({ toasts: [] });
+      mockCommands[command].mockImplementation(async () => {
+        useGitOpsStore.setState({ repoStatus: { repoPath: "/b" } as never });
+        return err({ type: "OperationFailed", message: "locked" });
+      });
+
+      const run = useGitOpsStore.getState()[mutate] as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      expect(await run("x", false)).toBeFalsy();
+
+      const state = useGitOpsStore.getState();
+      expect([
+        state.branchError,
+        state.branchMutationError,
+        state.tagError,
+        state.stashError,
+        state.worktreeMutationError,
+        state.gitflowError,
+      ]).toEqual([null, null, null, null, null, null]);
+      expect(useToastStore.getState().toasts[0].message).toContain("a: ");
+    },
+  );
+
   describe("Undo slice", () => {
     it("says why an undo failed", async () => {
       useGitOpsStore.setState({

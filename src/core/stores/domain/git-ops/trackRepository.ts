@@ -1,3 +1,5 @@
+import { toast } from "@/framework/stores/toast";
+import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
 
 const latest = new Map<string, number>();
@@ -20,4 +22,21 @@ export function trackRepository(
   return () =>
     get().repoStatus?.repoPath === path &&
     (!request || latest.get(request) === id);
+}
+
+/**
+ * Like `trackRepository` for an operation that changes the repository: its
+ * failure is announced when the panel it belongs to is gone after a switch.
+ * The returned function tells whether that was the case.
+ */
+export function trackFailure(
+  get: () => GitOpsStore,
+): (error: Parameters<typeof getErrorMessage>[0]) => boolean {
+  const isSameRepository = trackRepository(get);
+  const name = get().repoStatus?.repoName;
+  return (error) => {
+    if (isSameRepository()) return false;
+    toast.error(`${name}: ${getErrorMessage(error)}`);
+    return true;
+  };
 }
