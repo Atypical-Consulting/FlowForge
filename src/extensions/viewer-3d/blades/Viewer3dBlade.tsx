@@ -211,8 +211,10 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       e.preventDefault();
       setContextLost(true);
     };
+    // The canvas was unmounted while the context was lost, so the scene bound
+    // to it cannot be shown again: rebuild it on the new canvas.
     const handleContextRestored = () => {
-      setContextLost(false);
+      loadModel();
     };
     canvas.addEventListener("webglcontextlost", handleContextLost);
     canvas.addEventListener("webglcontextrestored", handleContextRestored);
@@ -317,7 +319,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       canvas.removeEventListener("webglcontextrestored", handleContextRestored);
       sceneRef.current = null;
     };
-  }, [loading, fetchError]);
+  }, [loading, fetchError, loadModel]);
 
   // Auto-hide interaction hint
   useEffect(() => {
