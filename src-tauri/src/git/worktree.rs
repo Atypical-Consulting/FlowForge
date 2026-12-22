@@ -5,8 +5,10 @@ use tauri::State;
 
 use crate::git::branch::{ensure_merged, head_commit};
 use crate::git::cli::{git_available, run_git};
+use crate::git::download::download_files;
 use crate::git::error::GitError;
 use crate::git::repository::{RepositoryState, Untracked, file_statuses, patiently};
+use crate::git::transport;
 
 /// Status of a worktree's working directory.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -214,6 +216,16 @@ pub fn create_worktree_internal(
     if path.exists() && !path.read_dir().is_ok_and(|mut entries| entries.next().is_none()) {
         return Err(GitError::PathExists(options.path.clone()));
     }
+    let tip = match &new_branch_tip {
+        Some(tip) => tip.id(),
+        None => repo
+            .find_branch(&branch_name, git2::BranchType::Local)
+            .map_err(|_| GitError::BranchNotFound(branch_name.clone()))?
+            .get()
+            .peel_to_commit()?
+            .id(),
+    };
+    download_files(&repo, None, tip, None, None)?;
     let admin_dir = repo.commondir().join("worktrees");
     remove_damaged_entries(&admin_dir);
     if admin_dir.join(&name).exists() {
@@ -272,7 +284,7 @@ fn add_with_git(
 ) -> Result<git2::Worktree, GitError> {
     let path_arg = path.to_string_lossy();
     run_git(repo, &["worktree", "add", "--quiet", "--", &path_arg, branch], &[], &[])
-        .map_err(GitError::OperationFailed)?;
+        .map_err(|printed| transport::error(&printed))?;
     let io_error = |e: std::io::Error| GitError::OperationFailed(e.to_string());
     let link = path.join(".git");
     let text = std::fs::read_to_string(&link).map_err(io_error)?;

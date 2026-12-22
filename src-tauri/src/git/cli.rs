@@ -214,15 +214,20 @@ pub(crate) fn run_git(
     Err(lines[lines.len().saturating_sub(20)..].join("\n"))
 }
 
+/// Whether this clone left files with its server, to get them when needed.
+pub(crate) fn is_partial_clone(repo: &git2::Repository) -> Result<bool, git2::Error> {
+    let config = repo.config()?.snapshot()?;
+    Ok(config.entries(Some("remote\\..*\\.promisor"))?.next().is_some()
+        || config.get_string("extensions.partialclone").is_ok())
+}
+
 /// Have the files that `commit` changed at hand. A partial clone downloads those
 /// of past commits when they are needed, which libgit2 cannot do.
 pub(crate) fn download_missing_files(
     repo: &git2::Repository,
     commit: git2::Oid,
 ) -> Result<(), GitError> {
-    let mut partial = repo.config()?.snapshot()?.entries(Some("remote\\..*\\.promisor"))?.next().is_some();
-    partial |= repo.config()?.get_string("extensions.partialclone").is_ok();
-    if partial && git_available() {
+    if is_partial_clone(repo)? && git_available() {
         let commit = commit.to_string();
         let show = ["show", "--first-parent", "-m", "--format=", "--numstat", "--no-ext-diff"];
         run_git(repo, &[&show, &["--no-textconv", &commit][..]].concat(), &[], &[])

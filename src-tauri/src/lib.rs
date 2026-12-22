@@ -256,6 +256,7 @@ pub fn run() {
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app)?;
+            git::download::ask_in(app.handle().clone());
 
             // Show window after setup to prevent flash
             if let Some(window) = app.get_webview_window("main") {
