@@ -1,6 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AnchorHTMLAttributes } from "react";
 import { getBladeRegistration } from "@/framework/layout/bladeRegistry";
+import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import { useBladeNavigation } from "../../hooks/useBladeNavigation";
 import { bladeTypeForFile } from "../../lib/fileDispatch";
@@ -43,9 +44,14 @@ export function MarkdownLink({
       return;
     }
 
-    // External links
-    if (href.startsWith("http://") || href.startsWith("https://")) {
-      await openUrl(href);
+    // External links (https:, mailto:, ...; the sanitizer dropped unsafe ones)
+    if (/^([a-z][a-z\d+.-]*:|\/\/)/i.test(href)) {
+      const url = href.startsWith("//") ? `https:${href}` : href;
+      try {
+        await openUrl(url);
+      } catch (error) {
+        toast.error(`Could not open ${url}: ${String(error)}`);
+      }
       return;
     }
 

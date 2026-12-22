@@ -1,3 +1,4 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { registerBlade } from "@/framework/layout/bladeRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { fireEvent, render, screen, waitFor } from "../../test-utils/render";
@@ -90,5 +91,13 @@ describe("MarkdownRenderer", () => {
     expect(
       container.querySelectorAll('[id="user-content-usage-1"]'),
     ).toHaveLength(1);
+  });
+
+  it("hands e-mail links to the system instead of looking them up in the repository", () => {
+    renderMarkdown("[mail](mailto:security@example.test)");
+    fireEvent.click(screen.getByText("mail"));
+
+    expect(openUrl).toHaveBeenCalledWith("mailto:security@example.test");
+    expect(mockCommands.listRepoFiles).not.toHaveBeenCalled();
   });
 });
