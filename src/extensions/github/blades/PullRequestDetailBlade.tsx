@@ -92,8 +92,12 @@ export function PullRequestDetailBlade({
         <div className="flex items-center gap-3 mt-2 text-xs">
           <span className="text-ctp-green">+{data.additions}</span>
           <span className="text-ctp-red">-{data.deletions}</span>
-          <span className="text-ctp-overlay0">{data.changedFiles} files</span>
-          <span className="text-ctp-overlay0">{data.commits} commits</span>
+          <span className="text-ctp-overlay0">
+            {data.changedFiles} file{data.changedFiles === 1 ? "" : "s"}
+          </span>
+          <span className="text-ctp-overlay0">
+            {data.commits} commit{data.commits === 1 ? "" : "s"}
+          </span>
         </div>
 
         {/* Labels row */}

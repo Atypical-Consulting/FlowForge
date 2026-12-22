@@ -110,6 +110,7 @@ test("shows a new pull request instead of the form", async ({
     .getByRole("button", { name: "Create Pull Request" })
     .click();
   await expect(page.getByRole("heading", { name: "Pull 7" })).toBeVisible();
+  await expect(page.getByText("1 file", { exact: true })).toBeVisible();
   expect(sent(app, "github_create_pull_request")).toMatchObject([
     { head: "feature/add-login", base: "develop", title: "Add login" },
   ]);
