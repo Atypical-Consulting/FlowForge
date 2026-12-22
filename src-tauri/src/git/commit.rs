@@ -840,6 +840,27 @@ mod tests {
         assert_eq!(git(&repo, &["log", "-1", "--format=%an %s"]), "Bob topic");
     }
 
+    #[test]
+    fn work_put_aside_by_a_merge_comes_back_with_its_commit() {
+        use crate::gitflow::test_support::{git, read_file};
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "other.txt", "other\n", "other");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "shared.txt", "topic\n", "topic");
+        checkout(&repo, "main");
+        commit_file(&repo, "shared.txt", "main\n", "main");
+        write_file(&repo, "other.txt", "unfinished\n");
+        let args = ["merge", "--autostash", "topic"];
+        crate::git::cli::run_git(&repo, &args, &[], &[]).unwrap_err();
+        assert_eq!(read_file(&repo, "other.txt"), "other\n");
+        write_file(&repo, "shared.txt", "resolved\n");
+        git(&repo, &["add", "shared.txt"]);
+
+        create_commit_in_repo(&repo, "merge", false).unwrap();
+
+        assert_eq!(read_file(&repo, "other.txt"), "unfinished\n");
+    }
+
     #[cfg(unix)]
     fn install_script(path: &std::path::Path, body: &str) {
         use std::os::unix::fs::PermissionsExt;

@@ -161,7 +161,10 @@ pub(crate) fn signs_commits(repo: &git2::Repository) -> bool {
 
 /// Whether a commit made by libgit2 would skip something the user set up.
 pub(crate) fn commit_needs_git(repo: &git2::Repository) -> bool {
-    signs_commits(repo) || COMMIT_HOOKS.iter().any(|hook| has_hook(repo, hook))
+    // Work that `git merge --autostash` put aside comes back with the commit.
+    signs_commits(repo)
+        || repo.path().join("MERGE_AUTOSTASH").exists()
+        || COMMIT_HOOKS.iter().any(|hook| has_hook(repo, hook))
 }
 
 /// Commit the index with `git commit`, on behalf of `author` if given. Also
