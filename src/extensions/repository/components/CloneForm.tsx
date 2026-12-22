@@ -18,15 +18,13 @@ import {
 } from "../../../core/stores/domain/git-ops";
 import { CloneProgress } from "./CloneProgress";
 
-/** Extract repository name from a Git URL */
-function extractRepoName(url: string): string | null {
-  if (!url.trim()) return null;
+/** Addresses Git can clone from: a URL, user@host:path, or a local path */
+const REPO_ADDRESS =
+  /^((https?|ssh|git|file):\/\/|[^\s/:@]+@[^\s/:]+:|\/|[a-z]:[/\\]).+/i;
 
-  // Handle various URL formats:
-  // https://github.com/user/repo.git
-  // git@github.com:user/repo.git
-  // https://github.com/user/repo
-  const match = url.match(/[/:]([^/:]+?)(?:\.git)?$/);
+/** Name of the folder to clone into: the last segment, without ".git" */
+function extractRepoName(url: string): string | null {
+  const match = url.match(/[/\\:]([^/\\:]+?)(?:\.git)?$/);
   return match ? match[1] : null;
 }
 
@@ -51,7 +49,9 @@ interface CloneFormProps {
 }
 
 export function CloneForm({ onCancel }: CloneFormProps) {
-  const [url, setUrl] = useState("");
+  const [urlInput, setUrl] = useState("");
+  // Pasted addresses often come with spaces or a trailing slash
+  const url = urlInput.trim().replace(/[/\\]+$/, "");
   const [defaultParent, setDefaultParent] = useState("");
   const [pickedParent, setPickedParent] = useState<string | null>(null);
   const {
@@ -139,11 +139,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
     onCancel?.();
   };
 
-  const isValidUrl =
-    url.trim().length > 0 &&
-    (url.startsWith("http://") ||
-      url.startsWith("https://") ||
-      url.startsWith("git@"));
+  const isValidUrl = REPO_ADDRESS.test(url);
   const canClone = isValidUrl && !!repoName && !!parent && !isCloning;
 
   // Show progress view only while actively cloning (not after finished)
@@ -182,7 +178,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
         <input
           id="clone-url"
           type="text"
-          value={url}
+          value={urlInput}
           onChange={(e) => setUrl(e.target.value)}
           placeholder="https://github.com/user/repo.git"
           className={cn(
@@ -237,7 +233,8 @@ export function CloneForm({ onCancel }: CloneFormProps) {
 
       {!isValidUrl && url.length > 0 && (
         <p className="text-xs text-ctp-yellow">
-          URL should start with https://, http://, or git@
+          Enter a URL (https://, ssh://), an SSH address (git@host:path) or a
+          local path
         </p>
       )}
     </div>

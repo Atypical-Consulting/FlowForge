@@ -1,5 +1,10 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { fireEvent, render, screen } from "../../../core/test-utils/render";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "../../../core/test-utils/render";
 
 const mockCommands = vi.hoisted(() => ({
   cloneRepository: vi.fn(),
@@ -7,6 +12,7 @@ const mockCommands = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../bindings", () => ({ commands: mockCommands }));
+vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("@tauri-apps/api/path", () => ({
   homeDir: vi.fn().mockResolvedValue("/home/me"),
 }));
@@ -33,10 +39,37 @@ describe("CloneForm", () => {
   it("clones into a new folder inside the one that was picked", async () => {
     vi.mocked(open).mockResolvedValue("/work");
     render(<CloneForm />);
-    fireEvent.click(screen.getAllByRole("button")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
     expect(await screen.findByDisplayValue("/work")).toBeInTheDocument();
 
     typeUrl("https://example.test/team/app.git");
     expect(await screen.findByDisplayValue("/work/app")).toBeInTheDocument();
+  });
+
+  it.each([
+    [" https://example.test/team/app/ ", "https://example.test/team/app"],
+    ["ssh://git@example.test:22/team/app.git", null],
+    ["deploy@example.test:team/app.git", null],
+    ["/srv/git/app.git", null],
+  ])("accepts the address %s", async (typed, sent) => {
+    mockCommands.cloneRepository.mockReturnValue(new Promise(() => {}));
+    render(<CloneForm />);
+    typeUrl(typed);
+    await screen.findByDisplayValue("/home/me/repo/app");
+    fireEvent.click(screen.getByRole("button", { name: "Clone" }));
+
+    await waitFor(() =>
+      expect(mockCommands.cloneRepository).toHaveBeenCalledWith(
+        sent ?? typed,
+        "/home/me/repo/app",
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("rejects what cannot be a repository address", async () => {
+    render(<CloneForm />);
+    typeUrl("not/an address");
+    expect(screen.getByRole("button", { name: "Clone" })).toBeDisabled();
   });
 });
