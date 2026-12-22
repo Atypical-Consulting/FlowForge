@@ -8,7 +8,7 @@ use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, Untracked, file_statuses, index_version, patiently, real_paths};
+use crate::git::repository::{RepositoryState, Untracked, file_statuses, fresh_index, patiently, real_paths, write_paths};
 
 /// Status of a file in the working directory or index.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -187,22 +187,22 @@ fn write_staged_content(
     head_mode: Option<i32>,
     content: &[u8],
 ) -> Result<(), GitError> {
-    let mut index = repo.index()?;
+    let (mut index, version) = fresh_index(repo)?;
     let mode = match index.get_path(Path::new(path), 0) {
         Some(entry) => entry.mode,
         None => head_mode.unwrap_or(0o100644) as u32,
     };
     index.add_frombuffer(&index_entry(path, git2::Oid::ZERO_SHA1, mode), content)?;
-    patiently(|| index.write())?;
+    write_paths(&mut index, version, &[path])?;
     Ok(())
 }
 
 /// Remove `path` from the index: every line of a deleted file is now staged, or
 /// none of a new file is. An empty file would be left behind otherwise.
 fn remove_staged(repo: &git2::Repository, path: &str) -> Result<(), GitError> {
-    let mut index = repo.index()?;
+    let (mut index, version) = fresh_index(repo)?;
     index.remove_path(Path::new(path))?;
-    patiently(|| index.write())?;
+    write_paths(&mut index, version, &[path])?;
     Ok(())
 }
 
@@ -544,9 +544,7 @@ fn git_add(repo: &git2::Repository, paths: &[&Path]) -> Result<(), GitError> {
 
 /// Stage `paths` with a single write of the index.
 pub(crate) fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
-    let mut index = repo.index()?;
-    index.read(false)?;
-    let version = index_version(&index);
+    let (mut index, version) = fresh_index(repo)?;
     let (mut filtered, mut staged) = (Vec::new(), Vec::new());
     let paths = real_paths(repo, paths)?;
     for path in paths.iter().map(AsRef::as_ref) {
@@ -558,16 +556,7 @@ pub(crate) fn stage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) 
             staged.push(path.components().collect::<std::path::PathBuf>());
         }
     }
-    if index_version(&index) != version {
-        // Reading the files took a while, and something was staged elsewhere.
-        let staged: Vec<_> = staged.iter().map(|path| (path, index.get_path(path, 0))).collect();
-        index.read(true)?;
-        for (path, entry) in staged {
-            index.remove_path(path)?;
-            entry.map_or(Ok(()), |entry| index.add(&entry))?;
-        }
-    }
-    patiently(|| index.write())?;
+    write_paths(&mut index, version, &staged)?;
     if !filtered.is_empty() {
         git_add(repo, &filtered)?;
     }
@@ -590,8 +579,9 @@ pub async fn stage_file(path: String, state: State<'_, RepositoryState>) -> Resu
 /// would leave that very file alone and reset `i.tsx` instead.
 pub(crate) fn unstage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]) -> Result<(), GitError> {
     let head_tree = head_tree(repo)?;
-    let mut index = repo.index()?;
-    for path in &real_paths(repo, paths)? {
+    let (mut index, version) = fresh_index(repo)?;
+    let paths = real_paths(repo, paths)?;
+    for path in &paths {
         let in_head = head_tree
             .as_ref()
             .and_then(|tree| tree.get_path(path).ok())
@@ -607,7 +597,7 @@ pub(crate) fn unstage_paths<P: AsRef<Path>>(repo: &git2::Repository, paths: &[P]
             index.add(&entry)?;
         }
     }
-    patiently(|| index.write())?;
+    write_paths(&mut index, version, &paths)?;
     Ok(())
 }
 
@@ -1730,6 +1720,47 @@ mod tests {
         stage_all_in_repo(&repo).unwrap();
 
         assert_eq!(git(&repo, &["status", "--short"]), "A  new/.gitignore\nA  new/keep.log");
+    }
+
+    /// Another git holds the index when the app gets to writing it.
+    #[test]
+    fn what_a_terminal_was_staging_is_not_taken_back() {
+        type Action = fn(&git2::Repository) -> Result<(), GitError>;
+        let actions: [(&str, Action); 4] = [
+            ("stage", |repo| stage_paths(repo, &["new"])),
+            ("unstage", |repo| unstage_paths(repo, &["old"])),
+            ("stage lines", |repo| write_staged_content(repo, "new", None, b"n")),
+            ("remove", |repo| remove_staged(repo, "old")),
+        ];
+        for (name, action) in actions {
+            let (dir, repo) = crate::gitflow::test_support::init_repo();
+            for file in ["new", "old", "theirs"] {
+                std::fs::write(dir.path().join(file), "x").unwrap();
+            }
+            run_git(&repo, &["add", "old"], &[], &[]).unwrap();
+            // What `git add theirs` does: lock, write the new index, put it in place.
+            let index = repo.path().join("index");
+            let (before, lock) = (repo.path().join("before"), repo.path().join("index.lock"));
+            std::fs::copy(&index, &before).unwrap();
+            run_git(&repo, &["add", "theirs"], &[], &[]).unwrap();
+            std::fs::rename(&index, &lock).unwrap();
+            std::fs::rename(&before, &index).unwrap();
+            let terminal = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::fs::rename(lock, index).unwrap();
+            });
+
+            action(&repo).unwrap();
+            terminal.join().unwrap();
+
+            let staged = String::from_utf8(git(&repo, &["diff", "--cached", "--name-only"])).unwrap();
+            let expected = if name.contains("stage ") || name == "stage" {
+                "new\nold\ntheirs"
+            } else {
+                "theirs"
+            };
+            assert_eq!(staged.trim_end(), expected, "{name}");
+        }
     }
 
     /// Reading `big` takes long enough for the other one to come in between.

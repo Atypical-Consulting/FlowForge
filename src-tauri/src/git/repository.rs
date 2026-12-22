@@ -139,20 +139,67 @@ pub(crate) fn patiently<T>(
     }
 }
 
+fn ensure_index_unlocked(repo_dir: &Path) -> Result<(), git2::Error> {
+    match repo_dir.join("index.lock").exists() {
+        true => Err(git2::Error::new(
+            git2::ErrorCode::Locked,
+            git2::ErrorClass::Index,
+            "the index is locked; this might be due to a concurrent or crashed process",
+        )),
+        false => Ok(()),
+    }
+}
+
 /// Wait until no other git is changing the index, for the commands that give up
 /// at once. A lock that stays is theirs to report.
 fn wait_for_index(repo: &git2::Repository) -> Result<(), git2::Error> {
-    patiently(|| match repo.path().join("index.lock").exists() {
-        true => Err(git2::Error::new(git2::ErrorCode::Locked, git2::ErrorClass::Index, "locked")),
-        false => Ok(()),
-    })
+    patiently(|| ensure_index_unlocked(repo.path()))
 }
+
+pub(crate) type IndexVersion = Option<(std::time::SystemTime, u64)>;
 
 /// Changes when another program writes the index. Writing a copy read before
 /// that would take back what was staged there.
-pub(crate) fn index_version(index: &git2::Index) -> Option<(std::time::SystemTime, u64)> {
+pub(crate) fn index_version(index: &git2::Index) -> IndexVersion {
     let file = index.path()?.metadata().ok()?;
     Some((file.modified().ok()?, file.len()))
+}
+
+/// The index as it is on disk, and its [`index_version`].
+pub(crate) fn fresh_index(
+    repo: &git2::Repository,
+) -> Result<(git2::Index, IndexVersion), git2::Error> {
+    let mut index = repo.index()?;
+    index.read(false)?;
+    let version = index_version(&index);
+    Ok((index, version))
+}
+
+/// Write an index from [`fresh_index`] in which only `paths` were changed. When
+/// another git wrote it since, put just those in what it left.
+pub(crate) fn write_paths<P: AsRef<Path>>(
+    index: &mut git2::Index,
+    mut version: IndexVersion,
+    paths: &[P],
+) -> Result<(), git2::Error> {
+    // ponytail: a git that takes and leaves the lock in the few milliseconds between
+    // this look and the write is still undone; libgit2 cannot check under its lock.
+    patiently(|| {
+        if let Some(folder) = index.path().and_then(Path::parent) {
+            ensure_index_unlocked(folder)?;
+        }
+        let current = index_version(index);
+        if current != version {
+            let ours: Vec<_> = paths.iter().map(|path| index.get_path(path.as_ref(), 0)).collect();
+            index.read(true)?;
+            for (path, entry) in paths.iter().zip(ours) {
+                index.remove_path(path.as_ref())?;
+                entry.map_or(Ok(()), |entry| index.add(&entry))?;
+            }
+            version = current;
+        }
+        index.write()
+    })
 }
 
 /// Which untracked files [`file_statuses`] lists.
