@@ -47,7 +47,14 @@ export function RepoCard({
         repo.isPinned ? "border-l-2 border-ctp-peach" : ""
       }`}
       onClick={() => onOpen(repo)}
-      onKeyDown={(e) => e.key === "Enter" && onOpen(repo)}
+      onKeyDown={(e) => {
+        // Keys pressed on the buttons inside bubble up to here
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen(repo);
+        }
+      }}
       role="button"
       tabIndex={0}
     >
@@ -71,7 +78,7 @@ export function RepoCard({
         className={`h-7 w-7 transition-opacity ${
           repo.isPinned
             ? "opacity-100 text-ctp-peach"
-            : "opacity-0 group-hover:opacity-100"
+            : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
         }`}
         onClick={(e) => {
           e.stopPropagation();
@@ -85,7 +92,7 @@ export function RepoCard({
       <Button
         variant="ghost"
         size="icon"
-        className="opacity-0 group-hover:opacity-100 h-7 w-7 transition-opacity"
+        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 h-7 w-7 transition-opacity"
         onClick={(e) => {
           e.stopPropagation();
           onOpen(repo);
@@ -99,7 +106,7 @@ export function RepoCard({
         <Button
           variant="ghost"
           size="icon"
-          className="opacity-0 group-hover:opacity-100 h-7 w-7 transition-opacity"
+          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 h-7 w-7 transition-opacity"
           onClick={(e) => {
             e.stopPropagation();
             onOpenInTerminal(repo.path);
@@ -113,7 +120,7 @@ export function RepoCard({
       <Button
         variant="ghost"
         size="icon"
-        className="opacity-0 group-hover:opacity-100 h-7 w-7 transition-opacity"
+        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 h-7 w-7 transition-opacity"
         onClick={(e) => {
           e.stopPropagation();
           onRemove(repo.path);
