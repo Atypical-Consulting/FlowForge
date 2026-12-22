@@ -170,6 +170,7 @@ export const useGitHubStore = create<GitHubState>()(
             const err = result.error;
             switch (err.type) {
               case "AuthorizationPending":
+              case "NetworkError": // a hiccup does not void the code
                 // Continue polling with setTimeout chain
                 pollTimeoutId = setTimeout(
                   () => get().pollForAuth(),

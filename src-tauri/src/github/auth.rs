@@ -125,6 +125,14 @@ pub async fn github_poll_auth(
         .await
         .map_err(|e| GitHubError::NetworkError(e.to_string()))?;
 
+    if resp.status().is_server_error() {
+        // An outage page, not an answer: worth another try, like no network
+        return Err(GitHubError::NetworkError(format!(
+            "GitHub answered {}",
+            resp.status()
+        )));
+    }
+
     let data: GitHubTokenResponse = resp
         .json()
         .await

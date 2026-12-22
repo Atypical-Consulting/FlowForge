@@ -1,0 +1,72 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const commands = vi.hoisted(() => ({
+  githubStartDeviceFlow: vi.fn(),
+  githubPollAuth: vi.fn(),
+  githubSignOut: vi.fn(),
+  githubCheckRateLimit: vi.fn(),
+  githubDetectRemotes: vi.fn(),
+}));
+vi.mock("../../bindings", () => ({ commands }));
+
+import { useGitHubStore } from "./githubStore";
+
+const ok = <T>(data: T) => ({ status: "ok" as const, data });
+const err = (type: string, message?: string) => ({
+  status: "error" as const,
+  error: { type, message },
+});
+const initial = useGitHubStore.getState();
+const store = () => useGitHubStore.getState();
+
+/** Let the pending promise callbacks run, without advancing the clock. */
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.resetAllMocks();
+  useGitHubStore.setState(initial, true);
+  commands.githubSignOut.mockResolvedValue(ok(null));
+  commands.githubCheckRateLimit.mockResolvedValue(err("NetworkError", "x"));
+  let flows = 0;
+  commands.githubStartDeviceFlow.mockImplementation(async () => {
+    flows += 1;
+    return ok({
+      deviceCode: `device-${flows}`,
+      userCode: `USER-${flows}`,
+      verificationUri: "https://github.com/login/device",
+      expiresIn: 900,
+      interval: 5,
+    });
+  });
+});
+
+const signedIn = ok({
+  authenticated: true,
+  username: "octocat",
+  avatarUrl: null,
+  scopes: ["repo"],
+});
+
+describe("GitHub sign-in", () => {
+  it("keeps polling through a network failure", async () => {
+    commands.githubPollAuth
+      .mockResolvedValueOnce(err("NetworkError", "timed out"))
+      .mockResolvedValueOnce(signedIn);
+
+    await store().startDeviceFlow(["repo"]);
+    await flush();
+    expect(store().authStep).toBe("device-code");
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store().authStep).toBe("success");
+  });
+});
