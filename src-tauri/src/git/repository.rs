@@ -141,14 +141,11 @@ impl RepositoryState {
         .await
         .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))??;
 
-        // Store the validated path
-        {
-            let mut current = self.current_path.lock().await;
-            *current = Some(path.clone());
-        }
-
-        // Return initial status
-        self.get_status_internal(&path).await
+        // Only switch once the status could be read: on failure the UI keeps
+        // showing the previous repository, and commands must keep acting on it.
+        let status = self.get_status_internal(&path).await?;
+        *self.current_path.lock().await = Some(path);
+        Ok(status)
     }
 
     /// Get status of current repository.
@@ -343,6 +340,24 @@ mod tests {
         // the status must not be cached.
         let status = state.get_status().await.unwrap();
         assert_eq!(status.branch_name, "feature/payments");
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+    use crate::gitflow::test_support::init_repo;
+
+    #[tokio::test]
+    async fn a_repository_that_fails_to_open_does_not_replace_the_current_one() {
+        let (dir, _repo) = init_repo();
+        let bare = tempfile::TempDir::new().unwrap();
+        git2::Repository::init_bare(bare.path()).unwrap();
+        let state = RepositoryState::new();
+        state.open(dir.path().to_path_buf()).await.unwrap();
+
+        state.open(bare.path().to_path_buf()).await.unwrap_err();
+        assert_eq!(state.get_path().await.as_deref(), Some(dir.path()));
     }
 }
 
