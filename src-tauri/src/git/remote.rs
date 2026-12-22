@@ -425,7 +425,9 @@ pub fn fetch_remote(
     remote_name: &str,
     progress: ProgressSink,
 ) -> Result<SyncResult, GitError> {
-    let mut remote_obj = repo
+    // Its own handle: it is the one that forgets, see below.
+    let fetching = git2::Repository::open(repo.path())?;
+    let mut remote_obj = fetching
         .find_remote(remote_name)
         .map_err(|_| GitError::RemoteNotFound(remote_name.to_string()))?;
 
@@ -462,9 +464,16 @@ pub fn fetch_remote(
     opts.remote_callbacks(callbacks);
 
     // Fetch all branches (empty refspec = default)
-    remote_obj
-        .fetch(&[] as &[&str], Some(&mut opts), None)
-        .map_err(map_transport_error)?;
+    let shallow = repo.commondir().join("shallow");
+    let boundary = std::fs::read(&shallow).unwrap_or_default();
+    let fetched = remote_obj.fetch(&[] as &[&str], Some(&mut opts), None);
+    // From a local folder, libgit2 forgets where the history of a shallow clone
+    // stops. Every later walk would then fail on the commits that are not there.
+    if !boundary.is_empty() && std::fs::read(&shallow).unwrap_or_default().is_empty() {
+        std::fs::write(&shallow, boundary)
+            .map_err(|e| GitError::OperationFailed(format!("Cannot write .git/shallow: {e}")))?;
+    }
+    fetched.map_err(map_transport_error)?;
 
     let updates = updates.lock().map(|u| u.clone()).unwrap_or_default();
     // New tags and pruned branches are changes too, just not updated branches.
@@ -1266,5 +1275,25 @@ mod tests {
         assert_eq!(fresh.head().unwrap().target(), fx.work.head().unwrap().target());
         assert_eq!(fs::read_to_string(path.join("a.txt")).unwrap(), "a");
         assert!(fresh.statuses(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_shallow_clone_of_a_local_folder_survives_a_pull() {
+        use crate::gitflow::test_support::git;
+        let fx = fixture();
+        commit_file(&fx.work, "b.txt", "b");
+        push_branch(&fx.work, "origin", noop_sink()).unwrap();
+        let bare = fx.bare.to_string_lossy().replace('\\', "/");
+        let url = format!("file:///{}", bare.trim_start_matches('/'));
+        git(&fx.work, &["clone", "--quiet", "--depth=1", &url, "../shallow"]);
+        commit_file(&fx.work, "c.txt", "c");
+        push_branch(&fx.work, "origin", noop_sink()).unwrap();
+
+        let shallow = git2::Repository::open(fx._dir.path().join("shallow")).unwrap();
+        let result = pull_branch(&shallow, "origin", noop_sink()).unwrap();
+
+        assert_eq!(result.commits_transferred, 1);
+        assert_eq!(git(&shallow, &["log", "--format=%s"]), "add c.txt\nadd b.txt");
+        git(&shallow, &["fsck"]);
     }
 }
