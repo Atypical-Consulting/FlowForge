@@ -232,6 +232,10 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     const file: ConflictFile = {
       path,
       loaded: true,
+      // Blobs are decoded lossily: writing such text back would destroy the file.
+      blocked: /[\0\uFFFD]/.test(oursContent + theirsContent)
+        ? `This is not a text file (or not UTF-8). Pick a version in a terminal with "git checkout --ours" or "--theirs", then "git add" it.`
+        : undefined,
       status: deriveStatus(hunks),
       hunks,
       oursFullContent: oursContent,
@@ -367,6 +371,11 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       return false;
     }
 
+    if (file.blocked) {
+      toast.error(`Cannot resolve ${filePath}: ${file.blocked}`);
+      return false;
+    }
+
     let result: Awaited<ReturnType<typeof commands.resolveConflictFile>>;
     try {
       result = await commands.resolveConflictFile(filePath, file.resultContent);
@@ -412,7 +421,7 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
   isFileFullyResolved: (filePath: string) => {
     const file = get().files.get(filePath);
-    if (!file || !file.loaded) return false;
+    if (!file || !file.loaded || file.blocked) return false;
     return (
       file.hunks.every((h) => h.resolution !== null) &&
       !hasConflictMarkers(file.resultContent)

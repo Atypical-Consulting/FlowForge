@@ -28,6 +28,8 @@ export interface ConflictFile {
    * backend. A placeholder from the file list has empty contents and no hunks.
    */
   loaded: boolean;
+  /** Why this file cannot be resolved in the app, when that is the case. */
+  blocked?: string;
   status: FileResolutionStatus;
   hunks: ConflictHunk[];
   oursFullContent: string;

@@ -288,4 +288,18 @@ describe("conflict store", () => {
       expect(store.isFileFullyResolved("README.md")).toBe(true);
     });
   });
+
+  it("refuses to write back a file that is not text", async () => {
+    // The backend decodes blobs lossily, so saving would destroy the file.
+    mockCommands.getConflictContent.mockResolvedValue(
+      ok({ ...README_CONFLICT, ours: "\uFFFDPNG\0a", theirs: "\uFFFDPNG\0b" }),
+    );
+    const store = useConflictStore.getState();
+    const file = await store.openConflictFile("README.md");
+    store.resolveHunk("README.md", "hunk-0", "ours");
+
+    expect(await store.markFileResolved("README.md")).toBe(false);
+    expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
+    expect(file?.blocked).toMatch(/not a text file/);
+  });
 });

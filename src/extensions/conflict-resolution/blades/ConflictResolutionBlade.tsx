@@ -209,6 +209,12 @@ export function ConflictResolutionBlade({
                 Retry
               </button>
             </div>
+          ) : activeFile.blocked ? (
+            <div className="flex flex-col items-center justify-center gap-3 h-full px-6 text-center text-ctp-subtext0 text-sm">
+              <AlertTriangle className="w-6 h-6 text-ctp-yellow" />
+              <p>{activeFile.path}</p>
+              <p>{activeFile.blocked}</p>
+            </div>
           ) : (
             <ResizablePanelLayout
               autoSaveId="conflict-editor-split"
