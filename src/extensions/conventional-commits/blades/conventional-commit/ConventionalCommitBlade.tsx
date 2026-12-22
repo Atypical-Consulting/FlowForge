@@ -20,8 +20,10 @@ import { useConventionalCommit } from "../../hooks/useConventionalCommit";
 import type { ConventionalMessageParts } from "../../lib/conventional-utils";
 import type { CommitTemplate } from "../../store";
 import { useConventionalStore } from "../../store";
+import { useBladeFormGuard } from "./hooks/useBladeFormGuard";
 
 const MAX_DESCRIPTION_LENGTH = 72;
+const BLADE_ID = "conventional-commit-blade";
 
 const pickFields = ({
   commitType,
@@ -75,6 +77,7 @@ export function ConventionalCommitBlade({
 
   const store = useConventionalStore;
   const { goBack } = useBladeNavigation();
+  const { markDirty, markClean } = useBladeFormGuard(BLADE_ID);
 
   // Success state for auto-navigate
   const [commitSuccess, setCommitSuccess] = useState(false);
@@ -91,6 +94,7 @@ export function ConventionalCommitBlade({
       onCommitSuccess: () => {
         setCommitSuccess(true);
         reset();
+        markClean();
 
         if (!stayHere) {
           timerRef.current = setTimeout(() => {
@@ -120,6 +124,15 @@ export function ConventionalCommitBlade({
       prefillConventional(store.getState());
     }
   }, [initialAmend, prefillConventional]);
+
+  // Dirty form guard: mark dirty when form has content
+  useEffect(() => {
+    if (description || commitType) {
+      markDirty();
+    } else {
+      markClean();
+    }
+  }, [description, commitType, markDirty, markClean]);
 
   const isAmend = useConventionalStore((s) => s.isAmend);
   const activeTemplate = useConventionalStore((s) => s.activeTemplate);
