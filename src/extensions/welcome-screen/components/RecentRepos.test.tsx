@@ -32,16 +32,16 @@ describe("RecentRepos", () => {
     });
   });
 
-  it("does not open the repository when Enter is pressed on one of its buttons", async () => {
+  // Inside the button that opens it, a screen reader would not see them.
+  it("puts the actions of a repository beside the button that opens it", async () => {
     render(<RecentRepos />);
-    const card = await screen.findByRole("button", { name: /\/work\/app/ });
+    const open = await screen.findByRole("button", { name: /\/work\/app/ });
+    const pin = screen.getByRole("button", { name: "Pin repository" });
+    expect(open).not.toContainElement(pin);
 
-    fireEvent.keyDown(screen.getByRole("button", { name: "Pin repository" }), {
-      key: "Enter",
-    });
+    fireEvent.click(pin);
     expect(mockCommands.openRepository).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(card, { key: " " });
+    fireEvent.click(open);
     expect(mockCommands.openRepository).toHaveBeenCalledWith("/work/app");
   });
 

@@ -143,29 +143,15 @@ function TreeNode({
 
   const childNodes = Array.from(node.children);
 
-  const handleStageFolder = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    onStageFolder?.(collectAllFiles(node));
-  };
-
   return (
     <div>
       {/* Folder row */}
-      <div className="group">
-        <div
-          role="button"
-          tabIndex={0}
-          className={cn(
-            "flex items-center gap-1 px-2 py-1 cursor-pointer",
-            "hover:bg-ctp-surface0/50 text-sm text-ctp-subtext0 w-full text-left",
-          )}
+      <div className="group flex items-center pr-2 hover:bg-ctp-surface0/50">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="flex flex-1 min-w-0 items-center gap-1 pl-2 py-1 cursor-pointer text-sm text-ctp-subtext0 text-left"
           onClick={() => setExpanded(!expanded)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setExpanded(!expanded);
-            }
-          }}
         >
           <span className="w-4 flex items-center justify-center shrink-0">
             {expanded ? (
@@ -178,35 +164,28 @@ function TreeNode({
             <FileTypeIcon path={node.path} isDirectory isOpen={expanded} />
           </span>
           <span className="ml-0.5 flex-1 truncate">{node.name}</span>
-          {onStageFolder && (
-            <button
-              type="button"
-              onClick={handleStageFolder}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onStageFolder(collectAllFiles(node));
-                }
-              }}
-              className={cn(
-                "p-1 -my-0.5 rounded transition-all shrink-0",
-                "text-ctp-overlay0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-                section === "staged"
-                  ? "hover:bg-ctp-red/20 hover:text-ctp-red"
-                  : "hover:bg-ctp-green/20 hover:text-ctp-green",
-              )}
-              aria-label={`${section === "staged" ? "Unstage" : "Stage"} all files in ${node.name}`}
-              title={section === "staged" ? "Unstage folder" : "Stage folder"}
-            >
-              {section === "staged" ? (
-                <Minus className="w-3.5 h-3.5" />
-              ) : (
-                <Plus className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-        </div>
+        </button>
+        {onStageFolder && (
+          <button
+            type="button"
+            onClick={() => onStageFolder(collectAllFiles(node))}
+            className={cn(
+              "p-1 -my-0.5 rounded transition-all shrink-0",
+              "text-ctp-overlay0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+              section === "staged"
+                ? "hover:bg-ctp-red/20 hover:text-ctp-red"
+                : "hover:bg-ctp-green/20 hover:text-ctp-green",
+            )}
+            aria-label={`${section === "staged" ? "Unstage" : "Stage"} all files in ${node.name}`}
+            title={section === "staged" ? "Unstage folder" : "Stage folder"}
+          >
+            {section === "staged" ? (
+              <Minus className="w-3.5 h-3.5" />
+            ) : (
+              <Plus className="w-3.5 h-3.5" />
+            )}
+          </button>
+        )}
       </div>
 
       {/* Children with indent guide */}
