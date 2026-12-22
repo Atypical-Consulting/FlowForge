@@ -339,7 +339,7 @@ test.describe("gitflow panel", () => {
     const other = createRepo("other");
     other.commit("feat: other");
     other.git("branch", "develop");
-    other.git("config", "gitflow.branch.main", "main");
+    other.git("config", "gitflow.branch.master", "main");
     app.settings["recent-repositories"] = [
       { path: other.path, name: "other", lastOpened: 1 },
     ];
@@ -383,4 +383,25 @@ test("a double click on a button leaves its dialog open", async ({
   // A click beside it still closes it
   await page.mouse.click(5, 5);
   await expect(dialog).toHaveCount(0);
+});
+
+test("the dialog of a flow covers the whole window", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.git("branch", "develop");
+  repo.git("config", "gitflow.branch.master", "main");
+  repo.git("config", "gitflow.branch.develop", "develop");
+  await app.open(repo);
+  await page.getByText("Gitflow", { exact: true }).click();
+  await page.getByRole("button", { name: "Hotfix", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  expect(await page.getByTestId("dialog-backdrop").boundingBox()).toEqual({
+    x: 0,
+    y: 0,
+    width,
+    height,
+  });
 });
