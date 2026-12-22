@@ -144,3 +144,21 @@ test("steps past a partially staged file", async ({ app, page, repo }) => {
   await page.getByRole("button", { name: "Previous file" }).click();
   await expect(page.getByText("2 / 3")).toBeVisible();
 });
+
+test("stages files with the keyboard", async ({ app, page, repo }) => {
+  repo.commit("base", { "a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n" });
+  for (const f of ["a", "b", "c"]) repo.write(`${f}.txt`, "changed\n");
+  await app.open(repo);
+  const staged = () => repo.git("diff", "--cached", "--name-only");
+  await page.getByText("a.txt", { exact: true }).first().click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  await expect.poll(staged).toBe("b.txt");
+  // Still in the list after the row moved to the other section.
+  await expect(page.getByText("Staged Changes")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  await expect.poll(staged).toBe("a.txt\nb.txt");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Go back" })).toBeVisible();
+});

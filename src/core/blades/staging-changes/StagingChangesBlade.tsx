@@ -104,7 +104,9 @@ export function StagingChangesBlade() {
           aria-label="Changed files"
           onFocus={handleFocus}
           onBlur={handleBlur}
-          className="h-full outline-none"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a composite widget; clicking or tabbing here enables the arrow, Space and Enter shortcuts
+          tabIndex={0}
+          className="h-full outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ctp-blue"
         >
           <StagingPanel />
         </div>
