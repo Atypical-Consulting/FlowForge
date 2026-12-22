@@ -309,6 +309,15 @@ fn switch_or_delete_new_branch(
     })
 }
 
+/// Commit HEAD points at, or [`GitError::EmptyRepository`] before the first one.
+pub(crate) fn head_commit(repo: &git2::Repository) -> Result<git2::Commit<'_>, GitError> {
+    match repo.head() {
+        Ok(head) => Ok(head.peel_to_commit()?),
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Err(GitError::EmptyRepository),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Create a new branch from HEAD.
 #[tauri::command]
 pub async fn create_branch(
@@ -335,7 +344,7 @@ pub async fn create_branch(
         }
 
         // Get HEAD commit
-        let head_commit = repo.head()?.peel_to_commit()?;
+        let head_commit = head_commit(&repo)?;
 
         // Create branch
         let mut branch = repo.branch(&name, &head_commit, false)?;
@@ -1070,5 +1079,12 @@ mod tests {
         assert!(matches!(err, GitError::BranchNotMerged(_)), "got {err:?}");
         assert!(repo.find_branch("feature", git2::BranchType::Local).is_ok());
         delete_local_branch(&repo, "feature", true).unwrap();
+    }
+
+    #[test]
+    fn repository_without_commits_is_reported_as_such() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        assert!(matches!(head_commit(&repo), Err(GitError::EmptyRepository)));
     }
 }

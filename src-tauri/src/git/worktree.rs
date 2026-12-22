@@ -3,6 +3,7 @@ use specta::Type;
 use std::path::Path;
 use tauri::State;
 
+use crate::git::branch::head_commit;
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -187,11 +188,14 @@ pub fn create_worktree_internal(
 ) -> Result<WorktreeInfo, GitError> {
     let repo = git2::Repository::open(repo_path)?;
 
+    // Fail before touching anything: a worktree needs a commit to check out.
+    head_commit(&repo)?;
+
     // Resolve or create branch reference
     let reference = if let Some(ref branch_name) = options.branch {
         if options.create_branch {
             // Create new branch from HEAD
-            let head_commit = repo.head()?.peel_to_commit()?;
+            let head_commit = head_commit(&repo)?;
             repo.branch(branch_name, &head_commit, false)?;
         }
         Some(

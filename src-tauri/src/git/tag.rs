@@ -124,8 +124,7 @@ pub async fn create_tag(
                 .map_err(|e| GitError::OperationFailed(format!("Invalid OID: {}", e)))?;
             repo.find_commit(oid)?
         } else {
-            let head = repo.head()?;
-            head.peel_to_commit()?
+            crate::git::branch::head_commit(&repo)?
         };
 
         let target_obj = target_commit.as_object();

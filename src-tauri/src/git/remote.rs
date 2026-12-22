@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 use tauri::State;
 
-use crate::git::branch::ensure_no_operation_in_progress;
+use crate::git::branch::{ensure_no_operation_in_progress, head_commit};
 use crate::git::credentials::create_credentials_callback;
 use crate::git::error::GitError;
 use crate::git::RepositoryState;
@@ -119,6 +119,7 @@ fn map_transport_error(e: git2::Error) -> GitError {
 
 /// Current branch name and tip, refusing detached HEAD.
 fn current_branch(repo: &git2::Repository, verb: &str) -> Result<(String, git2::Oid), GitError> {
+    head_commit(repo)?;
     let head = repo.head()?;
     if !head.is_branch() {
         return Err(GitError::OperationFailed(format!(
