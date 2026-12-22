@@ -11,6 +11,18 @@ function createTestActor() {
   return actor;
 }
 
+type Actor = ReturnType<typeof createTestActor>;
+
+function openDiff(actor: Actor, filePath: string, from?: string) {
+  actor.send({
+    type: "PUSH_BLADE",
+    bladeType: "diff",
+    title: filePath,
+    props: { source: { mode: "staging", filePath, staged: false } },
+    from,
+  });
+}
+
 describe("navigationMachine", () => {
   // Register test workflows and singleton blade types
   beforeEach(() => {
@@ -521,32 +533,95 @@ describe("navigationMachine", () => {
   });
 
   it("21. machine.provide() can override guards for testing", () => {
-    const testMachine = navigationMachine.provide({
-      guards: {
-        isNotSingleton: () => true,
-      },
-    });
-
-    const actor = createActor(testMachine);
+    const actor = createActor(
+      navigationMachine.provide({ guards: { exceedsMaxDepth: () => true } }),
+    );
     actor.start();
-
-    actor.send({
-      type: "PUSH_BLADE",
-      bladeType: "settings",
-      title: "Settings",
-      props: {} as Record<string, never>,
-    });
-    actor.send({
-      type: "PUSH_BLADE",
-      bladeType: "settings",
-      title: "Settings 2",
-      props: {} as Record<string, never>,
-    });
-
-    // Guard overridden: duplicate allowed
-    expect(actor.getSnapshot().context.bladeStack).toHaveLength(3);
-
+    openDiff(actor, "a.ts");
+    expect(actor.getSnapshot().context.bladeStack).toHaveLength(1);
     actor.stop();
+  });
+
+  // --- Blades open next to the blade they come from ---
+
+  describe("opening from a blade", () => {
+    const stack = (actor: Actor) =>
+      actor.getSnapshot().context.bladeStack.map((b) => b.title);
+    const idAt = (actor: Actor, index: number) =>
+      actor.getSnapshot().context.bladeStack[index].id;
+
+    it("replaces what was opened from there before", () => {
+      const actor = createTestActor();
+      openDiff(actor, "a.ts", "root");
+      openDiff(actor, "a.ts/child");
+      openDiff(actor, "b.ts", "root");
+      expect(stack(actor)).toEqual(["Changes", "b.ts"]);
+      expect(actor.getSnapshot().context.lastAction).toBe("replace");
+      actor.stop();
+    });
+
+    it("keeps the blade that already shows the same thing", () => {
+      const actor = createTestActor();
+      openDiff(actor, "a.ts", "root");
+      const id = idAt(actor, 1);
+      openDiff(actor, "a.ts", "root");
+      expect(idAt(actor, 1)).toBe(id);
+      openDiff(actor, "child");
+      openDiff(actor, "a.ts", "root");
+      expect(stack(actor)).toEqual(["Changes", "a.ts"]);
+      expect(idAt(actor, 1)).toBe(id);
+      actor.stop();
+    });
+
+    it("asks before closing a blade with unsaved changes", () => {
+      const actor = createTestActor();
+      openDiff(actor, "a.ts", "root");
+      const id = idAt(actor, 1);
+      actor.send({ type: "MARK_DIRTY", bladeId: id });
+      openDiff(actor, "b.ts", "root");
+      expect(actor.getSnapshot().value).toBe("confirmingDiscard");
+      expect(idAt(actor, 1)).toBe(id);
+
+      actor.send({ type: "CANCEL_DISCARD" });
+      expect(stack(actor)).toEqual(["Changes", "a.ts"]);
+
+      openDiff(actor, "b.ts", "root");
+      actor.send({ type: "CONFIRM_DISCARD" });
+      expect(stack(actor)).toEqual(["Changes", "b.ts"]);
+      expect(actor.getSnapshot().context.dirtyBladeIds).toEqual({});
+      actor.stop();
+    });
+
+    it("keeps guarding the unsaved blades that stay open", () => {
+      const actor = createTestActor();
+      openDiff(actor, "form");
+      openDiff(actor, "other form");
+      const [form, other] = [idAt(actor, 1), idAt(actor, 2)];
+      actor.send({ type: "MARK_DIRTY", bladeId: form });
+      actor.send({ type: "MARK_DIRTY", bladeId: other });
+      actor.send({ type: "POP_BLADE" });
+      actor.send({ type: "CONFIRM_DISCARD" });
+      expect(actor.getSnapshot().context.dirtyBladeIds).toEqual({
+        [form]: true,
+      });
+      actor.stop();
+    });
+
+    it("replaces the given blade, and closes what followed it", () => {
+      const actor = createTestActor();
+      openDiff(actor, "folder");
+      const folder = idAt(actor, 1);
+      openDiff(actor, "file");
+      actor.send({
+        type: "REPLACE_BLADE",
+        bladeType: "diff",
+        title: "subfolder",
+        props: {},
+        from: folder,
+      });
+      expect(stack(actor)).toEqual(["Changes", "subfolder"]);
+      actor.stop();
+    });
   });
 
   // --- Additional dirty-form scenarios ---
@@ -769,35 +844,27 @@ describe("navigationMachine", () => {
     actor.stop();
   });
 
-  it("singleton duplicate push triggers notifySingletonExists (not silently dropped)", () => {
-    const notifyFn = vi.fn();
-    const testMachine = navigationMachine.provide({
-      actions: {
-        notifySingletonExists: notifyFn,
-      },
-    });
+  it("opening a singleton again returns to it", () => {
+    const actor = createTestActor();
+    const openSettings = () =>
+      actor.send({
+        type: "PUSH_BLADE",
+        bladeType: "settings",
+        title: "Settings",
+        props: {},
+      });
+    openSettings();
+    const { id } = actor.getSnapshot().context.bladeStack[1];
+    openDiff(actor, "a.ts");
+    openSettings();
 
-    const actor = createActor(testMachine);
-    actor.start();
-
-    actor.send({
-      type: "PUSH_BLADE",
-      bladeType: "settings",
-      title: "Settings",
-      props: {} as Record<string, never>,
-    });
-    actor.send({
-      type: "PUSH_BLADE",
-      bladeType: "settings",
-      title: "Settings",
-      props: {} as Record<string, never>,
-    });
-
-    // Stack should still be 2 (root + settings, not 3)
-    expect(actor.getSnapshot().context.bladeStack).toHaveLength(2);
-    // But the action should have been called
-    expect(notifyFn).toHaveBeenCalled();
-
+    const { bladeStack, lastAction } = actor.getSnapshot().context;
+    expect(bladeStack.map((b) => b.type)).toEqual([
+      "staging-changes",
+      "settings",
+    ]);
+    expect(bladeStack[1].id).toBe(id);
+    expect(lastAction).toBe("pop");
     actor.stop();
   });
 
