@@ -80,7 +80,7 @@ pub async fn extension_fetch_manifest(git_url: String) -> Result<ExtensionFetchR
     let unique_id = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis();
+        .as_nanos();
     let temp_path = temp_base.join(format!("ext-{}", unique_id));
 
     let url_clone = git_url.clone();
