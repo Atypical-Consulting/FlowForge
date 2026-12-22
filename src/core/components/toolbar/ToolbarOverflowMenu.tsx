@@ -22,6 +22,17 @@ function OverflowMenuItem({ action, onSelect }: OverflowMenuItemProps) {
   const { loading, run } = useToolbarActionState(action);
   const shortcut = useToolbarActionShortcut(action);
 
+  // A widget (theme switch, account badge) works by itself; its action does not.
+  if (action.renderCustom) {
+    return (
+      <div className="flex items-center gap-2 px-3 py-1 text-sm text-ctp-subtext1">
+        <Icon className="w-4 h-4 shrink-0" />
+        <span className="flex-1 whitespace-nowrap">{action.label}</span>
+        {action.renderCustom(action, 0)}
+      </div>
+    );
+  }
+
   return (
     <button
       type="button"

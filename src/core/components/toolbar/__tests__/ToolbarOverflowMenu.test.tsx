@@ -93,6 +93,31 @@ describe("ToolbarOverflowMenu", () => {
     expect(screen.queryByText("Ctrl+K")).not.toBeInTheDocument();
   });
 
+  it("offers the widget itself, not a dead entry", () => {
+    const onClick = vi.fn();
+    render(
+      <ToolbarOverflowMenu
+        actions={[
+          {
+            ...createBranch,
+            label: "Theme",
+            renderCustom: () => (
+              <button type="button" onClick={onClick}>
+                Dark theme
+              </button>
+            ),
+          },
+        ]}
+      />,
+    );
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Dark theme" }));
+    expect(onClick).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole("menuitem", { name: "Theme" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("is operable from the keyboard and keeps its keys to itself", () => {
     const outside = vi.fn();
     render(
