@@ -146,4 +146,18 @@ describe("StagingChangesBlade", () => {
     expect(useUIStore.getState().stagingSelectedFile?.path).toBe("c.ts");
     act(() => useUIStore.getState().setStagingFilter(""));
   });
+  it("leaves Enter to a focused button", async () => {
+    mockCommands.getStagingStatus.mockResolvedValue(
+      ok(
+        createStagingStatus({ unstaged: [createFileChange({ path: "a.ts" })] }),
+      ),
+    );
+    render(<StagingChangesBlade />);
+    const button = await screen.findByTitle("Stage all changed files");
+    act(() => button.focus());
+    // False would mean preventDefault(): the browser would not click it.
+    expect(fireEvent.keyDown(button, { key: "Enter", code: "Enter" })).toBe(
+      true,
+    );
+  });
 });
