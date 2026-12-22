@@ -5,6 +5,7 @@ import { toast } from "@/framework/stores/toast";
 import type { RepoStatus } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
+import { queryClient } from "../../../lib/queryClient";
 import type { GitOpsStore } from "./index";
 import type { GitOpsMiddleware } from "./types";
 
@@ -48,11 +49,32 @@ export const createRepositorySlice: StateCreator<
     try {
       const result = await commands.openRepository(path);
       if (result.status === "ok") {
+        const previousPath = get().repoStatus?.repoPath;
+        const isSwitch =
+          !!previousPath && previousPath !== result.data.repoPath;
+        // Nothing of the previous repository may survive: selections, lists,
+        // open blades, cached history.
+        if (isSwitch) resetAllStores();
         set(
           { repoStatus: result.data, repoIsLoading: false },
           undefined,
           "gitOps:repo/openOk",
         );
+        if (previousPath !== result.data.repoPath) {
+          void queryClient.resetQueries();
+        }
+        if (isSwitch) {
+          getNavigationActor().send({ type: "RESET_STACK" });
+          // The panels stay mounted, so nobody else reloads their lists.
+          void Promise.allSettled([
+            get().reloadBranchLists(),
+            get().loadTags(),
+            get().loadStashes(),
+            get().loadWorktrees(),
+            get().loadUndoInfo(),
+            get().refreshGitflow(),
+          ]);
+        }
       } else {
         const errorMsg = getErrorMessage(result.error);
         set(
