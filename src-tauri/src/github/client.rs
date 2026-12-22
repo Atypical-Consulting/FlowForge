@@ -129,28 +129,38 @@ pub(super) async fn check_response_status(resp: reqwest::Response) -> Result<req
 
     match status.as_u16() {
         401 => Err(GitHubError::NotAuthenticated),
-        403 => {
-            // Check for rate limit exhaustion
-            let rate_remaining = resp
-                .headers()
-                .get("x-ratelimit-remaining")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<u32>().ok());
-
-            if rate_remaining == Some(0) {
-                Err(GitHubError::RateLimitExceeded(
-                    "GitHub API rate limit exceeded".to_string(),
-                ))
-            } else {
-                Err(GitHubError::Forbidden(error_text(resp).await))
-            }
-        }
+        // Primary limit: no requests remaining. Secondary limits: a 429, or a
+        // 403 that says how long to wait.
+        403 | 429 => match rate_limit_wait(&resp) {
+            Some(minutes) => Err(GitHubError::RateLimitExceeded(format!(
+                "GitHub API rate limit exceeded, try again in {minutes} min"
+            ))),
+            None => Err(GitHubError::Forbidden(error_text(resp).await)),
+        },
         404 => Err(GitHubError::NotFound(error_text(resp).await)),
         405 => Err(GitHubError::MergeNotAllowed(error_text(resp).await)),
         409 => Err(GitHubError::HeadChanged(error_text(resp).await)),
         422 => Err(GitHubError::ValidationFailed(error_text(resp).await)),
         _ => Err(GitHubError::ApiError(error_text(resp).await)),
     }
+}
+
+/// Minutes to wait if the response is a rate limit refusal.
+fn rate_limit_wait(resp: &reqwest::Response) -> Option<u64> {
+    let header = |name: &str| resp.headers().get(name)?.to_str().ok()?.parse::<u64>().ok();
+    let seconds = if let Some(seconds) = header("retry-after") {
+        seconds
+    } else if header("x-ratelimit-remaining") == Some(0) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        header("x-ratelimit-reset").unwrap_or(now).saturating_sub(now)
+    } else if resp.status().as_u16() == 429 {
+        60 // GitHub asks for at least a minute when it gives no other hint
+    } else {
+        return None;
+    };
+    Some(seconds.div_ceil(60).max(1))
 }
 
 /// What went wrong, in words. GitHub answers errors with a JSON object holding
@@ -287,5 +297,24 @@ mod tests {
             failure(502, &[], "<html>").await.to_string(),
             "API error: GitHub answered 502 Bad Gateway"
         );
+    }
+
+    #[tokio::test]
+    async fn every_kind_of_rate_limit_is_recognised() {
+        for (status, headers) in [
+            (403, &[("x-ratelimit-remaining", "0")][..]),
+            (403, &[("retry-after", "30")][..]),
+            (429, &[][..]),
+        ] {
+            assert_eq!(
+                failure(status, headers, "{}").await.to_string(),
+                "Rate limit exceeded: GitHub API rate limit exceeded, try again in 1 min"
+            );
+        }
+        let remaining = [("x-ratelimit-remaining", "12")];
+        assert!(matches!(
+            failure(403, &remaining, "{}").await,
+            GitHubError::Forbidden(_)
+        ));
     }
 }
