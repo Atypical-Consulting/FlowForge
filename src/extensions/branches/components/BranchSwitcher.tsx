@@ -32,6 +32,7 @@ interface BranchSwitcherProps {
 
 export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [searchQuery, setSearchQuery] = useState("");
@@ -59,6 +60,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
       loadAllBranches(true);
       setSearchQuery("");
       setHighlightedIndex(-1);
+      searchRef.current?.focus();
     }
   }, [isOpen, loadAllBranches]);
 
@@ -122,6 +124,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
         case "Escape":
           e.preventDefault();
           closePanels();
+          triggerRef.current?.focus();
           break;
         case "ArrowDown":
           e.preventDefault();
@@ -167,6 +170,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={toggleBranchDropdown}
         onKeyDown={handleKeyDown}

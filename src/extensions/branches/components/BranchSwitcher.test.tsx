@@ -3,6 +3,7 @@ import {
   act,
   createBranchInfo,
   createRepoStatus,
+  fireEvent,
   ok,
   render,
   screen,
@@ -17,6 +18,7 @@ const mockCommands = vi.hoisted(() => ({
 
 vi.mock("../../../bindings", () => ({ commands: mockCommands }));
 
+import { usePreferencesStore } from "../../../core/stores/domain/preferences";
 import { BranchSwitcher } from "./BranchSwitcher";
 
 describe("BranchSwitcher current branch indicator", () => {
@@ -76,5 +78,41 @@ describe("BranchSwitcher current branch indicator", () => {
     expect(screen.getByLabelText("Branch: main")).toBeInTheDocument();
     // The repository status itself was refreshed as well (header consumers)
     expect(useGitOpsStore.getState().repoStatus?.branchName).toBe("main");
+  });
+});
+
+describe("BranchSwitcher keyboard use", () => {
+  const branches = ["main", "alpha", "beta", "beta-2"].map((name) =>
+    createBranchInfo({ name, isHead: name === "main" }),
+  );
+
+  async function open(list = branches) {
+    const onSelect = vi.fn();
+    mockCommands.listAllBranches.mockResolvedValue(ok(list));
+    useGitOpsStore.setState({
+      repoStatus: createRepoStatus({ branchName: "main" }),
+      branchAllList: list,
+    });
+    await act(async () => {
+      render(<BranchSwitcher onSelectBranch={onSelect} />);
+    });
+    // What the mod+B command does.
+    await act(async () =>
+      usePreferencesStore.setState({ navBranchDropdownOpen: true }),
+    );
+    return onSelect;
+  }
+
+  beforeEach(() => {
+    usePreferencesStore.setState({ navBranchDropdownOpen: false });
+  });
+
+  it("puts the focus in the filter when it opens, and back when it closes", async () => {
+    await open();
+    const filter = screen.getByPlaceholderText("Filter branches...");
+    expect(filter).toHaveFocus();
+
+    fireEvent.keyDown(filter, { key: "Escape" });
+    expect(screen.getByLabelText("Branch: main")).toHaveFocus();
   });
 });
