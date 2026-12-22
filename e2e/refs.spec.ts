@@ -78,3 +78,34 @@ test("a pull with conflicts keeps uncommitted work", async ({
   expect(repo.read("src/util.ts")).toBe("unsaved\n");
   expect(repo.read("README.md")).toBe("# Ours\n");
 });
+
+test("thousands of tags do not weigh on the window", async ({
+  app,
+  page,
+  repo,
+}) => {
+  const oid = repo.git("rev-parse", "HEAD");
+  app.stubs.set("list_tags", () => ({
+    ok: Array.from({ length: 5000 }, (_, i) => ({
+      name: `v${i}`,
+      oid,
+      targetOid: oid,
+      message: i % 2 ? `Release ${i}` : null,
+      tagger: null,
+      isAnnotated: i % 2 === 1,
+      createdAtMs: 0,
+    })),
+  }));
+  await app.open(repo);
+  const tags = page.locator('[data-section-id="tags"]');
+  await expect(tags.getByTestId("sidebar-section-count")).toHaveText("5000");
+  await tags.getByText("Tags", { exact: true }).click();
+  await expect(tags.getByText("v0", { exact: true })).toBeVisible();
+  expect(await tags.locator("*").count()).toBeLessThan(5000);
+  // The last one is where it would be with all of them drawn
+  await tags.evaluate((el) => {
+    const scroller = el.parentElement as HTMLElement;
+    scroller.scrollTop = scroller.scrollHeight;
+  });
+  await expect(tags.getByText("v4999", { exact: true })).toBeAttached();
+});

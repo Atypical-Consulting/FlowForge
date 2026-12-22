@@ -1,6 +1,8 @@
 import { Plus, Tag } from "lucide-react";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
+import type { TagInfo } from "@/bindings";
+import { chunksOf, LazyRows } from "@/core/blades/_shared/LazyRows";
 import { SidebarListStatus } from "@/core/components/sidebar/SidebarListStatus";
 import { EmptyState } from "@/core/components/ui/EmptyState";
 import { useGitOpsStore as useTagStore } from "@/core/stores/domain/git-ops";
@@ -8,6 +10,10 @@ import { openBlade } from "@/framework/layout/bladeOpener";
 import { confirm } from "@/framework/stores/confirm";
 import { CreateTagDialog } from "./CreateTagDialog";
 import { TagItem } from "./TagItem";
+
+/** One or two lines, and the gap before the next row. */
+const heightOf = (tags: TagInfo[]) =>
+  tags.reduce((sum, tag) => sum + (tag.message ? 48 : 32), 0);
 
 interface TagListProps {
   showCreateDialog: boolean;
@@ -73,17 +79,24 @@ export function TagList({
             }
           />
         ) : (
-          tags.map((tag) => (
-            <TagItem
-              key={tag.name}
-              tag={tag}
-              // Lightweight tags point straight at a commit; annotated tags
-              // are peeled by the backend into `targetOid`.
-              onSelect={() =>
-                openBlade("commit-details", { oid: tag.targetOid })
+          chunksOf(tags).map((chunk, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the list
+            <LazyRows key={i} height={heightOf(chunk)}>
+              {() =>
+                chunk.map((tag) => (
+                  <TagItem
+                    key={tag.name}
+                    tag={tag}
+                    // Lightweight tags point straight at a commit; annotated tags
+                    // are peeled by the backend into `targetOid`.
+                    onSelect={() =>
+                      openBlade("commit-details", { oid: tag.targetOid })
+                    }
+                    onDelete={() => handleDelete(tag.name)}
+                  />
+                ))
               }
-              onDelete={() => handleDelete(tag.name)}
-            />
+            </LazyRows>
           ))
         )}
       </div>
