@@ -24,7 +24,17 @@ export function ListFooter({
       <span className="flex-1 text-ctp-red">
         Could not load more: {query.error?.message}
       </span>
-      <Button variant="ghost" size="sm" onClick={() => query.fetchNextPage()}>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={(e) => {
+          // This button goes away: leave the keyboard in the list
+          e.currentTarget
+            .closest<HTMLElement>("[data-virtuoso-scroller]")
+            ?.focus();
+          query.fetchNextPage();
+        }}
+      >
         Retry
       </Button>
     </div>
