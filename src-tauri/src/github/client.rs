@@ -13,6 +13,21 @@ use serde::Serialize;
 use super::error::GitHubError;
 use super::token;
 
+#[cfg(test)]
+tokio::task_local! {
+    /// Address that tests answer at instead of GitHub.
+    pub(super) static TEST_SERVER: String;
+}
+
+/// `address`, except in tests.
+pub(super) fn server(address: &str) -> String {
+    #[cfg(test)]
+    if let Ok(server) = TEST_SERVER.try_with(String::clone) {
+        return server;
+    }
+    address.to_string()
+}
+
 /// Make an authenticated GET request to the GitHub REST API.
 ///
 /// Retrieves the OAuth token from the OS keychain, sets required headers,

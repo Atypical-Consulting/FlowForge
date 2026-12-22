@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use super::client::check_response_status;
+use super::client::{check_response_status, server};
 use super::error::GitHubError;
 use super::types::{AuthResult, GitHubUser};
 
@@ -82,7 +82,7 @@ pub async fn fetch_github_user(
     token: &str,
 ) -> Result<(GitHubUser, Vec<String>), GitHubError> {
     let resp = client
-        .get("https://api.github.com/user")
+        .get(server("https://api.github.com") + "/user")
         .header("Authorization", format!("Bearer {}", token))
         .header("User-Agent", "FlowForge-Desktop")
         .header("Accept", "application/json")
