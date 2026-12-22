@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DiffHunkDetail } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { changedLineIds, type LineId, selectedRanges } from "../lib/diffUtils";
@@ -52,6 +52,10 @@ export function useLineStaging({
     setSelectedLines(new Set());
     lastClickedLine.current = null;
   }, []);
+
+  // Line numbers only mean something for the hunks they were ticked in.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: hunks is the trigger
+  useEffect(clearSelection, [hunks]);
 
   const { mutate, isPending: isLineStagingPending } = useMutation({
     mutationFn: async () => {

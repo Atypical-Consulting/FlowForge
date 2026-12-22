@@ -76,4 +76,11 @@ describe("useLineStaging", () => {
       ["a", 0, [{ start: 5, end: 5, kind: "deletion" }]],
     ]);
   });
+
+  it("drops the selection when the hunks change under it", () => {
+    const { result, rerender } = setup();
+    act(() => result.current.toggleLine("+5"));
+    rerender({ hunks: [...HUNKS] });
+    expect(result.current.hasSelection).toBe(false);
+  });
 });

@@ -3,6 +3,9 @@ import { useCallback } from "react";
 import type { DiffHunkDetail } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 
+/** Stable, so that "no hunks yet" is not a change on every render. */
+const NO_HUNKS: DiffHunkDetail[] = [];
+
 interface UseHunkStagingOptions {
   filePath: string;
   staged: boolean;
@@ -63,7 +66,7 @@ export function useHunkStaging({
     stageHunksMutation.isPending || unstageHunksMutation.isPending;
 
   const hunks: DiffHunkDetail[] =
-    hunkQuery.data?.status === "ok" ? hunkQuery.data.data : [];
+    hunkQuery.data?.status === "ok" ? hunkQuery.data.data : NO_HUNKS;
 
   return {
     hunks,
