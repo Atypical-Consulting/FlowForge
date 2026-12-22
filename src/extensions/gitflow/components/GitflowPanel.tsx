@@ -99,7 +99,7 @@ export function GitflowPanel() {
           <button
             type="button"
             onClick={() => setShowInitDialog(true)}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium bg-ctp-blue hover:bg-ctp-blue/80 rounded transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium bg-ctp-blue text-ctp-base hover:bg-ctp-blue/80 rounded transition-colors"
           >
             <GitBranch className="w-4 h-4" />
             Initialize Gitflow
