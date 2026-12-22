@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { toast } from "@/framework/stores/toast";
 import type { GraphEdge, GraphNode } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
@@ -93,6 +94,7 @@ export const createTopologySlice: StateCreator<
         });
       }
     } catch (e) {
+      if (myToken !== topologyLoadToken) return;
       set({ topologyError: String(e), topologyIsLoading: false });
     }
   },
@@ -105,6 +107,7 @@ export const createTopologySlice: StateCreator<
     // it and invalidate the page we are about to fetch at this offset.
     const myToken = ++topologyLoadToken;
     set({ topologyIsLoading: true }, undefined, "gitOps:topology/loadMore");
+    let failure: string;
     try {
       const result = await commands.getCommitGraph(
         LOAD_MORE_AMOUNT,
@@ -128,15 +131,16 @@ export const createTopologySlice: StateCreator<
           undefined,
           "gitOps:topology/loadMoreOk",
         );
-      } else {
-        set({
-          topologyError: getErrorMessage(result.error),
-          topologyIsLoading: false,
-        });
+        return;
       }
+      failure = getErrorMessage(result.error);
     } catch (e) {
-      set({ topologyError: String(e), topologyIsLoading: false });
+      failure = String(e);
     }
+    if (myToken !== topologyLoadToken) return;
+    // Keep the commits on screen: `topologyError` replaces the whole graph.
+    set({ topologyIsLoading: false });
+    toast.error(`Could not load more commits: ${failure}`);
   },
 
   selectCommit: (oid) =>

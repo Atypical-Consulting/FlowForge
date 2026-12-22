@@ -1,3 +1,4 @@
+import { useToastStore } from "@/framework/stores/toast";
 import {
   createBranchInfo,
   createStashEntry,
@@ -588,6 +589,26 @@ describe("useGitOpsStore", () => {
       expect(new Set(state.nodes.map((n) => n.oid)).size).toBe(600);
       expect(state.topologyCurrentOffset).toBe(600);
       expect(state.topologyHasMore).toBe(true);
+    });
+
+    it("a failed 'Load More' keeps the commits already shown", async () => {
+      mockCommands.getCommitGraph.mockResolvedValueOnce(
+        ok({ nodes: makeNodes(100, "c"), edges: [] }),
+      );
+      await useGitOpsStore.getState().loadGraph();
+      mockCommands.getCommitGraph.mockResolvedValueOnce(
+        err({ type: "Internal", message: "disk gone" }),
+      );
+
+      await useGitOpsStore.getState().loadMore();
+
+      const state = useGitOpsStore.getState();
+      expect(state.topologyError).toBeNull(); // would replace the graph
+      expect(state.nodes).toHaveLength(100);
+      expect(state.topologyIsLoading).toBe(false);
+      expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+        "Could not load more commits: disk gone",
+      ]);
     });
   });
 });
