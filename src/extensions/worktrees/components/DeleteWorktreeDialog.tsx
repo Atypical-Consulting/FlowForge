@@ -106,7 +106,7 @@ export function DeleteWorktreeDialog({
           </p>
 
           {worktree?.path && (
-            <p className="text-xs text-ctp-subtext0 font-mono bg-ctp-surface0 p-2 rounded">
+            <p className="text-xs text-ctp-subtext0 font-mono bg-ctp-surface0 p-2 rounded break-all">
               {worktree.path}
             </p>
           )}
