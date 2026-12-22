@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AlertCircle, FolderOpen, GitFork } from "lucide-react";
 import { motion } from "motion/react";
@@ -105,50 +106,26 @@ export function WelcomeContent() {
       document.removeEventListener("clone-repository-dialog", handler);
   }, []);
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(true);
-  }, []);
+  // Tauri handles file drops itself: the DOM drop event has no file path
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent(
+      async ({ payload }) => {
+        if (payload.type === "over") return;
+        setIsDragOver(payload.type === "enter");
+        if (payload.type !== "drop" || !payload.paths[0]) return;
 
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-  }, []);
-
-  const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setIsDragOver(false);
-      clearError();
-
-      const items = e.dataTransfer.items;
-      if (!items || items.length === 0) return;
-
-      // Try to get the path from the dropped item
-      const item = items[0];
-      if (item.kind !== "file") return;
-
-      const file = item.getAsFile();
-      if (!file) return;
-
-      // In Tauri, dropped files have a path property
-      const path = (file as File & { path?: string }).path;
-      if (!path) {
-        console.error("Could not get path from dropped item");
-        return;
-      }
-
-      try {
-        await openOrOfferInit(path);
-      } catch (e) {
-        console.error("Failed to open dropped repository:", e);
-      }
-    },
-    [openOrOfferInit, clearError],
-  );
+        clearError();
+        try {
+          await openOrOfferInit(payload.paths[0]);
+        } catch (e) {
+          console.error("Failed to open dropped repository:", e);
+        }
+      },
+    );
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+  }, [openOrOfferInit, clearError]);
 
   // Show Init Repo blade in standalone mode
   if (showInitRepo && pendingInitPath) {
@@ -191,9 +168,6 @@ export function WelcomeContent() {
       className={`relative flex flex-col items-center justify-center min-h-[calc(100vh-3.5rem)] p-8 transition-colors ${
         isDragOver ? "bg-ctp-blue/10" : ""
       }`}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
     >
       {/* Animated background */}
       <AnimatedGradientBg />
