@@ -8,7 +8,7 @@ use crate::git::cli::{git_available, run_git};
 use crate::git::commit::intent_to_add_paths;
 use crate::git::diff::{apply_changes, file_diff_options, file_patch, hunk_id};
 use crate::git::error::GitError;
-use crate::git::repository::{RepositoryState, file_statuses};
+use crate::git::repository::{RepositoryState, Untracked, file_statuses};
 
 /// Status of a file in the working directory or index.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -349,12 +349,7 @@ fn unstage_hunks_in_repo(
 }
 
 pub(crate) fn staging_status(repo: &git2::Repository) -> Result<StagingStatus, GitError> {
-    let mut opts = git2::StatusOptions::new();
-    opts.include_untracked(true)
-        .recurse_untracked_dirs(true)
-        .include_ignored(false);
-
-    let statuses = file_statuses(repo, &mut opts)?;
+    let statuses = file_statuses(repo, Untracked::Files)?;
     let announced = intent_to_add_paths(&repo.index()?);
 
     let mut staged = Vec::new();
@@ -640,12 +635,17 @@ pub async fn unstage_files(
 }
 
 fn stage_all_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
-    let mut opts = git2::StatusOptions::new();
-    opts.show(git2::StatusShow::Workdir)
-        .include_untracked(true)
-        .recurse_untracked_dirs(true);
-    let paths: Vec<String> =
-        file_statuses(repo, &mut opts)?.into_iter().map(|(path, _)| path).collect();
+    use git2::Status;
+    let in_workdir = Status::WT_NEW
+        | Status::WT_MODIFIED
+        | Status::WT_DELETED
+        | Status::WT_TYPECHANGE
+        | Status::CONFLICTED;
+    let paths: Vec<String> = file_statuses(repo, Untracked::Files)?
+        .into_iter()
+        .filter(|(_, status)| status.intersects(in_workdir))
+        .map(|(path, _)| path)
+        .collect();
     stage_paths(repo, &paths)
 }
 
@@ -1678,5 +1678,24 @@ mod tests {
         stage_all_in_repo(&repo).unwrap();
 
         assert_eq!(git(&repo, &["status", "--short"]), "A  d\nD  d/f");
+    }
+
+    #[test]
+    fn a_nested_gitignore_can_bring_a_file_back() {
+        use crate::gitflow::test_support::{commit_file, git, init_repo, write_file};
+        let (dir, repo) = init_repo();
+        commit_file(&repo, ".gitignore", "*.log\n", "ignore");
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        commit_file(&repo, "sub/.gitignore", "!keep.log\n", "except");
+        for name in ["root.log", "sub/keep.log", "sub/other.log", "sub/new.txt"] {
+            write_file(&repo, name, "x\n");
+        }
+
+        let mut untracked = staging_status(&repo).unwrap().untracked;
+        untracked.sort_by(|a, b| a.path.cmp(&b.path));
+        let paths: Vec<&str> = untracked.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, ["sub/keep.log", "sub/new.txt"]);
+        stage_all_in_repo(&repo).unwrap();
+        assert_eq!(git(&repo, &["status", "--short"]), "A  sub/keep.log\nA  sub/new.txt");
     }
 }

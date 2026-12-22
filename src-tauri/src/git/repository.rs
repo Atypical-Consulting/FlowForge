@@ -117,20 +117,34 @@ pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
     INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Path and status of the files that `opts` asks for, as git sees them.
+/// Which untracked files [`file_statuses`] lists.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Untracked {
+    No,
+    /// Not what is inside untracked folders.
+    Folders,
+    Files,
+}
+
+/// Path and status of the changed files, as git sees them.
 ///
-/// libgit2 takes the files a sparse checkout leaves out for deleted ones, and
-/// those that go through an external filter for edited ones once touched.
+/// libgit2 takes the files a sparse checkout leaves out for deleted ones, those
+/// that go through an external filter for edited ones once touched, and does
+/// not let a nested `.gitignore` bring back what one above it ignores.
 pub(crate) fn file_statuses(
     repo: &git2::Repository,
-    opts: &mut git2::StatusOptions,
+    untracked: Untracked,
 ) -> Result<Vec<(String, git2::Status)>, GitError> {
     use git2::Status;
     const SKIP_WORKTREE: u16 = 1 << 14;
 
     let index = repo.index()?;
+    let mut opts = git2::StatusOptions::new();
+    opts.include_ignored(false)
+        .include_untracked(untracked != Untracked::No)
+        .recurse_untracked_dirs(untracked == Untracked::Files);
     let mut files: Vec<(String, Status)> = repo
-        .statuses(Some(opts))?
+        .statuses(Some(&mut opts))?
         .iter()
         .map(|entry| (entry.path().unwrap_or("").to_string(), entry.status()))
         .collect();
@@ -172,12 +186,36 @@ pub(crate) fn file_statuses(
             }
         }
     }
+    if untracked != Untracked::No && has_nested_unignore(repo, &index) {
+        let args = ["ls-files", "--others", "--exclude-standard", "-z"];
+        let output = run_git(repo, &args, &[], &[]).unwrap_or_default();
+        let known: HashSet<String> = files.iter().map(|(path, _)| path.clone()).collect();
+        let is_new = |path: &str| {
+            !path.is_empty()
+                && !known.contains(path)
+                // Within an untracked folder that is listed as such.
+                && !path.match_indices('/').any(|(i, _)| known.contains(&path[..=i]))
+        };
+        for path in String::from_utf8_lossy(&output).split('\0').filter(|path| is_new(path)) {
+            files.push((path.to_string(), Status::WT_NEW));
+        }
+    }
     files.retain(|(path, status)| {
         // The folder of a submodule in conflict is no untracked repository.
         let folder = path.strip_suffix('/');
         !status.is_empty() && !folder.is_some_and(|folder| conflicted.contains(folder))
     });
     Ok(files)
+}
+
+/// Whether a tracked `.gitignore` below the root has a `!pattern`.
+fn has_nested_unignore(repo: &git2::Repository, index: &git2::Index) -> bool {
+    let Some(workdir) = repo.workdir() else { return false };
+    index.iter().any(|entry| {
+        entry.path.ends_with(b"/.gitignore")
+            && std::fs::read_to_string(workdir.join(&*String::from_utf8_lossy(&entry.path)))
+                .is_ok_and(|rules| rules.lines().any(|line| line.starts_with('!')))
+    })
 }
 
 /// Keep edits made in the same second as the last index write visible to git.
@@ -322,12 +360,7 @@ impl RepositoryState {
             };
 
             // Check if working directory is dirty
-            // Use fast options - don't recurse into untracked directories deeply
-            let mut opts = git2::StatusOptions::new();
-            opts.include_untracked(true)
-                .recurse_untracked_dirs(false);
-
-            let is_dirty = !file_statuses(&repo, &mut opts)?.is_empty();
+            let is_dirty = !file_statuses(&repo, Untracked::Folders)?.is_empty();
 
             // Extract repo name from path
             let repo_name = path

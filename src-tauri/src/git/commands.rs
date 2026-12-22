@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::git::error::GitError;
-use crate::git::repository::{RepoStatus, RepositoryState, file_statuses, repository_root};
+use crate::git::repository::{RepoStatus, RepositoryState, Untracked, file_statuses, repository_root};
 use crate::git::watcher::{WatcherState, start_watching, stop_watching};
 
 /// Quick health check result for a repository.
@@ -159,10 +159,7 @@ pub async fn get_repo_health_quick(path: String) -> Result<RepoHealth, GitError>
         let branch_name = head.shorthand().unwrap_or("HEAD").to_string();
 
         // Check dirty status
-        let mut opts = git2::StatusOptions::new();
-        opts.include_untracked(true)
-            .recurse_untracked_dirs(false);
-        let is_dirty = !file_statuses(&repo, &mut opts)?.is_empty();
+        let is_dirty = !file_statuses(&repo, Untracked::Folders)?.is_empty();
 
         // Check ahead/behind (if upstream exists)
         let (ahead, behind) =
