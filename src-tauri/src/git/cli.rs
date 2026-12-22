@@ -57,7 +57,16 @@ pub(crate) fn end(child: &mut Child) {
     // SAFETY: a plain system call. The child leads its own group, see above, and
     // its number is not given to another process before `wait`.
     unsafe {
+        const SIGTERM: i32 = 15;
         const SIGKILL: i32 = 9;
+        // Asked nicely, git removes its lock files, which would block the next one.
+        killpg(child.id() as i32, SIGTERM);
+        for _ in 0..100 {
+            if !matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         killpg(child.id() as i32, SIGKILL);
     }
     #[cfg(windows)]
@@ -263,6 +272,31 @@ pub(crate) fn commit_with_git(
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_git_that_is_ended_leaves_no_lock() {
+        use crate::gitflow::test_support::{commit_file, init_repo, write_file};
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "a", "1", "a");
+        write_file(&repo, "a", "2");
+        let hook = repo.path().join("hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\ntouch started\nsleep 60\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child =
+            git_command().args(["commit", "-qam", "b"]).current_dir(dir.path()).spawn().unwrap();
+        while !dir.path().join("started").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let lock = repo.path().join("index.lock");
+        assert!(lock.exists());
+
+        end(&mut child);
+
+        assert!(!lock.exists());
+    }
 
     #[test]
     fn the_proxy_and_the_ssh_agent_of_the_shell_are_used() {

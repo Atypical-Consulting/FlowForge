@@ -12,6 +12,7 @@ use specta::Type;
 use specta_typescript::Number;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
@@ -411,6 +412,35 @@ fn sync_progress(sink: ProgressSink) -> impl FnMut(transport::Progress) {
     }
 }
 
+/// Changes to stop every push, pull and fetch started before.
+static SYNC_RUN: AtomicU32 = AtomicU32::new(0);
+
+/// Stop the push, pull or fetch in progress; it then fails with "Cancelled".
+///
+/// ponytail: without git, libgit2 goes on to the end.
+#[tauri::command]
+pub async fn cancel_sync() -> Result<(), GitError> {
+    SYNC_RUN.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Run a git command that talks to a server, until it ends or `cancel_sync`.
+fn sync_with_git(
+    repo: &git2::Repository,
+    args: &[&str],
+    progress: ProgressSink,
+) -> Result<(bool, String, String), GitError> {
+    let run = SYNC_RUN.load(Ordering::SeqCst);
+    let cancelled = || SYNC_RUN.load(Ordering::SeqCst) != run;
+    let folder = repo.workdir().unwrap_or(repo.path());
+    let done = transport::run(Some(folder), args, sync_progress(progress), cancelled)
+        .map_err(GitError::OperationFailed)?;
+    if !done.0 && cancelled() {
+        return Err(GitError::OperationFailed("Cancelled".to_string()));
+    }
+    Ok(done)
+}
+
 /// Push with git. Returns whether the server had everything already.
 fn push_with_git(
     repo: &git2::Repository,
@@ -419,11 +449,8 @@ fn push_with_git(
     tracking_name: &str,
     progress: ProgressSink,
 ) -> Result<bool, GitError> {
-    let folder = repo.workdir().unwrap_or(repo.path());
     let args = ["push", "--porcelain", "--progress", "--", remote_name, refspec];
-    let (pushed, output, said) =
-        transport::run(Some(folder), &args, sync_progress(progress), || false)
-            .map_err(GitError::OperationFailed)?;
+    let (pushed, output, said) = sync_with_git(repo, &args, progress)?;
     // One "<flag>\t<from>:<to>\t<summary>" for each address of the remote.
     let refs: Vec<_> = output.lines().filter_map(|line| line.split_once('\t')).collect();
     if pushed {
@@ -532,10 +559,8 @@ fn fetch_with_git(
     remote_and_refs: &[&str],
     progress: ProgressSink,
 ) -> Result<(), GitError> {
-    let folder = repo.workdir().unwrap_or(repo.path());
     let args = [&["fetch", "--progress", "--"], remote_and_refs].concat();
-    let (fetched, _, said) = transport::run(Some(folder), &args, sync_progress(progress), || false)
-        .map_err(GitError::OperationFailed)?;
+    let (fetched, _, said) = sync_with_git(repo, &args, progress)?;
     if fetched { Ok(()) } else { Err(transport::error(&said)) }
 }
 

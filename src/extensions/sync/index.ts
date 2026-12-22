@@ -5,6 +5,7 @@ import {
   FileCheck,
   RotateCcw,
   Undo2,
+  X,
 } from "lucide-react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import type { ToolbarActionStatus } from "@/framework/extension-system/toolbarRegistry";
@@ -14,7 +15,7 @@ import { commands as tauriCommands } from "../../bindings";
 import { confirmConflicts } from "../../core/lib/confirmConflicts";
 import { getErrorMessage } from "../../core/lib/errors";
 import { queryClient } from "../../core/lib/queryClient";
-import { getRunningSync, runSync } from "../../core/lib/syncRemote";
+import { cancelSync, getRunningSync, runSync } from "../../core/lib/syncRemote";
 import {
   isRepositoryOpen,
   useGitOpsStore as useRepositoryStore,
@@ -125,6 +126,16 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   });
 
   api.registerCommand({
+    id: "cancel",
+    title: "Cancel Push, Pull or Fetch",
+    description: "Stop the transfer that is running",
+    category: "Sync",
+    icon: X,
+    action: cancelSync,
+    enabled: () => getRunningSync() !== null,
+  });
+
+  api.registerCommand({
     id: "stage-all",
     title: "Stage All Files",
     description: "Stage every changed and untracked file",
@@ -214,6 +225,22 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
       tooltip: "Fetch from the remote",
     })),
     execute: async () => void (await runSync("fetch")),
+  });
+
+  api.contributeToolbar({
+    id: "cancel",
+    label: "Cancel",
+    icon: X,
+    group: "git-actions",
+    priority: 70,
+    commandId: "ext:sync:cancel",
+    when: () => useRepositoryStore.getState().syncIsLong,
+    status: () => ({
+      label: "Cancel",
+      tooltip: `Cancel the ${getRunningSync()}`,
+      highlight: true,
+    }),
+    execute: cancelSync,
   });
 
   api.contributeToolbar({

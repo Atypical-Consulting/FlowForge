@@ -42,10 +42,34 @@ let running: SyncOperation | null = null;
 
 export const getRunningSync = () => running;
 
+let isCancelled = false;
+let longTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Most are over by then: a Cancel button would only flash. */
+const LONG_DELAY = 3000;
+
 /** Mirrored in the store, whose changes make the toolbar look again. */
 function setRunning(operation: SyncOperation | null) {
   running = operation;
-  useGitOpsStore.setState({ syncOperation: operation, syncProgress: null });
+  isCancelled = false;
+  useGitOpsStore.setState({
+    syncOperation: operation,
+    syncProgress: null,
+    syncIsLong: false,
+  });
+  clearTimeout(longTimer);
+  if (operation)
+    longTimer = setTimeout(
+      () => useGitOpsStore.setState({ syncIsLong: true }),
+      LONG_DELAY,
+    );
+}
+
+/** Stop the running push, pull or fetch, which then says so. */
+export async function cancelSync(): Promise<void> {
+  if (!running) return;
+  isCancelled = true;
+  await commands.cancelSync();
 }
 
 /** Nothing is said of a transfer that is over before one could read it. */
@@ -85,6 +109,10 @@ export async function runSync(operation: SyncOperation): Promise<boolean> {
     if (!isSameRepository()) return false;
     const result = await run(remote, progressChannel());
     const outcome = describeSyncResult(operation, result, remote);
+    if (!outcome.ok && isCancelled) {
+      toast.info(`Cancelled the ${operation}`);
+      return false;
+    }
     if (!outcome.ok) {
       toast.error(outcome.message);
       return false;
