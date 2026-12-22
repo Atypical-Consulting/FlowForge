@@ -1,362 +1,581 @@
+//! The commits of the history table: every branch, remote branch, tag and HEAD,
+//! ordered like `git log --graph --date-order`. The lanes are drawn by the UI
+//! (see `src/extensions/topology/lib/graphLayout.ts`).
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use specta_typescript::Number;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use tauri::State;
 
 use crate::git::error::GitError;
-use crate::git::history::decode;
+use crate::git::history::{commit_summary, decode, CommitSummary};
 use crate::git::repository::RepositoryState;
 
-/// Branch type classification for Gitflow-based coloring.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// Most commits returned per call.
+const MAX_PAGE: usize = 5000;
+
+/// Which commits the history shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub enum BranchType {
-    /// Main/master branch - stable production code
-    Main,
-    /// Develop branch - integration branch for features
-    Develop,
-    /// Feature branches - new features in development
-    Feature,
-    /// Release branches - preparing for production release
-    Release,
-    /// Hotfix branches - urgent production fixes
-    Hotfix,
-    /// Other branches that don't follow Gitflow naming
-    Other,
+pub enum GraphScope {
+    /// Reachable from any branch, remote branch, tag or HEAD
+    All,
+    /// Reachable from HEAD
+    Head,
 }
 
-/// A node in the commit graph representing a single commit.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct GraphNode {
-    /// Full SHA-1 hash of the commit (40 chars)
+pub enum GraphRefKind {
+    Branch,
+    Remote,
+    Tag,
+}
+
+/// A branch, remote branch or tag, and the commit it points at.
+#[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphRef {
+    /// Short name, e.g. `main`, `origin/main` or `v1.0.0`
+    pub name: String,
+    pub kind: GraphRefKind,
+    /// The remote's own name, for a remote branch
+    pub remote: Option<String>,
+    /// SHA of the commit
     pub oid: String,
-    /// Short SHA-1 hash of the commit (7 chars)
-    pub short_oid: String,
-    /// First line of the commit message
-    pub message: String,
-    /// Author name
-    pub author: String,
-    /// Unix timestamp in milliseconds (safe for JS Number up to year 275760)
-    #[specta(type = Number)]
-    pub timestamp_ms: f64,
-    /// Parent commit SHAs
-    pub parents: Vec<String>,
-    /// Classification of the branch type for coloring
-    pub branch_type: BranchType,
-    /// Branch names pointing to this commit
-    pub branch_names: Vec<String>,
-    /// Whether this commit is a first-parent ancestor of HEAD
-    pub is_head_ancestor: bool,
-    /// The "ideological branch" name that owns this commit for coloring
-    pub ideological_branch: String,
 }
 
-/// An edge in the commit graph connecting parent and child commits.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GraphEdge {
-    /// SHA of the child commit (the commit that has this parent)
-    pub from: String,
-    /// SHA of the parent commit
-    pub to: String,
-}
-
-/// Complete commit graph with nodes and edges for visualization.
+/// One page of the history.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitGraph {
-    /// All commit nodes in topological order
-    pub nodes: Vec<GraphNode>,
-    /// Edges representing parent-child relationships
-    pub edges: Vec<GraphEdge>,
+    /// Changes whenever a ref does. Pages only belong together when it is equal.
+    pub version: String,
+    /// SHA of the commit HEAD is at; none before the first commit
+    pub head: Option<String>,
+    /// Branch HEAD is on; none when it is detached
+    pub head_branch: Option<String>,
+    /// SHA where the line that runs straight down through HEAD starts: HEAD, or
+    /// the newest commit that continues it (a remote branch that is ahead)
+    pub trunk: Option<String>,
+    /// All refs, sent with the first page only
+    pub refs: Vec<GraphRef>,
+    /// Children before their parents, otherwise newest first
+    pub commits: Vec<CommitSummary>,
+    /// Number of commits in all the pages together
+    pub total: u32,
 }
 
-/// Classify a branch name into a Gitflow branch type.
-///
-/// Keep in step with `classifyBranch` in `src/core/lib/branchClassifier.ts`:
-/// the graph and the branch list color the same branches.
-pub fn classify_branch(name: &str) -> BranchType {
-    let has_prefix = |kind: &str| {
-        name.strip_prefix(kind).is_some_and(|rest| rest.starts_with(['/', '-']))
-    };
-    match name {
-        "main" | "master" => BranchType::Main,
-        "develop" | "development" | "dev" => BranchType::Develop,
-        _ if has_prefix("feature") => BranchType::Feature,
-        _ if has_prefix("release") => BranchType::Release,
-        _ if has_prefix("hotfix") => BranchType::Hotfix,
-        _ => BranchType::Other,
+/// Everything the order of the commits depends on.
+struct Snapshot {
+    version: String,
+    head: Option<git2::Oid>,
+    head_branch: Option<String>,
+    refs: Vec<GraphRef>,
+    /// Commits where a shallow clone stops: their parents were never fetched
+    shallow: HashSet<git2::Oid>,
+}
+
+fn collect_refs(repo: &git2::Repository) -> Result<Vec<GraphRef>, GitError> {
+    let remotes: Vec<String> = repo
+        .remotes()?
+        .iter()
+        .filter_map(|name| name.ok().flatten().map(str::to_string))
+        .collect();
+    let mut refs = Vec::new();
+    for reference in repo.references()? {
+        let Ok(reference) = reference else { continue };
+        // `origin/HEAD` repeats another ref.
+        if reference.kind() == Some(git2::ReferenceType::Symbolic) {
+            continue;
+        }
+        let kind = if reference.is_branch() {
+            GraphRefKind::Branch
+        } else if reference.is_remote() {
+            GraphRefKind::Remote
+        } else if reference.is_tag() {
+            GraphRefKind::Tag
+        } else {
+            continue;
+        };
+        // A tag may name a file or a tree, and a broken ref nothing at all.
+        let Ok(commit) = reference.peel_to_commit() else { continue };
+        let name = decode(reference.shorthand_bytes());
+        // Remote names may contain slashes, and one may be the start of another.
+        let remote = (kind == GraphRefKind::Remote)
+            .then(|| {
+                remotes
+                    .iter()
+                    .filter(|r| name.strip_prefix(r.as_str()).is_some_and(|n| n.starts_with('/')))
+                    .max_by_key(|r| r.len())
+                    .cloned()
+            })
+            .flatten();
+        refs.push(GraphRef { name, kind, remote, oid: commit.id().to_string() });
     }
+    Ok(refs)
 }
 
-/// IPC command to get the commit graph for visualization.
-///
-/// # Arguments
-/// * `limit` - Maximum number of commits to return (default: 100, max: 500)
-/// * `offset` - Number of commits to skip (default: 0)
-/// * `state` - Repository state containing the current repo path
-///
-/// # Returns
-/// A CommitGraph containing nodes and edges for visualization.
-#[tauri::command]
-pub async fn get_commit_graph(
-    limit: Option<u32>,
-    offset: Option<u32>,
-    state: State<'_, RepositoryState>,
-) -> Result<CommitGraph, GitError> {
-    let repo_path = state
-        .get_path()
-        .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
+fn snapshot(repo: &git2::Repository, scope: GraphScope) -> Result<Snapshot, GitError> {
+    let (head, head_branch) = match repo.head() {
+        Ok(head) => (
+            Some(head.peel_to_commit()?.id()),
+            head.is_branch().then(|| decode(head.shorthand_bytes())),
+        ),
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => (None, None),
+        Err(e) => return Err(e.into()),
+    };
+    let refs = collect_refs(repo)?;
+    let shallow = match std::fs::read_to_string(repo.commondir().join("shallow")) {
+        Ok(text) => text.lines().filter_map(|l| git2::Oid::from_str(l.trim()).ok()).collect(),
+        Err(_) => HashSet::new(),
+    };
 
-    get_commit_graph_impl(repo_path, limit, offset).await
+    let mut hasher = DefaultHasher::new();
+    (repo.path(), scope, head, &head_branch, &refs).hash(&mut hasher);
+    let mut boundary: Vec<_> = shallow.iter().collect();
+    boundary.sort();
+    boundary.hash(&mut hasher);
+
+    Ok(Snapshot { version: format!("{:016x}", hasher.finish()), head, head_branch, refs, shallow })
 }
 
-/// Internal implementation of get_commit_graph.
-async fn get_commit_graph_impl(
-    repo_path: PathBuf,
-    limit: Option<u32>,
-    offset: Option<u32>,
+struct Order {
+    version: String,
+    commits: Vec<git2::Oid>,
+    trunk: Option<git2::Oid>,
+}
+
+/// The commits of `scope` in display order.
+///
+/// Children always come before their parents, whatever their dates, so the walk
+/// has to see the whole history before it can yield the first commit. The last
+/// order is kept: the next page, or a refresh that finds no ref moved, is free.
+fn ordered_commits(
+    repo: &git2::Repository,
+    scope: GraphScope,
+    snapshot: &Snapshot,
+) -> Result<Arc<Order>, GitError> {
+    static LAST: Mutex<Option<Arc<Order>>> = Mutex::new(None);
+
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(order) = last.as_ref()
+        && order.version == snapshot.version
+    {
+        return Ok(order.clone());
+    }
+
+    let mut revwalk = repo.revwalk()?;
+    revwalk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)?;
+    if let Some(head) = snapshot.head {
+        revwalk.push(head)?;
+    }
+    if scope == GraphScope::All {
+        for reference in &snapshot.refs {
+            revwalk.push(git2::Oid::from_str(&reference.oid)?)?;
+        }
+    }
+    let commits = revwalk.collect::<Result<Vec<_>, _>>()?;
+
+    // Upwards from HEAD, from first parent to child.
+    let mut trunk = snapshot.head;
+    let above_head = commits.iter().position(|oid| Some(*oid) == trunk).unwrap_or(0);
+    for oid in commits[..above_head].iter().rev() {
+        if repo.find_commit(*oid)?.parent_id(0).ok() == trunk {
+            trunk = Some(*oid);
+        }
+    }
+
+    let order = Arc::new(Order { version: snapshot.version.clone(), commits, trunk });
+    *last = Some(order.clone());
+    Ok(order)
+}
+
+/// `commit_summary`, without the parents that a shallow clone does not have.
+fn graph_commit(
+    repo: &git2::Repository,
+    snapshot: &Snapshot,
+    oid: git2::Oid,
+) -> Result<CommitSummary, GitError> {
+    let mut summary = commit_summary(&repo.find_commit(oid)?);
+    if snapshot.shallow.contains(&oid) {
+        summary.parent_oids.clear();
+    }
+    Ok(summary)
+}
+
+fn commit_graph(
+    repo: &git2::Repository,
+    limit: usize,
+    offset: usize,
+    scope: GraphScope,
 ) -> Result<CommitGraph, GitError> {
-    let limit = limit.unwrap_or(100).min(500) as usize;
-    let offset = offset.unwrap_or(0) as usize;
+    let snapshot = snapshot(repo, scope)?;
+    let order = ordered_commits(repo, scope, &snapshot)?;
+    let commits = order
+        .commits
+        .iter()
+        .skip(offset)
+        .take(limit.min(MAX_PAGE))
+        .map(|oid| graph_commit(repo, &snapshot, *oid))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(CommitGraph {
+        version: snapshot.version,
+        head: snapshot.head.map(|oid| oid.to_string()),
+        head_branch: snapshot.head_branch,
+        trunk: order.trunk.map(|oid| oid.to_string()),
+        refs: if offset == 0 { snapshot.refs } else { Vec::new() },
+        commits,
+        total: order.commits.len() as u32,
+    })
+}
 
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
+/// Up to `limit` commits of `scope`, in the order of the graph, whose message
+/// contains `query` (case-insensitive) or whose SHA starts with it, and that
+/// were written by `author` (`Name <email>`, or only the email).
+fn find_commits(
+    repo: &git2::Repository,
+    query: &str,
+    author: Option<&str>,
+    scope: GraphScope,
+    limit: usize,
+) -> Result<Vec<CommitSummary>, GitError> {
+    let snapshot = snapshot(repo, scope)?;
+    let order = ordered_commits(repo, scope, &snapshot)?;
+    let query = query.trim().to_lowercase();
+    let is_sha = query.len() >= 4 && query.bytes().all(|b| b.is_ascii_hexdigit());
 
-        // ── 1. Collect all branch refs with their tip OIDs ──
-        // Maps commit OID -> list of branch names pointing to it
-        let mut branch_map: HashMap<git2::Oid, Vec<String>> = HashMap::new();
-        let mut branch_tips: Vec<(git2::Oid, String)> = Vec::new();
-
-        for branch_result in repo.branches(Some(git2::BranchType::Local))? {
-            let (branch, _) = branch_result?;
-            if let Some(name) = branch.name()?
-                && let Ok(reference) = branch.get().resolve()
-                    && let Some(oid) = reference.target() {
-                        branch_map.entry(oid).or_default().push(name.to_string());
-                        branch_tips.push((oid, name.to_string()));
-                    }
+    let mut found = Vec::new();
+    for oid in &order.commits {
+        if found.len() >= limit {
+            break;
         }
-
-        // ── 2. Identify HEAD and first-parent ancestors ──
-        let head_oid = repo.head().ok().and_then(|h| h.target());
-        let mut head_ancestors: HashSet<git2::Oid> = HashSet::new();
-        if let Some(head) = head_oid {
-            // Walk first-parent chain from HEAD
-            let mut current = head;
-            loop {
-                head_ancestors.insert(current);
-                if let Ok(commit) = repo.find_commit(current) {
-                    if let Ok(parent) = commit.parent_id(0) {
-                        current = parent;
-                    } else {
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
-        }
-
-        // ── 3. Revwalk to collect commits ──
-        let mut revwalk = repo.revwalk()?;
-        revwalk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)?;
-
-        if let Some(head) = head_oid {
-            let _ = revwalk.push(head);
-        }
-        for (tip, _) in &branch_tips {
-            let _ = revwalk.push(*tip);
-        }
-
-        let mut nodes: Vec<GraphNode> = Vec::new();
-        let mut edges: Vec<GraphEdge> = Vec::new();
-        let mut oid_to_index: HashMap<String, usize> = HashMap::new();
-
-        for (idx, oid_result) in revwalk.enumerate() {
-            if idx < offset {
+        let commit = repo.find_commit(*oid)?;
+        if let Some(author) = author {
+            let signature = commit.author();
+            let email = decode(signature.email_bytes());
+            if author != email
+                && author != format!("{} <{}>", decode(signature.name_bytes()), email)
+            {
                 continue;
             }
-            if nodes.len() >= limit {
-                break;
-            }
-
-            if let Ok(oid) = oid_result
-                && let Ok(commit) = repo.find_commit(oid) {
-                    let author = commit.author();
-                    let parent_oids: Vec<String> =
-                        commit.parent_ids().map(|id| id.to_string()).collect();
-                    let branch_names = branch_map.get(&oid).cloned().unwrap_or_default();
-
-                    for parent_oid in &parent_oids {
-                        edges.push(GraphEdge {
-                            from: oid.to_string(),
-                            to: parent_oid.clone(),
-                        });
-                    }
-
-                    let node_index = nodes.len();
-                    oid_to_index.insert(oid.to_string(), node_index);
-
-                    nodes.push(GraphNode {
-                        oid: oid.to_string(),
-                        short_oid: oid.to_string()[..7].to_string(),
-                        message: decode(commit.summary_bytes().unwrap_or_default()),
-                        author: decode(author.name_bytes()),
-                        timestamp_ms: (commit.time().seconds() as f64) * 1000.0,
-                        parents: parent_oids,
-                        branch_type: BranchType::Other, // Will be set by ideological assignment
-                        branch_names,
-                        is_head_ancestor: head_ancestors.contains(&oid),
-                        ideological_branch: String::new(), // Will be set below
-                    });
-                }
         }
-
-        // ── 4. Ideological branch assignment (Ungit-style) ──
-        // Sort refs by priority: local branches first, then by Gitflow priority.
-        // Each ref traverses all parents depth-first; the first ref to reach
-        // a node "owns" it for coloring and lane purposes.
-        let mut sorted_refs: Vec<(String, BranchType)> = branch_tips
-            .iter()
-            .map(|(_, name)| (name.clone(), classify_branch(name)))
-            .collect();
-
-        // Priority: Main(0) > Develop(1) > Release(2) > Hotfix(3) > Feature(4) > Other(5)
-        fn branch_priority(bt: &BranchType) -> u8 {
-            match bt {
-                BranchType::Main => 0,
-                BranchType::Develop => 1,
-                BranchType::Release => 2,
-                BranchType::Hotfix => 3,
-                BranchType::Feature => 4,
-                BranchType::Other => 5,
-            }
+        if (is_sha && oid.to_string().starts_with(&query))
+            || decode(commit.message_bytes()).to_lowercase().contains(&query)
+        {
+            found.push(graph_commit(repo, &snapshot, *oid)?);
         }
-        sorted_refs.sort_by_key(|a| branch_priority(&a.1));
+    }
+    Ok(found)
+}
 
-        // Build parent lookup within our visible nodes
-        let mut children_map: HashMap<String, Vec<String>> = HashMap::new();
-        for node in &nodes {
-            for parent in &node.parents {
-                children_map
-                    .entry(parent.clone())
-                    .or_default()
-                    .push(node.oid.clone());
-            }
-        }
+async fn with_repo<T: Send + 'static>(
+    path: Option<PathBuf>,
+    task: impl FnOnce(&git2::Repository) -> Result<T, GitError> + Send + 'static,
+) -> Result<T, GitError> {
+    let path = path.ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
+    tokio::task::spawn_blocking(move || task(&git2::Repository::open(&path)?))
+        .await
+        .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
 
-        let mut stamped: HashSet<String> = HashSet::new();
-        // Invisible OIDs never enter `stamped`. Remembering them across refs is
-        // safe, since the ref that got there first also stamped everything
-        // below, and it keeps the work linear instead of walking the whole
-        // history again for every branch.
-        let mut visited: HashSet<String> = HashSet::new();
-
-        for (ref_name, ref_type) in &sorted_refs {
-            // Find the tip commit for this ref in our node set
-            let tip_oid = branch_tips
-                .iter()
-                .find(|(_, name)| name == ref_name)
-                .map(|(oid, _)| oid.to_string());
-
-            if let Some(tip) = tip_oid {
-                // DFS through parents, stamping each node with this ref.
-                //
-                // The tip (and possibly several of its newest ancestors) may fall
-                // outside the visible page window when offset > 0. In that case the
-                // OID is absent from `oid_to_index`, but we must still walk through
-                // those invisible ancestors so we can reach and stamp the visible
-                // commits that genuinely belong to this branch.
-                let mut stack = vec![tip];
-                while let Some(current) = stack.pop() {
-                    if stamped.contains(&current) || !visited.insert(current.clone()) {
-                        continue;
-                    }
-                    if let Some(&idx) = oid_to_index.get(&current) {
-                        stamped.insert(current.clone());
-                        nodes[idx].ideological_branch = ref_name.clone();
-                        nodes[idx].branch_type = *ref_type;
-                        // Push parents to continue traversal
-                        for parent in &nodes[idx].parents {
-                            if !stamped.contains(parent) {
-                                stack.push(parent.clone());
-                            }
-                        }
-                    } else if let Ok(oid) = git2::Oid::from_str(&current) {
-                        // Invisible ancestor (outside the page): keep walking toward
-                        // its parents so we can reach the visible descendants below it.
-                        if let Ok(commit) = repo.find_commit(oid) {
-                            for parent in commit.parent_ids() {
-                                let parent = parent.to_string();
-                                if !stamped.contains(&parent) {
-                                    stack.push(parent);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Any unstamped nodes (orphans) get "other"
-        for node in &mut nodes {
-            if node.ideological_branch.is_empty() {
-                node.ideological_branch = "other".to_string();
-                node.branch_type = BranchType::Other;
-            }
-        }
-
-        // Lane/column layout is computed client-side over all loaded pages
-        // (see src/extensions/topology/lib/laneAssignment.ts), since a page
-        // cannot know which lanes are still occupied by edges from earlier pages.
-        Ok(CommitGraph { nodes, edges })
+/// A page of the history, in the order of `git log --graph --date-order`.
+#[tauri::command]
+pub async fn get_commit_graph(
+    limit: u32,
+    offset: u32,
+    scope: GraphScope,
+    state: State<'_, RepositoryState>,
+) -> Result<CommitGraph, GitError> {
+    with_repo(state.get_path().await, move |repo| {
+        commit_graph(repo, limit as usize, offset as usize, scope)
     })
     .await
-    .map_err(|e| GitError::OperationFailed(format!("Task join error: {}", e)))?
+}
+
+/// Search the history by message or SHA, by author, or both.
+#[tauri::command]
+pub async fn search_commits(
+    query: String,
+    author: Option<String>,
+    scope: GraphScope,
+    limit: u32,
+    state: State<'_, RepositoryState>,
+) -> Result<Vec<CommitSummary>, GitError> {
+    with_repo(state.get_path().await, move |repo| {
+        find_commits(repo, &query, author.as_deref(), scope, limit as usize)
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gitflow::test_support::init_repo;
+    use std::path::Path;
+    use std::process::Command;
+
+    const T0: i64 = 1_700_000_000;
+
+    /// Create an (empty-tree) commit with a fixed author/committer time, so
+    /// tests control timestamp ties precisely.
+    fn commit_at(
+        repo: &git2::Repository,
+        msg: &str,
+        parents: &[git2::Oid],
+        time: i64,
+    ) -> git2::Oid {
+        let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig =
+            git2::Signature::new("Test", "test@test.com", &git2::Time::new(time, 0)).unwrap();
+        let parents: Vec<git2::Commit> =
+            parents.iter().map(|p| repo.find_commit(*p).unwrap()).collect();
+        repo.commit(None, &sig, &sig, msg, &tree, &parents.iter().collect::<Vec<_>>()).unwrap()
+    }
+
+    fn empty_repo() -> (tempfile::TempDir, git2::Repository) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.set_head("refs/heads/main").unwrap();
+        (dir, repo)
+    }
+
+    /// Every commit but the tip shares one timestamp (as produced by a script, a
+    /// squash or an import). Returns the only order the topology allows:
+    ///
+    /// ```text
+    /// c0 - c1 - c2 ---------- m - c3 - c4 (HEAD, main)
+    ///             \          /
+    ///              f1 - f2 --   (feature)
+    /// ```
+    fn same_timestamp_repo() -> (tempfile::TempDir, git2::Repository, Vec<&'static str>) {
+        let (dir, repo) = empty_repo();
+        let c0 = commit_at(&repo, "c0 initial", &[], T0);
+        let c1 = commit_at(&repo, "c1", &[c0], T0);
+        let c2 = commit_at(&repo, "c2", &[c1], T0);
+        let f1 = commit_at(&repo, "f1", &[c2], T0);
+        let f2 = commit_at(&repo, "f2", &[f1], T0);
+        let m = commit_at(&repo, "m merge feature", &[c2, f2], T0);
+        let c3 = commit_at(&repo, "c3", &[m], T0);
+        let c4 = commit_at(&repo, "c4 newest", &[c3], T0 + 100);
+        repo.reference("refs/heads/feature", f2, true, "").unwrap();
+        repo.reference("refs/heads/main", c4, true, "").unwrap();
+        let expected =
+            vec!["c4 newest", "c3", "m merge feature", "f2", "f1", "c2", "c1", "c0 initial"];
+        (dir, repo, expected)
+    }
+
+    fn subjects(commits: &[CommitSummary]) -> Vec<&str> {
+        commits.iter().map(|c| c.message_subject.as_str()).collect()
+    }
+
+    fn all(repo: &git2::Repository) -> CommitGraph {
+        commit_graph(repo, MAX_PAGE, 0, GraphScope::All).unwrap()
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git").current_dir(dir).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
 
     #[test]
-    fn branches_are_classified_like_in_the_branch_list() {
-        for (expected, names) in [
-            (BranchType::Main, &["main", "master"][..]),
-            (BranchType::Develop, &["develop", "development", "dev"]),
-            (BranchType::Feature, &["feature/login", "feature-login"]),
-            (BranchType::Release, &["release/1.0.0", "release-2"]),
-            (BranchType::Hotfix, &["hotfix/critical-bug", "hotfix-1"]),
-            (BranchType::Other, &["bugfix/x", "Main", "Feature/x", "features/x", "feature"]),
-        ] {
-            for name in names {
-                assert_eq!(classify_branch(name), expected, "{name}");
+    fn history_is_topological_newest_first_despite_equal_timestamps() {
+        let (_dir, repo, expected) = same_timestamp_repo();
+        assert_eq!(subjects(&all(&repo).commits), expected);
+    }
+
+    #[test]
+    fn pages_concatenate_into_the_full_ordered_history() {
+        let (_dir, repo, expected) = same_timestamp_repo();
+        let pages: Vec<CommitGraph> = (0..3)
+            .map(|i| commit_graph(&repo, 3, i * 3, GraphScope::All).unwrap())
+            .collect();
+
+        let commits: Vec<_> = pages.iter().flat_map(|p| p.commits.clone()).collect();
+        assert_eq!(subjects(&commits), expected);
+        assert!(pages.iter().all(|p| p.total == 8 && p.version == pages[0].version));
+        assert_eq!(pages[0].refs.len(), 2);
+        assert!(pages[1].refs.is_empty());
+    }
+
+    #[test]
+    fn the_trunk_runs_through_head_up_to_the_newest_commit_that_continues_it() {
+        let (_dir, repo, _) = same_timestamp_repo();
+        let graph = all(&repo);
+        let oid = |subject: &str| {
+            graph.commits.iter().find(|c| c.message_subject == subject).unwrap().oid.clone()
+        };
+        assert_eq!(graph.trunk, graph.head);
+        // Behind main by m, c3 and c4; `f1` also starts from c2.
+        repo.set_head_detached(git2::Oid::from_str(&oid("m merge feature")).unwrap()).unwrap();
+        assert_eq!(all(&repo).trunk, Some(oid("c4 newest")));
+        // A second parent does not continue the line.
+        repo.set_head_detached(git2::Oid::from_str(&oid("f2")).unwrap()).unwrap();
+        assert_eq!(all(&repo).trunk, Some(oid("f2")));
+    }
+
+    #[test]
+    fn an_empty_repository_has_no_history() {
+        let (_dir, repo) = empty_repo();
+        let graph = all(&repo);
+        assert!(graph.commits.is_empty() && graph.head.is_none());
+        assert!(find_commits(&repo, "c", None, GraphScope::All, 10).unwrap().is_empty());
+    }
+
+    /// The same commits, parents and order as git itself, on a random history of
+    /// branches, merges, octopuses and separate roots.
+    #[test]
+    fn the_history_is_the_one_git_shows() {
+        let (dir, repo) = empty_repo();
+        // xorshift: the same history on every run
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let mut tips: Vec<git2::Oid> = vec![commit_at(&repo, "root", &[], T0)];
+        for i in 1..400 {
+            let mut parents = Vec::new();
+            if below(60) > 0 {
+                for _ in 0..[1, 1, 1, 1, 2, 2, 3][below(7)] {
+                    let tip = tips[below(tips.len())];
+                    if !parents.contains(&tip) {
+                        parents.push(tip);
+                    }
+                }
             }
+            let replaces = tips.iter().position(|t| Some(t) == parents.first());
+            let oid = commit_at(&repo, &format!("c{i}"), &parents, T0 + i);
+            match replaces {
+                Some(tip) if below(4) > 0 => tips[tip] = oid,
+                _ => tips.push(oid),
+            }
+        }
+        for (i, tip) in tips.iter().enumerate() {
+            let kind = ["heads", "remotes/origin", "tags"][i % 3];
+            repo.reference(&format!("refs/{kind}/r{i}"), *tip, true, "").unwrap();
+        }
+        repo.set_head_detached(tips[0]).unwrap();
+
+        for (scope, revs) in [(GraphScope::All, "--all"), (GraphScope::Head, "HEAD")] {
+            let ours: String = commit_graph(&repo, MAX_PAGE, 0, scope)
+                .unwrap()
+                .commits
+                .iter()
+                .map(|c| format!("{} {}\n", c.oid, c.parent_oids.join(" ")))
+                .collect();
+            let theirs = git(dir.path(), &["log", "--date-order", "--format=%H %P", revs]);
+            assert_eq!(ours, theirs, "{revs}");
         }
     }
 
-    #[tokio::test]
-    async fn later_page_still_belongs_to_the_highest_priority_branch() {
-        use crate::gitflow::test_support::{commit_file, create_and_checkout, init_repo};
+    #[test]
+    fn refs_of_every_kind_are_listed_and_followed() {
         let (dir, repo) = init_repo();
-        for i in 0..4 {
-            commit_file(&repo, "a.txt", &i.to_string(), &format!("main {i}"));
-        }
-        for branch in ["feature/a", "zzz"] {
-            create_and_checkout(&repo, branch);
-            commit_file(&repo, "b.txt", branch, branch);
-        }
-
-        let page = get_commit_graph_impl(dir.path().to_path_buf(), Some(10), Some(3))
-            .await
+        let base = repo.head().unwrap().target().unwrap();
+        let tagged = commit_at(&repo, "only tagged", &[base], T0);
+        let fetched = commit_at(&repo, "only fetched", &[base], T0 + 1);
+        repo.remote("origin", "https://example.test/r.git").unwrap();
+        repo.remote("team/origin", "https://example.test/t.git").unwrap();
+        repo.reference("refs/remotes/origin/main", base, true, "").unwrap();
+        repo.reference("refs/remotes/team/origin/x/y", fetched, true, "").unwrap();
+        repo.reference_symbolic("refs/remotes/origin/HEAD", "refs/remotes/origin/main", true, "")
             .unwrap();
+        let sig = repo.signature().unwrap();
+        repo.tag("v1", &repo.find_object(tagged, None).unwrap(), &sig, "one", false).unwrap();
+        // A tag on a tree has no place in the history.
+        let tree = repo.find_commit(base).unwrap().tree().unwrap();
+        repo.tag_lightweight("tree", tree.as_object(), false).unwrap();
 
-        assert_eq!(page.nodes.len(), 4);
-        assert!(page.nodes.iter().all(|n| n.ideological_branch == "main"));
+        let graph = all(&repo);
+
+        let refs: Vec<_> = graph
+            .refs
+            .iter()
+            .map(|r| (r.name.as_str(), r.kind, r.remote.as_deref(), r.oid.clone()))
+            .collect();
+        assert_eq!(
+            refs,
+            [
+                ("main", GraphRefKind::Branch, None, base.to_string()),
+                ("origin/main", GraphRefKind::Remote, Some("origin"), base.to_string()),
+                ("team/origin/x/y", GraphRefKind::Remote, Some("team/origin"), fetched.to_string()),
+                ("v1", GraphRefKind::Tag, None, tagged.to_string()),
+            ]
+        );
+        assert_eq!(graph.head_branch.as_deref(), Some("main"));
+        assert_eq!(graph.total, 3);
+        assert_eq!(commit_graph(&repo, 9, 0, GraphScope::Head).unwrap().total, 1);
+
+        // Moving a ref or HEAD makes another version, a working-tree change not.
+        std::fs::write(dir.path().join("new.txt"), "x").unwrap();
+        assert_eq!(all(&repo).version, graph.version);
+        repo.set_head_detached(base).unwrap();
+        let detached = all(&repo);
+        assert_ne!(detached.version, graph.version);
+        assert_eq!((detached.head, detached.head_branch), (Some(base.to_string()), None));
+    }
+
+    #[test]
+    fn a_shallow_clone_ends_where_it_was_cut() {
+        let (dir, _repo, _) = same_timestamp_repo();
+        let clone = tempfile::TempDir::new().unwrap();
+        let url = format!("file://{}", dir.path().display());
+        git(clone.path(), &["clone", "-q", "--depth", "3", "--no-single-branch", &url, "."]);
+        let repo = git2::Repository::open(clone.path()).unwrap();
+
+        let ours: String = all(&repo)
+            .commits
+            .iter()
+            .map(|c| format!("{} {}\n", c.oid, c.parent_oids.join(" ")))
+            .collect();
+
+        assert_eq!(ours, git(clone.path(), &["log", "--date-order", "--format=%H %P", "--all"]));
+    }
+
+    #[test]
+    fn search_follows_the_order_of_the_graph_the_scope_and_the_limit() {
+        let (_dir, repo, expected) = same_timestamp_repo();
+        let find = |query: &str, author, scope, limit| {
+            let found = find_commits(&repo, query, author, scope, limit).unwrap();
+            subjects(&found).into_iter().map(str::to_string).collect::<Vec<_>>()
+        };
+        let with_c: Vec<&str> = expected.iter().copied().filter(|s| s.contains('c')).collect();
+
+        assert_eq!(find("C", None, GraphScope::All, 100), with_c);
+        assert_eq!(find("c", None, GraphScope::All, 2), &with_c[..2]);
+        assert_eq!(find("", Some("test@test.com"), GraphScope::All, 100), expected);
+        assert_eq!(find("c1", Some("Test <test@test.com>"), GraphScope::All, 100), ["c1"]);
+        assert!(find("", Some("Test <other@test.com>"), GraphScope::All, 100).is_empty());
+
+        let f2 = repo.find_reference("refs/heads/feature").unwrap().target().unwrap().to_string();
+        assert_eq!(find(&f2[..8], None, GraphScope::All, 9), ["f2"]);
+
+        let c1 = &all(&repo).commits[6].oid;
+        repo.set_head_detached(git2::Oid::from_str(c1).unwrap()).unwrap();
+        assert_eq!(find("f", None, GraphScope::Head, 9), Vec::<String>::new());
+    }
+
+    #[test]
+    fn latin1_commit_is_readable_and_searchable() {
+        let (_dir, repo) = init_repo();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut raw = format!("tree {}\nparent {}\n", head.tree_id(), head.id()).into_bytes();
+        raw.extend_from_slice(b"author Ren\xe9 <r@x> 1700000000 +0100\n");
+        raw.extend_from_slice(b"committer Ren\xe9 <r@x> 1700000000 +0100\n");
+        raw.extend_from_slice(b"encoding ISO-8859-1\n\nfix: caf\xe9\n");
+        let oid = repo.odb().unwrap().write(git2::ObjectType::Commit, &raw).unwrap();
+        repo.reference("refs/heads/main", oid, true, "").unwrap();
+
+        let found = find_commits(&repo, "CAF\u{c9}", None, GraphScope::All, 5).unwrap();
+        assert_eq!(subjects(&found), ["fix: caf\u{e9}"]);
+        assert_eq!(found[0].author_name, "Ren\u{e9}");
     }
 }

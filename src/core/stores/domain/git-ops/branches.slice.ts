@@ -42,7 +42,12 @@ export interface BranchSlice {
   loadAllBranches: (includeRemote: boolean) => Promise<void>;
   /** Reload both branch lists (sidebar + header/count) after a mutation. */
   reloadBranchLists: () => Promise<void>;
-  createBranch: (name: string, checkout: boolean) => Promise<BranchInfo | null>;
+  /** Create a branch at `targetOid`, or at HEAD. */
+  createBranch: (
+    name: string,
+    checkout: boolean,
+    targetOid?: string,
+  ) => Promise<BranchInfo | null>;
   checkoutBranch: (name: string) => Promise<boolean>;
   checkoutRemoteBranch: (remoteBranch: string) => Promise<boolean>;
   deleteBranch: (name: string, force: boolean) => Promise<boolean>;
@@ -172,9 +177,13 @@ export const createBranchSlice: StateCreator<
       await Promise.all([get().loadBranches(), get().loadAllBranches(true)]);
     },
 
-    createBranch: async (name, checkout) => {
+    createBranch: async (name, checkout, targetOid) => {
       const fail = startMutation("gitOps:branch/create");
-      const result = await commands.createBranch(name, checkout);
+      const result = await commands.createBranch(
+        name,
+        checkout,
+        targetOid ?? null,
+      );
       if (result.status === "ok") {
         await Promise.all([
           get().reloadBranchLists(),

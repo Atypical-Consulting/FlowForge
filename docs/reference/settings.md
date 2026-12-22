@@ -6,7 +6,9 @@ Open Settings with **Cmd/Ctrl + ,** or through the command palette. Settings are
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| Default view | The view shown when opening a repository: Changes, History as a list, or History as a graph (`changes`, `history`, or `topology`). | `changes` |
+| Default view | The view shown when opening a repository: Changes or History (`changes` or `history`). | `changes` |
+
+The history itself remembers the width of its columns, and whether it shows all branches or the current one.
 
 ## Git
 

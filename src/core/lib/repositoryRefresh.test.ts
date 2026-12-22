@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import type { GitflowStatus, GraphNode } from "../../bindings";
+import type { GitflowStatus } from "../../bindings";
 import {
   createBranchInfo,
   createRepoStatus,
@@ -166,7 +166,6 @@ describe("refreshRepositoryState", () => {
     mockCommands.listWorktrees.mockResolvedValue(
       ok([createWorktreeInfo({ branch: "feature/payments" })]),
     );
-    mockCommands.getCommitGraph.mockResolvedValue(ok({ nodes: [], edges: [] }));
 
     // State captured when the repository was opened (still on develop)
     useGitOpsStore.setState({
@@ -241,15 +240,9 @@ describe("refreshRepositoryState", () => {
     );
   });
 
-  it("only reloads the commit graph when it has already been loaded", async () => {
+  it("leaves the commit graph to who shows it", async () => {
     await refreshRepositoryState(createTestQueryClient());
     expect(mockCommands.getCommitGraph).not.toHaveBeenCalled();
-
-    useGitOpsStore.setState({
-      nodes: [{ oid: "abc", shortOid: "abc" } as unknown as GraphNode],
-    });
-    await refreshRepositoryState(createTestQueryClient());
-    expect(mockCommands.getCommitGraph).toHaveBeenCalledTimes(1);
   });
 
   it("rejects with an aggregated error when a refresh fails", async () => {
@@ -263,16 +256,5 @@ describe("refreshRepositoryState", () => {
     expect(useGitOpsStore.getState().repoStatus?.branchName).toBe(
       "feature/payments",
     );
-  });
-
-  it("reloads a graph that was loaded empty or failed to load", async () => {
-    // Graph opened before the first commit
-    useGitOpsStore.setState({ nodes: [], topologyLastRefresh: 1 });
-    await refreshRepositoryState(createTestQueryClient());
-    expect(mockCommands.getCommitGraph).toHaveBeenCalledTimes(1);
-
-    useGitOpsStore.setState({ topologyLastRefresh: 0, topologyError: "boom" });
-    await refreshRepositoryState(createTestQueryClient());
-    expect(mockCommands.getCommitGraph).toHaveBeenCalledTimes(2);
   });
 });

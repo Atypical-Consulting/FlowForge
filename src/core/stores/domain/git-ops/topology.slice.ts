@@ -1,15 +1,20 @@
 import type { StateCreator } from "zustand";
 import { toast } from "@/framework/stores/toast";
-import type { GraphEdge, GraphNode } from "../../../../bindings";
+import type {
+  CommitGraph,
+  CommitSummary,
+  GraphRef,
+  GraphScope,
+} from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
-const INITIAL_LIMIT = 100;
-const LOAD_MORE_AMOUNT = 50;
+const FIRST_PAGE = 500;
 /** The backend returns at most this many commits per call. */
-const MAX_PAGE = 500;
+const MAX_PAGE = 5000;
 
 // Monotonic token guarding against stale async results. Any operation that
 // resets/replaces the graph (resetTopology, loadGraph) bumps this token; an
@@ -17,22 +22,40 @@ const MAX_PAGE = 500;
 // the token changed while it was suspended, preventing stale-data clobbering.
 let topologyLoadToken = 0;
 
+/** The refs and HEAD that go with the commits loaded so far. */
+export type GraphHeads = Pick<
+  CommitGraph,
+  "version" | "head" | "headBranch" | "trunk" | "total"
+> & { refs: GraphRef[] };
+
 export interface TopologySlice {
-  nodes: GraphNode[];
-  edges: GraphEdge[];
+  /** The history in display order, as far as it is loaded. */
+  graphCommits: CommitSummary[];
+  /** Null until the first page is there. */
+  graphHeads: GraphHeads | null;
+  graphScope: GraphScope;
   topologySelectedCommit: string | null;
   topologyIsLoading: boolean;
   topologyError: string | null;
-  topologyHasMore: boolean;
-  topologyLastRefresh: number;
-  topologyCurrentOffset: number;
+  /** The last page could not be loaded: wait for the user to ask again. */
+  topologyMoreFailed: boolean;
 
-  loadGraph: () => Promise<void>;
+  /** Load the history, or bring what is loaded of it up to date. */
+  loadGraph: (scope?: GraphScope) => Promise<void>;
   loadMore: () => Promise<void>;
   selectCommit: (oid: string | null) => void;
   resetTopology: () => void;
-  clearTopologyError: () => void;
 }
+
+const EMPTY = {
+  graphCommits: [],
+  graphHeads: null,
+  graphScope: "all",
+  topologySelectedCommit: null,
+  topologyIsLoading: false,
+  topologyError: null,
+  topologyMoreFailed: false,
+} satisfies Partial<TopologySlice>;
 
 export const createTopologySlice: StateCreator<
   GitOpsStore,
@@ -40,19 +63,12 @@ export const createTopologySlice: StateCreator<
   [],
   TopologySlice
 > = (set, get) => ({
-  nodes: [],
-  edges: [],
-  topologySelectedCommit: null,
-  topologyIsLoading: false,
-  topologyError: null,
-  topologyHasMore: true,
-  topologyLastRefresh: 0,
-  topologyCurrentOffset: 0,
+  ...EMPTY,
 
-  loadGraph: async () => {
+  loadGraph: async (scope = get().graphScope) => {
     // `topologyError` replaces the whole graph: only for want of a better one.
     const fail = (message: string) => {
-      const hasGraph = get().nodes.length > 0;
+      const hasGraph = get().graphHeads !== null && get().graphScope === scope;
       set({
         topologyError: hasGraph ? null : message,
         topologyIsLoading: false,
@@ -61,6 +77,10 @@ export const createTopologySlice: StateCreator<
     };
     // A fresh full load supersedes any in-flight load (including loadMore).
     const myToken = ++topologyLoadToken;
+    const before = get();
+    const isSameRepository = trackRepository(get);
+    const isStale = () => myToken !== topologyLoadToken || !isSameRepository();
+    const isSameScope = before.graphScope === scope;
     set(
       { topologyIsLoading: true, topologyError: null },
       undefined,
@@ -68,72 +88,97 @@ export const createTopologySlice: StateCreator<
     );
     try {
       // A reload keeps every page the user already asked for.
-      const wanted = Math.max(INITIAL_LIMIT, get().nodes.length);
-      const nodes: GraphNode[] = [];
-      const edges: GraphEdge[] = [];
-      let result: Awaited<ReturnType<typeof commands.getCommitGraph>>;
-      let limit: number;
+      const wanted = isSameScope ? before.graphCommits.length : 0;
+      let commits: CommitSummary[] = [];
+      let heads: GraphHeads | null = null;
       do {
-        limit = Math.min(wanted - nodes.length, MAX_PAGE);
-        result = await commands.getCommitGraph(limit, nodes.length);
-        // Discard if a reset (unmount/repo switch/close) or another load ran
-        // while this request was pending, to avoid repopulating stale data.
-        if (myToken !== topologyLoadToken) return;
-        if (result.status === "error") break;
-        nodes.push(...result.data.nodes);
-        edges.push(...result.data.edges);
-      } while (result.data.nodes.length === limit && nodes.length < wanted);
-      if (result.status === "ok") {
-        set(
-          {
-            nodes,
-            edges,
-            topologyIsLoading: false,
-            topologyHasMore: result.data.nodes.length === limit,
-            topologyCurrentOffset: nodes.length,
-            topologyLastRefresh: Date.now(),
-          },
-          undefined,
-          "gitOps:topology/loadOk",
+        const limit = Math.min(
+          Math.max(wanted - commits.length, FIRST_PAGE),
+          // The first page tells whether anything changed at all.
+          heads ? MAX_PAGE : FIRST_PAGE,
         );
-      } else {
-        fail(getErrorMessage(result.error));
-      }
+        const result = await commands.getCommitGraph(
+          limit,
+          commits.length,
+          scope,
+        );
+        // Discard if a reset (repo switch/close) or another load ran while
+        // this request was pending, to avoid repopulating stale data.
+        if (isStale()) return;
+        if (result.status === "error") {
+          fail(getErrorMessage(result.error));
+          return;
+        }
+        const { commits: page, ...rest } = result.data;
+        if (!heads) {
+          if (isSameScope && before.graphHeads?.version === rest.version) {
+            set({ topologyIsLoading: false, topologyMoreFailed: false });
+            return;
+          }
+          heads = rest;
+        } else if (rest.version !== heads.version) {
+          // A ref moved between two pages: they do not belong together.
+          heads = null;
+          commits = [];
+          continue;
+        }
+        commits = commits.concat(page);
+        if (page.length === 0) break;
+      } while (
+        !heads ||
+        (commits.length < wanted && commits.length < heads.total)
+      );
+      set(
+        {
+          graphCommits: commits,
+          graphHeads: heads,
+          graphScope: scope,
+          topologyIsLoading: false,
+          topologyMoreFailed: false,
+        },
+        undefined,
+        "gitOps:topology/loadOk",
+      );
     } catch (e) {
-      if (myToken !== topologyLoadToken) return;
+      if (isStale()) return;
       fail(String(e));
     }
   },
 
   loadMore: async () => {
-    const { topologyCurrentOffset, topologyIsLoading, topologyHasMore } = get();
-    if (topologyIsLoading || !topologyHasMore) return;
+    const { graphCommits, graphHeads, graphScope, topologyIsLoading } = get();
+    if (topologyIsLoading || !graphHeads) return;
+    if (graphCommits.length >= graphHeads.total) return;
 
     // Capture the current token; a concurrent loadGraph/resetTopology will bump
     // it and invalidate the page we are about to fetch at this offset.
     const myToken = ++topologyLoadToken;
+    const isSameRepository = trackRepository(get);
+    const isStale = () => myToken !== topologyLoadToken || !isSameRepository();
     set({ topologyIsLoading: true }, undefined, "gitOps:topology/loadMore");
     let failure: string;
     try {
+      // Twice as much each time: the end of a long history is a few pages away.
       const result = await commands.getCommitGraph(
-        LOAD_MORE_AMOUNT,
-        topologyCurrentOffset,
+        Math.min(Math.max(graphCommits.length, FIRST_PAGE), MAX_PAGE),
+        graphCommits.length,
+        graphScope,
       );
       // If a full reload/reset happened while we were awaiting, this page was
       // fetched against a now-stale offset/base; discard it to avoid
-      // duplicated/misaligned commits and a corrupted offset.
-      if (myToken !== topologyLoadToken) return;
+      // duplicated/misaligned commits.
+      if (isStale()) return;
       if (result.status === "ok") {
-        // Append using the functional form so we read the freshest arrays.
+        if (result.data.version !== graphHeads.version) {
+          await get().loadGraph();
+          return;
+        }
         set(
-          (cur) => ({
-            nodes: [...cur.nodes, ...result.data.nodes],
-            edges: [...cur.edges, ...result.data.edges],
+          {
+            graphCommits: graphCommits.concat(result.data.commits),
             topologyIsLoading: false,
-            topologyHasMore: result.data.nodes.length === LOAD_MORE_AMOUNT,
-            topologyCurrentOffset:
-              cur.topologyCurrentOffset + result.data.nodes.length,
-          }),
+            topologyMoreFailed: false,
+          },
           undefined,
           "gitOps:topology/loadMoreOk",
         );
@@ -143,9 +188,9 @@ export const createTopologySlice: StateCreator<
     } catch (e) {
       failure = String(e);
     }
-    if (myToken !== topologyLoadToken) return;
+    if (isStale()) return;
     // Keep the commits on screen: `topologyError` replaces the whole graph.
-    set({ topologyIsLoading: false });
+    set({ topologyIsLoading: false, topologyMoreFailed: true });
     toast.error(`Could not load more commits: ${failure}`);
   },
 
@@ -158,24 +203,8 @@ export const createTopologySlice: StateCreator<
 
   resetTopology: () => {
     // Invalidate any in-flight load so its result can't repopulate the graph
-    // after an unmount/repo-switch/close reset.
+    // after a repo-switch/close reset.
     topologyLoadToken++;
-    set(
-      {
-        nodes: [],
-        edges: [],
-        topologySelectedCommit: null,
-        topologyIsLoading: false,
-        topologyError: null,
-        topologyHasMore: true,
-        topologyLastRefresh: 0,
-        topologyCurrentOffset: 0,
-      },
-      undefined,
-      "gitOps:topology/reset",
-    );
+    set(EMPTY, undefined, "gitOps:topology/reset");
   },
-
-  clearTopologyError: () =>
-    set({ topologyError: null }, undefined, "gitOps:topology/clearError"),
 });

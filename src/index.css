@@ -35,10 +35,31 @@
   --catppuccin-color-overlay0: #62657c;
   --catppuccin-color-overlay1: #62657c;
   --catppuccin-color-subtext0: #5c5f77;
+
+  /* Lanes of the commit graph (src/extensions/topology/lib/graphLayout.ts):
+     main, develop, then the others in turn. Catppuccin's hues, moved apart and
+     to at least 4.3:1 on the background. */
+  --graph-lane-0: #1e66f5;
+  --graph-lane-1: #2f7d1f;
+  --graph-lane-2: #c44700;
+  --graph-lane-3: #8839ef;
+  --graph-lane-4: #8f6400;
+  --graph-lane-5: #0f7a80;
+  --graph-lane-6: #d20f39;
+  --graph-lane-7: #c02a96;
 }
 .mocha {
   --catppuccin-color-overlay0: #9399b2;
   --catppuccin-color-overlay1: #9399b2;
+
+  --graph-lane-0: #89b4fa;
+  --graph-lane-1: #a6e3a1;
+  --graph-lane-2: #fab387;
+  --graph-lane-3: #cba6f7;
+  --graph-lane-4: #f5d77a;
+  --graph-lane-5: #5fd3c4;
+  --graph-lane-6: #f3708f;
+  --graph-lane-7: #f49fdc;
 }
 
 /*
@@ -63,49 +84,6 @@
   --ctp-mauve: var(--catppuccin-color-mauve);
   --ctp-pink: var(--catppuccin-color-pink);
   --ctp-flamingo: var(--catppuccin-color-flamingo);
-}
-
-/* React Flow Controls - Theme-aware */
-.react-flow__controls {
-  background: var(--catppuccin-color-mantle);
-  border: 1px solid var(--catppuccin-color-surface0);
-  border-radius: 6px;
-  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
-}
-
-.react-flow__controls-button {
-  background: var(--catppuccin-color-mantle);
-  border-bottom: 1px solid var(--catppuccin-color-surface0);
-  fill: var(--catppuccin-color-subtext0);
-  width: 28px;
-  height: 28px;
-}
-
-.react-flow__controls-button:hover {
-  background: var(--catppuccin-color-surface0);
-  fill: var(--catppuccin-color-text);
-}
-
-.react-flow__controls-button:last-child {
-  border-bottom: none;
-}
-
-/* React Flow Attribution - Theme-aware */
-.react-flow__attribution {
-  background: var(--catppuccin-color-mantle);
-  border: 1px solid var(--catppuccin-color-surface0);
-  border-radius: 4px;
-  padding: 2px 6px;
-  font-size: 10px;
-}
-
-.react-flow__attribution a {
-  color: var(--catppuccin-color-overlay0);
-  text-decoration: none;
-}
-
-.react-flow__attribution a:hover {
-  color: var(--catppuccin-color-subtext0);
 }
 
 @keyframes dirty-pulse {

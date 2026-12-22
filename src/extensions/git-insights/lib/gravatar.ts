@@ -1,5 +1,11 @@
 const hashCache = new Map<string, string>();
 
+/** The address, if this author has been shown before. */
+export function cachedGravatarUrl(email: string, size: number): string | null {
+  const hash = hashCache.get(email.trim().toLowerCase());
+  return hash ? `https://gravatar.com/avatar/${hash}?s=${size}&d=retro` : null;
+}
+
 export async function getGravatarUrl(
   email: string,
   size = 40,

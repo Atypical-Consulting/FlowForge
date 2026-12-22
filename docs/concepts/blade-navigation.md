@@ -62,7 +62,7 @@ Some blades are **singletons** — only one instance can exist in the stack at a
 FlowForge defines top-level **processes** that each own a blade stack. The two primary processes are:
 
 - **Changes** — for everyday commit workflows (changes, staging, commit messages).
-- **History** — for the commits, as a graph or as a list.
+- **History** — for the commits, beside the graph of their branches.
 
 Switching between processes replaces the entire blade stack with the target process's root blade.
 

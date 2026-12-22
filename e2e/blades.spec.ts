@@ -63,7 +63,7 @@ test("without room, the parent is a strip and keeps its place", async ({
   await openHistory(page).catch(() => {});
   const list = blade(page, "History");
   await list.getByText("number 59.").hover();
-  await page.mouse.wheel(0, 1500);
+  await page.mouse.wheel(0, 650);
   await expect(list.getByText("number 59.")).toHaveCount(0);
   const row = list.getByText(/number 3\d\./).last();
   const text = (await row.textContent()) ?? "";
@@ -92,7 +92,10 @@ test("the keyboard moves between the blades and closes them", async ({
   await page.keyboard.press("Escape");
   await expect(commit).toHaveCount(0);
   // Back on the row that opened it.
-  await expect(list.getByRole("button", { name: /feat: one/ })).toBeFocused();
+  await expect(list.getByRole("grid", { name: "Commits" })).toBeFocused();
+  await expect(list.getByRole("row", { selected: true })).toContainText(
+    "feat: one",
+  );
 });
 
 test("a blade expands to the whole width, and its parent keeps its own", async ({

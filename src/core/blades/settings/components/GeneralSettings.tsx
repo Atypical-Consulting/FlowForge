@@ -3,8 +3,7 @@ import { usePreferencesStore as useSettingsStore } from "../../../stores/domain/
 
 const tabOptions = [
   { value: "changes", label: "Changes", requiresTopology: false },
-  { value: "history", label: "History: list", requiresTopology: true },
-  { value: "topology", label: "History: graph", requiresTopology: true },
+  { value: "history", label: "History", requiresTopology: true },
 ] as const;
 
 export function GeneralSettings() {

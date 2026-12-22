@@ -110,6 +110,7 @@ export function createCommitSummary(
   return {
     oid: "abc1234567890abcdef1234567890abcdef123456",
     shortOid: "abc1234",
+    parentOids: [],
     messageSubject: "feat: initial commit",
     authorName: "Test User",
     authorEmail: "test@example.com",
@@ -194,8 +195,13 @@ export function createCommitGraph(
   overrides?: Partial<CommitGraph>,
 ): CommitGraph {
   return {
-    nodes: [],
-    edges: [],
+    version: "1",
+    head: null,
+    headBranch: null,
+    trunk: null,
+    refs: [],
+    commits: [],
+    total: overrides?.commits?.length ?? 0,
     ...overrides,
   };
 }
@@ -252,7 +258,6 @@ export function createMockCommands() {
         fullMessage: "feat: test",
       } satisfies LastCommitMessage),
     ),
-    getCommitHistory: vi.fn().mockResolvedValue(ok([])),
     getCommitDetails: vi.fn().mockResolvedValue(ok(createCommitDetails())),
     searchCommits: vi.fn().mockResolvedValue(ok([])),
     getCommitGraph: vi.fn().mockResolvedValue(ok(createCommitGraph())),

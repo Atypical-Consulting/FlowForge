@@ -144,7 +144,7 @@ test("a 3D model opened from a commit is that commit's", async ({
   await app.open(repo);
   const mac = await page.evaluate(() => /Mac/.test(navigator.userAgent));
   await page.keyboard.press(mac ? "Meta+2" : "Control+2");
-  await page.getByRole("button", { name: /the model/ }).click();
+  await page.getByRole("row", { name: /the model/ }).click();
   await page.getByText("model.gltf").first().click();
   await page.getByRole("button", { name: "Show metadata" }).click();
   await expect(page.getByText(`${model.length} B`)).toBeVisible();
