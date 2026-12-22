@@ -22,6 +22,16 @@ const MAX_PAGE = 5000;
 // the token changed while it was suspended, preventing stale-data clobbering.
 let topologyLoadToken = 0;
 
+// The `loadGraph` in flight. Asked again meanwhile, it is not started over: on a
+// slow disk, a repository whose files keep changing would never show its history.
+let running: {
+  token: number;
+  scope: GraphScope;
+  isSameRepository: () => boolean;
+  again: boolean;
+  done: Promise<void>;
+} | null = null;
+
 /** The refs and HEAD that go with the commits loaded so far. */
 export type GraphHeads = Pick<
   CommitGraph,
@@ -62,10 +72,8 @@ export const createTopologySlice: StateCreator<
   GitOpsMiddleware,
   [],
   TopologySlice
-> = (set, get) => ({
-  ...EMPTY,
-
-  loadGraph: async (scope = get().graphScope) => {
+> = (set, get) => {
+  const fetchGraph = async (scope: GraphScope) => {
     // `topologyError` replaces the whole graph: only for want of a better one.
     const fail = (message: string) => {
       const hasGraph = get().graphHeads !== null && get().graphScope === scope;
@@ -143,68 +151,99 @@ export const createTopologySlice: StateCreator<
       if (isStale()) return;
       fail(String(e));
     }
-  },
+  };
 
-  loadMore: async () => {
-    const { graphCommits, graphHeads, graphScope, topologyIsLoading } = get();
-    if (topologyIsLoading || !graphHeads) return;
-    if (graphCommits.length >= graphHeads.total) return;
+  return {
+    ...EMPTY,
 
-    // Capture the current token; a concurrent loadGraph/resetTopology will bump
-    // it and invalidate the page we are about to fetch at this offset.
-    const myToken = ++topologyLoadToken;
-    const isSameRepository = trackRepository(get);
-    const isStale = () => myToken !== topologyLoadToken || !isSameRepository();
-    set({ topologyIsLoading: true }, undefined, "gitOps:topology/loadMore");
-    let failure: string;
-    try {
-      // Twice as much each time: the end of a long history is a few pages away.
-      const result = await commands.getCommitGraph(
-        Math.min(Math.max(graphCommits.length, FIRST_PAGE), MAX_PAGE),
-        graphCommits.length,
-        graphScope,
-      );
-      // If a full reload/reset happened while we were awaiting, this page was
-      // fetched against a now-stale offset/base; discard it to avoid
-      // duplicated/misaligned commits.
-      if (isStale()) return;
-      if (result.status === "ok") {
-        if (result.data.version !== graphHeads.version) {
-          await get().loadGraph();
+    loadGraph: (scope = get().graphScope) => {
+      if (
+        running?.token === topologyLoadToken &&
+        running.scope === scope &&
+        running.isSameRepository()
+      ) {
+        running.again = true;
+        return running.done;
+      }
+      const load = {
+        token: topologyLoadToken + 1,
+        scope,
+        isSameRepository: trackRepository(get),
+        again: false,
+        done: Promise.resolve(),
+      };
+      running = load;
+      load.done = fetchGraph(scope).then(() => {
+        if (running !== load) return;
+        running = null;
+        if (load.again && load.token === topologyLoadToken)
+          return get().loadGraph(scope);
+      });
+      return load.done;
+    },
+
+    loadMore: async () => {
+      const { graphCommits, graphHeads, graphScope, topologyIsLoading } = get();
+      if (topologyIsLoading || !graphHeads) return;
+      if (graphCommits.length >= graphHeads.total) return;
+
+      // Capture the current token; a concurrent loadGraph/resetTopology will bump
+      // it and invalidate the page we are about to fetch at this offset.
+      const myToken = ++topologyLoadToken;
+      const isSameRepository = trackRepository(get);
+      const isStale = () =>
+        myToken !== topologyLoadToken || !isSameRepository();
+      set({ topologyIsLoading: true }, undefined, "gitOps:topology/loadMore");
+      let failure: string;
+      try {
+        // Twice as much each time: the end of a long history is a few pages away.
+        const result = await commands.getCommitGraph(
+          Math.min(Math.max(graphCommits.length, FIRST_PAGE), MAX_PAGE),
+          graphCommits.length,
+          graphScope,
+        );
+        // If a full reload/reset happened while we were awaiting, this page was
+        // fetched against a now-stale offset/base; discard it to avoid
+        // duplicated/misaligned commits.
+        if (isStale()) return;
+        if (result.status === "ok") {
+          if (result.data.version !== graphHeads.version) {
+            await get().loadGraph();
+            return;
+          }
+          set(
+            {
+              graphCommits: graphCommits.concat(result.data.commits),
+              topologyIsLoading: false,
+              topologyMoreFailed: false,
+            },
+            undefined,
+            "gitOps:topology/loadMoreOk",
+          );
           return;
         }
-        set(
-          {
-            graphCommits: graphCommits.concat(result.data.commits),
-            topologyIsLoading: false,
-            topologyMoreFailed: false,
-          },
-          undefined,
-          "gitOps:topology/loadMoreOk",
-        );
-        return;
+        failure = getErrorMessage(result.error);
+      } catch (e) {
+        failure = String(e);
       }
-      failure = getErrorMessage(result.error);
-    } catch (e) {
-      failure = String(e);
-    }
-    if (isStale()) return;
-    // Keep the commits on screen: `topologyError` replaces the whole graph.
-    set({ topologyIsLoading: false, topologyMoreFailed: true });
-    toast.error(`Could not load more commits: ${failure}`);
-  },
+      if (isStale()) return;
+      // Keep the commits on screen: `topologyError` replaces the whole graph.
+      set({ topologyIsLoading: false, topologyMoreFailed: true });
+      toast.error(`Could not load more commits: ${failure}`);
+    },
 
-  selectCommit: (oid) =>
-    set(
-      { topologySelectedCommit: oid },
-      undefined,
-      "gitOps:topology/selectCommit",
-    ),
+    selectCommit: (oid) =>
+      set(
+        { topologySelectedCommit: oid },
+        undefined,
+        "gitOps:topology/selectCommit",
+      ),
 
-  resetTopology: () => {
-    // Invalidate any in-flight load so its result can't repopulate the graph
-    // after a repo-switch/close reset.
-    topologyLoadToken++;
-    set(EMPTY, undefined, "gitOps:topology/reset");
-  },
-});
+    resetTopology: () => {
+      // Invalidate any in-flight load so its result can't repopulate the graph
+      // after a repo-switch/close reset.
+      topologyLoadToken++;
+      set(EMPTY, undefined, "gitOps:topology/reset");
+    },
+  };
+};
