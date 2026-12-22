@@ -2,10 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useSelector } from "@xstate/react";
 import { useCallback, useEffect, useState } from "react";
 import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
-import {
-  getNavigationActor,
-  useNavigationActorRef,
-} from "@/framework/layout/navigation/context";
+import { useNavigationActorRef } from "@/framework/layout/navigation/context";
 import { selectBladeStack } from "@/framework/layout/navigation/selectors";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
@@ -18,8 +15,6 @@ import {
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useStashStore,
-  useGitOpsStore as useTagStore,
-  useGitOpsStore as useUndoStore,
 } from "../stores/domain/git-ops";
 import { usePreferencesStore as useNavigationStore } from "../stores/domain/preferences";
 import { MenuBar } from "./menu-bar";
@@ -45,11 +40,8 @@ export function Header() {
     openRepository,
     refreshRepoStatus: refreshStatus,
   } = useRepositoryStore();
-  const { loadBranches, checkoutBranch, checkoutRemoteBranch } =
-    useBranchStore();
-  const { loadStashes, saveStash } = useStashStore();
-  const { loadTags } = useTagStore();
-  const { loadUndoInfo } = useUndoStore();
+  const { checkoutBranch, checkoutRemoteBranch } = useBranchStore();
+  const { saveStash } = useStashStore();
   const { addRecentRepo } = useRecentRepos();
   const navigationStore = useNavigationStore();
   const [stashConfirmTarget, setStashConfirmTarget] =
@@ -62,13 +54,6 @@ export function Header() {
         await openRepository(path);
         await addRecentRepo(path);
 
-        await Promise.all([
-          loadBranches(),
-          loadStashes(),
-          loadTags(),
-          loadUndoInfo(),
-        ]);
-
         const repoName = path.split(/[/\\]/).filter(Boolean).pop() || path;
         toast.success(`Switched to ${repoName}`);
       } catch (e) {
@@ -77,14 +62,7 @@ export function Header() {
         );
       }
     },
-    [
-      openRepository,
-      addRecentRepo,
-      loadBranches,
-      loadStashes,
-      loadTags,
-      loadUndoInfo,
-    ],
+    [openRepository, addRecentRepo],
   );
 
   // The welcome page answers "Open" and "Clone" itself while it is on screen;
@@ -123,12 +101,9 @@ export function Header() {
     };
   }, [isWelcomeVisible, handleRepoSwitch]);
 
-  // The clone form opens what it cloned: leave the blades of the previous
-  // repository behind.
+  // The clone form opens what it cloned.
   useEffect(() => {
-    if (!repoPath) return;
-    setShowClone(false);
-    getNavigationActor().send({ type: "RESET_STACK" });
+    if (repoPath) setShowClone(false);
   }, [repoPath]);
 
   // Perform the actual branch switch (local or remote)

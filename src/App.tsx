@@ -24,6 +24,7 @@ import { ContextMenuPortal } from "./core/components/ui/ContextMenu";
 import { StatusBar } from "./core/components/ui/StatusBar";
 import { ToastContainer } from "./core/components/ui/ToastContainer";
 import { useKeyboardShortcuts } from "./core/hooks/useKeyboardShortcuts";
+import { useRepositorySession } from "./core/hooks/useRepositorySession";
 import { installNativeContextMenuGuard } from "./core/lib/nativeContextMenu";
 import { modKeyLabel } from "./core/lib/platform";
 import {
@@ -214,6 +215,8 @@ function App() {
   const activateAll = useExtensionHost((s) => s.activateAll);
   const deactivateAll = useExtensionHost((s) => s.deactivateAll);
   const registerBuiltIn = useExtensionHost((s) => s.registerBuiltIn);
+
+  useRepositorySession();
 
   // Register global keyboard shortcuts
   useKeyboardShortcuts();
@@ -504,7 +507,7 @@ function App() {
       <div className="flex flex-col h-screen bg-ctp-base text-ctp-text font-sans">
         <Header />
         <main className="flex-1 min-h-0 overflow-hidden">
-          {repoPath ? <RepositoryView /> : <WelcomeScreen />}
+          {repoPath ? <RepositoryView key={repoPath} /> : <WelcomeScreen />}
         </main>
         {repoPath && <StatusBar />}
         <ToastContainer />
