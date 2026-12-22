@@ -133,7 +133,16 @@ export class App {
   stubs = new Map<
     string,
     (args: Record<string, unknown>) => Reply | Promise<Reply>
-  >();
+  >([
+    // These two ask GitHub: no test may, a test that needs them stubs them.
+    ...["list_gitignore_templates", "get_gitignore_template"].map(
+      (cmd) =>
+        [
+          cmd,
+          () => ({ err: { type: "NetworkError", message: "no network" } }),
+        ] as const,
+    ),
+  ]);
 
   constructor(
     readonly page: Page,
