@@ -1229,6 +1229,8 @@ export type GitflowError =
 { type: "BranchNotFound"; data: string } | 
 /**  Branch already exists */
 { type: "BranchExists"; data: string } | 
+/**  The tag a finish would create already exists */
+{ type: "TagExists"; data: string } | 
 /**  Repository is not configured for Gitflow (missing main or develop) */
 { type: "NotGitflowRepo" } | 
 /**  Invalid branch name for Gitflow */

@@ -117,4 +117,19 @@ test.describe("gitflow commands", () => {
       ok: "hotfix/1.0.1",
     });
   });
+
+  test("refuse a release whose tag exists, changing nothing", async ({
+    app,
+    repo,
+  }) => {
+    await openAndInit(app, repo);
+    repo.git("tag", "v1.0.0", "main");
+    await call(app, "start_release", { version: "1.0.0" });
+    repo.commit("chore: bump", { "v.txt": "1.0.0" });
+    const before = state(repo);
+    const reply = await call(app, "finish_release", { tagMessage: null });
+    expect(JSON.stringify(reply.err)).toContain("v1.0.0");
+    expect(state(repo)).toBe(before);
+    expect(branch(repo)).toBe("release/1.0.0");
+  });
 });

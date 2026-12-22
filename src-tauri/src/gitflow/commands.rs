@@ -58,6 +58,14 @@ fn merge_would_conflict(
     Ok(merged_index.has_conflicts())
 }
 
+/// Refuse to finish when the tag cannot be created, before anything is merged.
+fn ensure_tag_is_free(repo: &git2::Repository, tag_name: &str) -> Result<(), GitflowError> {
+    match repo.find_reference(&format!("refs/tags/{tag_name}")) {
+        Ok(_) => Err(GitflowError::TagExists(tag_name.to_string())),
+        Err(_) => Ok(()),
+    }
+}
+
 /// Best-effort rollback of a finish flow that already advanced `main` and created
 /// `tag_name` but then failed merging into develop. Resets the main branch ref
 /// back to `pre_merge` and deletes the freshly-created tag so the repository is
@@ -286,6 +294,9 @@ pub async fn finish_release(
             ..
         } = config;
 
+        let tag_name = format!("{}{}", version_tag_prefix(&repo), version);
+        ensure_tag_is_free(&repo, &tag_name)?;
+
         // 0. Pre-flight: detect a doomed develop merge BEFORE making any
         // irreversible mutation to main or creating the tag. Without this, a
         // conflicting develop merge would leave main advanced and tagged but
@@ -305,7 +316,6 @@ pub async fn finish_release(
         merge_no_ff(&repo, &current, &main_branch, &main_msg)?;
 
         // 2. Create tag on main (we're now on main after merge)
-        let tag_name = format!("{}{}", version_tag_prefix(&repo), version);
         let msg = tag_message.unwrap_or_else(|| format!("Release {}", version));
         let head_commit = repo.head()?.peel_to_commit()?;
         let sig = repo.signature()?;
@@ -416,6 +426,13 @@ pub async fn finish_hotfix(
             ..
         } = config;
 
+        let tag_name = if is_valid_version(&hotfix_name) {
+            format!("{}{}", version_tag_prefix(&repo), hotfix_name)
+        } else {
+            format!("hotfix-{}", hotfix_name)
+        };
+        ensure_tag_is_free(&repo, &tag_name)?;
+
         // 0. Pre-flight: detect a doomed develop merge BEFORE making any
         // irreversible mutation to main or creating the tag.
         if merge_would_conflict(&repo, &current, &develop_branch)? {
@@ -432,11 +449,6 @@ pub async fn finish_hotfix(
         merge_no_ff(&repo, &current, &main_branch, &main_msg)?;
 
         // 2. Create tag on main
-        let tag_name = if is_valid_version(&hotfix_name) {
-            format!("{}{}", version_tag_prefix(&repo), hotfix_name)
-        } else {
-            format!("hotfix-{}", hotfix_name)
-        };
         let msg = tag_message.unwrap_or_else(|| format!("Hotfix {}", hotfix_name));
         let head_commit = repo.head()?.peel_to_commit()?;
         let sig = repo.signature()?;
