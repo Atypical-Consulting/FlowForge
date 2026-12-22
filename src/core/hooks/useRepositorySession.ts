@@ -3,8 +3,8 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { resetAllStores } from "@/framework/stores/registry";
+import { showHistory } from "../lib/historyNavigation";
 import { refreshRepositoryState } from "../lib/repositoryRefresh";
-import { showTopologyView } from "../lib/topologyNavigation";
 import { useGitOpsStore } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
 
@@ -58,6 +58,6 @@ export function useRepositorySession(settingsLoaded: boolean) {
     const { defaultTab } = usePreferencesStore.getState().settingsData.general;
     const { bladeStack } = getNavigationActor().getSnapshot().context;
     if (defaultTab === "changes" || bladeStack.length > 1) return;
-    showTopologyView(defaultTab === "history" ? "history" : "graph");
+    showHistory();
   }, [repoPath, settingsLoaded, hasTopology]);
 }

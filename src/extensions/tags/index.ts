@@ -21,6 +21,17 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   });
 
   api.contributeContextMenu({
+    id: "create-at-commit",
+    label: "Create tag here…",
+    icon: Tag,
+    location: "commit-list",
+    group: "3-create",
+    priority: 90,
+    when: (ctx) => !!ctx.actions?.createTag,
+    execute: (ctx) => ctx.actions?.createTag?.(),
+  });
+
+  api.contributeContextMenu({
     id: "copy-name",
     label: "Copy tag name",
     icon: Copy,

@@ -9,8 +9,8 @@ import { focusAdjacentBlade } from "@/framework/layout/useBladeFocus";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../bindings";
 import { getErrorMessage } from "../lib/errors";
+import { showHistory } from "../lib/historyNavigation";
 import { runSync } from "../lib/syncRemote";
-import { showTopologyView } from "../lib/topologyNavigation";
 import {
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useTopologyStore,
@@ -248,7 +248,7 @@ export function useKeyboardShortcuts() {
     "mod+2",
     () => {
       if (status) {
-        showTopologyView("history");
+        showHistory();
       }
     },
     { enabled: !!status },

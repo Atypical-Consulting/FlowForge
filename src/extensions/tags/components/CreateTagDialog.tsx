@@ -13,11 +13,17 @@ import { commands } from "../../../bindings";
 import { validateBranchName } from "../../branches/lib/validateBranchName";
 
 interface CreateTagDialogProps {
+  /** Commit to tag instead of HEAD. */
+  target?: { oid: string; shortOid: string };
   onClose: () => void;
   onCreated: () => void;
 }
 
-export function CreateTagDialog({ onClose, onCreated }: CreateTagDialogProps) {
+export function CreateTagDialog({
+  target,
+  onClose,
+  onCreated,
+}: CreateTagDialogProps) {
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -38,7 +44,7 @@ export function CreateTagDialog({ onClose, onCreated }: CreateTagDialogProps) {
     const result = await commands.createTag(
       trimmedName,
       message.trim() || null,
-      null,
+      target?.oid ?? null,
     );
 
     if (result.status === "ok") {
@@ -54,7 +60,9 @@ export function CreateTagDialog({ onClose, onCreated }: CreateTagDialogProps) {
     <Dialog open={true} onOpenChange={onClose}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Create Tag</DialogTitle>
+          <DialogTitle>
+            Create Tag{target && ` at ${target.shortOid}`}
+          </DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">

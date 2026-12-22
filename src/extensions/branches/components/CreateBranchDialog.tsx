@@ -12,10 +12,15 @@ import { useGitOpsStore as useBranchStore } from "../../../core/stores/domain/gi
 import { validateBranchName } from "../lib/validateBranchName";
 
 interface CreateBranchDialogProps {
+  /** Commit to start from instead of HEAD. */
+  target?: { oid: string; shortOid: string };
   onClose: () => void;
 }
 
-export function CreateBranchDialog({ onClose }: CreateBranchDialogProps) {
+export function CreateBranchDialog({
+  target,
+  onClose,
+}: CreateBranchDialogProps) {
   const {
     createBranch,
     branchIsLoading: isLoading,
@@ -52,7 +57,7 @@ export function CreateBranchDialog({ onClose }: CreateBranchDialogProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!trimmedName || validationError || isLoading) return;
-    const result = await createBranch(trimmedName, checkout);
+    const result = await createBranch(trimmedName, checkout, target?.oid);
     if (result) {
       onClose();
     }
@@ -62,7 +67,9 @@ export function CreateBranchDialog({ onClose }: CreateBranchDialogProps) {
     <Dialog open={true} onOpenChange={handleClose}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Create Branch</DialogTitle>
+          <DialogTitle>
+            Create Branch{target && ` at ${target.shortOid}`}
+          </DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">

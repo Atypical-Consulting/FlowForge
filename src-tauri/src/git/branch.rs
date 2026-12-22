@@ -354,11 +354,12 @@ pub(crate) fn head_commit(repo: &git2::Repository) -> Result<git2::Commit<'_>, G
     }
 }
 
-/// Create a new branch from HEAD.
+/// Create a new branch from `target_oid`, or from HEAD.
 #[tauri::command]
 pub async fn create_branch(
     name: String,
     checkout: bool,
+    target_oid: Option<String>,
     state: State<'_, RepositoryState>,
 ) -> Result<BranchInfo, GitError> {
     state
@@ -373,11 +374,13 @@ pub async fn create_branch(
                 return Err(GitError::BranchAlreadyExists(name));
             }
 
-            // Get HEAD commit
-            let head_commit = head_commit(repo)?;
+            let target = match target_oid {
+                Some(oid) => repo.find_commit(git2::Oid::from_str(&oid)?)?,
+                None => head_commit(repo)?,
+            };
 
             // Create branch
-            let mut branch = repo.branch(&name, &head_commit, false)?;
+            let mut branch = repo.branch(&name, &target, false)?;
 
             // Optionally checkout the new branch
             if checkout {
@@ -391,7 +394,11 @@ pub async fn create_branch(
                 is_head: checkout,
                 last_commit_oid: format!("{:.7}", commit.id()),
                 last_commit_message: decode(commit.summary_bytes().unwrap_or_default()),
-                is_merged: if checkout { None } else { Some(true) },
+                is_merged: if checkout {
+                    None
+                } else {
+                    Some(is_merged_into(repo, head_commit(repo)?.id(), commit.id())?)
+                },
                 is_remote: false,
                 remote_name: None,
             })

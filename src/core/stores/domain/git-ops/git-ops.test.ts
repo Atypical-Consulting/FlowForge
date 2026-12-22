@@ -1,6 +1,9 @@
 import { useToastStore } from "@/framework/stores/toast";
+import type { CommitGraph } from "../../../../bindings";
 import {
   createBranchInfo,
+  createCommitGraph,
+  createCommitSummary,
   createStashEntry,
   createTagInfo,
   err,
@@ -83,7 +86,7 @@ describe("useGitOpsStore", () => {
       // Undo slice
       expect(state).toHaveProperty("undoInfo");
       // Topology slice
-      expect(state).toHaveProperty("nodes");
+      expect(state).toHaveProperty("graphCommits");
       // Clone slice
       expect(state).toHaveProperty("cloneIsCloning");
     });
@@ -98,8 +101,8 @@ describe("useGitOpsStore", () => {
       expect(state.worktreeList).toEqual([]);
       expect(state.gitflowStatus).toBeNull();
       expect(state.undoInfo).toBeNull();
-      expect(state.nodes).toEqual([]);
-      expect(state.edges).toEqual([]);
+      expect(state.graphCommits).toEqual([]);
+      expect(state.graphHeads).toBeNull();
       expect(state.cloneIsCloning).toBe(false);
       expect(state.cloneProgress).toBeNull();
       expect(state.cloneError).toBeNull();
@@ -483,28 +486,31 @@ describe("useGitOpsStore", () => {
       useGitOpsStore.getState().resetTopology();
 
       const state = useGitOpsStore.getState();
-      expect(state.nodes).toEqual([]);
-      expect(state.edges).toEqual([]);
+      expect(state.graphCommits).toEqual([]);
+      expect(state.graphHeads).toBeNull();
       expect(state.topologySelectedCommit).toBeNull();
       expect(state.topologyIsLoading).toBe(false);
       expect(state.topologyError).toBeNull();
-      expect(state.topologyHasMore).toBe(true);
-      expect(state.topologyLastRefresh).toBe(0);
-      expect(state.topologyCurrentOffset).toBe(0);
+      expect(state.topologyMoreFailed).toBe(false);
     });
 
-    // Build N minimal graph nodes for paging/race tests.
-    const makeNodes = (count: number, prefix: string) =>
-      Array.from({ length: count }, (_, i) => ({
-        oid: `${prefix}${i}`,
-        shortOid: `${prefix}${i}`,
-        message: "m",
-        author: "a",
-        timestampMs: 0,
-        parents: [],
-        branchType: "main",
-        refs: [],
-      })) as unknown as ReturnType<typeof Object>[];
+    const makeCommits = (count: number, prefix: string) =>
+      Array.from({ length: count }, (_, i) =>
+        createCommitSummary({ oid: `${prefix}${i}` }),
+      );
+    const page = (
+      commits: ReturnType<typeof makeCommits>,
+      overrides: Partial<CommitGraph> = {},
+    ) => ok(createCommitGraph({ commits, total: 5000, ...overrides }));
+    /** A backend that has `commits`, at `version`. */
+    const serve = (commits: ReturnType<typeof makeCommits>, version: string) =>
+      mockCommands.getCommitGraph.mockImplementation(
+        async (limit: number, offset: number) =>
+          page(commits.slice(offset, offset + limit), {
+            version,
+            total: commits.length,
+          }),
+      );
 
     // A promise whose resolution we control, to interleave async loads.
     const deferred = <T>() => {
@@ -514,98 +520,114 @@ describe("useGitOpsStore", () => {
       });
       return { promise, resolve };
     };
+    const store = () => useGitOpsStore.getState();
+
+    beforeEach(() => {
+      mockCommands.getCommitGraph.mockReset();
+      store().resetTopology();
+    });
 
     it("loadMore discards its page when a refresh (loadGraph) interleaves", async () => {
-      useGitOpsStore.getState().resetTopology();
-
-      // Seed an initial page so loadMore has a base to append to.
       mockCommands.getCommitGraph.mockResolvedValueOnce(
-        ok({ nodes: makeNodes(100, "init"), edges: [] }),
+        page(makeCommits(100, "init")),
       );
-      await useGitOpsStore.getState().loadGraph();
-      expect(useGitOpsStore.getState().nodes).toHaveLength(100);
-      expect(useGitOpsStore.getState().topologyCurrentOffset).toBe(100);
+      await store().loadGraph();
 
       // loadMore's fetch is held open while a refresh resolves first.
-      const more = deferred<ReturnType<typeof ok>>();
-      const refreshNodes = makeNodes(100, "fresh");
+      const more = deferred<ReturnType<typeof page>>();
       mockCommands.getCommitGraph
-        .mockReturnValueOnce(more.promise) // loadMore (in-flight)
-        .mockResolvedValueOnce(ok({ nodes: refreshNodes, edges: [] })); // loadGraph
+        .mockReturnValueOnce(more.promise)
+        .mockResolvedValueOnce(
+          page(makeCommits(100, "fresh"), { version: "2" }),
+        );
+      const loadMorePromise = store().loadMore();
+      await store().loadGraph();
 
-      const loadMorePromise = useGitOpsStore.getState().loadMore();
-      // A concurrent full refresh replaces the graph and resets the offset.
-      await useGitOpsStore.getState().loadGraph();
-      expect(useGitOpsStore.getState().nodes).toHaveLength(100);
-      expect(useGitOpsStore.getState().topologyCurrentOffset).toBe(100);
-
-      // Now the stale loadMore resolves; its result must be discarded.
-      more.resolve(ok({ nodes: makeNodes(50, "stale"), edges: [] }));
+      more.resolve(page(makeCommits(50, "stale")));
       await loadMorePromise;
 
-      const state = useGitOpsStore.getState();
-      expect(state.nodes).toHaveLength(100); // not 150
-      expect(state.nodes[0].oid).toBe("fresh0"); // refreshed base preserved
-      expect(state.topologyCurrentOffset).toBe(100); // offset not corrupted
+      expect(store().graphCommits).toHaveLength(100); // not 150
+      expect(store().graphCommits[0].oid).toBe("fresh0");
     });
 
     it("loadGraph discards its result when resetTopology interleaves", async () => {
-      useGitOpsStore.getState().resetTopology();
-
-      const slow = deferred<ReturnType<typeof ok>>();
+      const slow = deferred<ReturnType<typeof page>>();
       mockCommands.getCommitGraph.mockReturnValueOnce(slow.promise);
+      const loadPromise = store().loadGraph();
+      store().resetTopology(); // a switch to another repository
 
-      const loadPromise = useGitOpsStore.getState().loadGraph();
-      // Simulate unmount / repo switch clearing topology mid-flight.
-      useGitOpsStore.getState().resetTopology();
-
-      slow.resolve(ok({ nodes: makeNodes(100, "stale"), edges: [] }));
+      slow.resolve(page(makeCommits(100, "stale")));
       await loadPromise;
 
-      // The stale load must not repopulate the reset graph.
-      expect(useGitOpsStore.getState().nodes).toEqual([]);
-      expect(useGitOpsStore.getState().topologyCurrentOffset).toBe(0);
+      expect(store().graphCommits).toEqual([]);
+      expect(store().graphHeads).toBeNull();
     });
 
-    it("a reload keeps the pages already loaded", async () => {
-      const total = makeNodes(620, "c");
-      mockCommands.getCommitGraph.mockImplementation(
-        async (limit: number, offset: number) =>
-          ok({
-            nodes: total.slice(offset, offset + Math.min(limit, 500)),
-            edges: [],
-          }),
+    it("a reload keeps the pages already loaded, and all of it when nothing moved", async () => {
+      serve(makeCommits(1300, "c"), "1");
+      await store().loadGraph();
+      await store().loadMore();
+      const before = store();
+      expect(before.graphCommits).toHaveLength(1000);
+
+      await store().loadGraph();
+      // The very same objects: nothing is laid out or drawn again.
+      expect(store().graphCommits).toBe(before.graphCommits);
+      expect(store().graphHeads).toBe(before.graphHeads);
+
+      serve([...makeCommits(1, "new"), ...makeCommits(1300, "c")], "2");
+      await store().loadGraph();
+      const oids = store().graphCommits.map((c) => c.oid);
+      expect(oids).toHaveLength(1000);
+      expect(new Set(oids).size).toBe(1000);
+      expect(oids[0]).toBe("new0");
+    });
+
+    it("starts again when a branch moves between two pages", async () => {
+      serve(makeCommits(1300, "old"), "1");
+      await store().loadGraph();
+      serve(makeCommits(1300, "new"), "2");
+
+      await store().loadMore();
+
+      const oids = store().graphCommits.map((c) => c.oid);
+      expect(oids.every((oid) => oid.startsWith("new"))).toBe(true);
+      expect(store().graphHeads?.version).toBe("2");
+      expect(store().topologyIsLoading).toBe(false);
+    });
+
+    it("another scope starts from its first page", async () => {
+      serve(makeCommits(1300, "all"), "1");
+      await store().loadGraph("all");
+      await store().loadMore();
+      serve(makeCommits(700, "head"), "2");
+
+      await store().loadGraph("head");
+
+      expect(mockCommands.getCommitGraph).toHaveBeenLastCalledWith(
+        500,
+        0,
+        "head",
       );
-      const store = useGitOpsStore.getState();
-      await store.loadGraph();
-      while (useGitOpsStore.getState().nodes.length < 600) {
-        await store.loadMore();
-      }
-
-      await store.loadGraph();
-
-      const state = useGitOpsStore.getState();
-      expect(state.nodes).toHaveLength(600);
-      expect(new Set(state.nodes.map((n) => n.oid)).size).toBe(600);
-      expect(state.topologyCurrentOffset).toBe(600);
-      expect(state.topologyHasMore).toBe(true);
+      expect(store().graphScope).toBe("head");
+      expect(store().graphCommits).toHaveLength(500);
     });
 
-    it("a failed 'Load More' keeps the commits already shown", async () => {
+    it("a failed page keeps the commits already shown, and is not asked for again by itself", async () => {
       mockCommands.getCommitGraph.mockResolvedValueOnce(
-        ok({ nodes: makeNodes(100, "c"), edges: [] }),
+        page(makeCommits(100, "c")),
       );
-      await useGitOpsStore.getState().loadGraph();
+      await store().loadGraph();
       mockCommands.getCommitGraph.mockResolvedValueOnce(
         err({ type: "Internal", message: "disk gone" }),
       );
 
-      await useGitOpsStore.getState().loadMore();
+      await store().loadMore();
 
-      const state = useGitOpsStore.getState();
-      expect(state.topologyError).toBeNull(); // would replace the graph
-      expect(state.nodes).toHaveLength(100);
-      expect(state.topologyIsLoading).toBe(false);
+      expect(store().topologyError).toBeNull(); // would replace the graph
+      expect(store().topologyMoreFailed).toBe(true);
+      expect(store().graphCommits).toHaveLength(100);
+      expect(store().topologyIsLoading).toBe(false);
       expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
         "Could not load more commits: disk gone",
       ]);

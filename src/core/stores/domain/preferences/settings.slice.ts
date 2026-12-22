@@ -1,6 +1,7 @@
 import type { StateCreator } from "zustand";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import { toast } from "@/framework/stores/toast";
+import type { GraphScope } from "../../../../bindings";
 import {
   applyWindowDecorations,
   type WindowDecorationsMode,
@@ -17,7 +18,7 @@ export type SettingsCategory =
   | "toolbar";
 
 export interface GeneralSettings {
-  defaultTab: "changes" | "history" | "topology";
+  defaultTab: "changes" | "history";
 }
 
 export interface GitSettings {
@@ -43,12 +44,22 @@ export interface WindowSettings {
   decorations: WindowDecorationsMode;
 }
 
+/** How the history table is set up. */
+export interface HistorySettings {
+  scope: GraphScope;
+  /** Widths the user chose, by column. */
+  columnWidths: Partial<Record<HistoryColumn, number>>;
+}
+
+export type HistoryColumn = "graph" | "author" | "date" | "hash";
+
 export interface Settings {
   general: GeneralSettings;
   git: GitSettings;
   integrations: IntegrationsSettings;
   toolbar: ToolbarSettings;
   window: WindowSettings;
+  history: HistorySettings;
 }
 
 const defaultSettings: Settings = {
@@ -69,15 +80,24 @@ const defaultSettings: Settings = {
   window: {
     decorations: "auto",
   },
+  history: {
+    scope: "all",
+    columnWidths: {},
+  },
 };
 
 function mergeSettings(saved: Partial<Settings>): Settings {
+  const general = { ...defaultSettings.general, ...saved.general };
+  // The history used to have two views, "history" (a list) and "topology".
+  if ((general.defaultTab as string) === "topology")
+    general.defaultTab = "history";
   return {
-    general: { ...defaultSettings.general, ...saved.general },
+    general,
     git: { ...defaultSettings.git, ...saved.git },
     integrations: { ...defaultSettings.integrations, ...saved.integrations },
     toolbar: { ...defaultSettings.toolbar, ...saved.toolbar },
     window: { ...defaultSettings.window, ...saved.window },
+    history: { ...defaultSettings.history, ...saved.history },
   };
 }
 

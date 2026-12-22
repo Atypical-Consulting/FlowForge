@@ -36,8 +36,8 @@ use git::{
     insights::{get_repo_insights, get_branch_health},
     nuget::fetch_nuget_info,
     init::git_init,
-    graph::get_commit_graph,
-    history::{get_commit_details, get_commit_history, search_commits},
+    graph::{get_commit_graph, search_commits},
+    history::get_commit_details,
     merge::{abort_merge, get_merge_status, merge_branch},
     conflict::{get_conflict_content, list_conflict_files, resolve_conflict_file, resolve_conflict_with_side},
     remote::{fetch_from_remote, get_remotes, pull_from_remote, push_to_remote},
@@ -105,7 +105,6 @@ fn command_builder<R: tauri::Runtime>() -> Builder<R> {
         create_commit,
         get_last_commit_message,
         // History commands
-        get_commit_history,
         get_commit_details,
         search_commits,
         // Graph commands

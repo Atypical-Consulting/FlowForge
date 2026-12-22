@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::git::history::CommitSummary;
+use crate::git::history::{commit_summary, CommitSummary};
 use crate::git::staging::FileChange;
 
 /// Valid conventional commit types.
@@ -676,19 +676,7 @@ pub async fn get_scope_suggestions(
         let commits: Vec<CommitSummary> = revwalk
             .take(500)
             .filter_map(|oid| oid.ok())
-            .filter_map(|oid| {
-                let commit = repo.find_commit(oid).ok()?;
-                let author = commit.author();
-
-                Some(CommitSummary {
-                    oid: oid.to_string(),
-                    short_oid: format!("{:.7}", oid),
-                    message_subject: commit.summary().ok().flatten().unwrap_or("").to_string(),
-                    author_name: author.name().unwrap_or("Unknown").to_string(),
-                    author_email: author.email().unwrap_or("").to_string(),
-                    timestamp_ms: (author.when().seconds() as f64) * 1000.0,
-                })
-            })
+            .filter_map(|oid| Some(commit_summary(&repo.find_commit(oid).ok()?)))
             .collect();
 
         Ok(extract_scopes_from_history(&commits, limit))
@@ -970,6 +958,7 @@ mod tests {
             .map(|i| CommitSummary {
                 oid: String::new(),
                 short_oid: String::new(),
+                parent_oids: Vec::new(),
                 message_subject: format!("fix(s{:02}): x", i % 20),
                 author_name: String::new(),
                 author_email: String::new(),

@@ -54,7 +54,7 @@ describe("CreateBranchDialog", () => {
       "feature/x{Enter}",
     );
     await waitFor(() =>
-      expect(createBranch).toHaveBeenCalledWith("feature/x", true),
+      expect(createBranch).toHaveBeenCalledWith("feature/x", true, undefined),
     );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });

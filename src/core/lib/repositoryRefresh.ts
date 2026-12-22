@@ -49,8 +49,8 @@ export function invalidateRepositoryQueries(
  * (for external `git checkout` / branch changes).
  *
  * Rejects with an aggregated error when any refresh failed, so callers such
- * as the gitflow machine can surface a "stale data" state. The commit graph is
- * only reloaded when it has already been loaded (topology blade opened).
+ * as the gitflow machine can surface a "stale data" state. The history follows
+ * "commitHistory" for as long as it is shown (see `useCommitGraph`).
  */
 export async function refreshRepositoryState(
   queryClient: QueryClient = sharedQueryClient,
@@ -67,14 +67,6 @@ export async function refreshRepositoryState(
     // its error in the store), so the sidebar row/badge follow HEAD for free.
     store.loadWorktrees(),
   ];
-  // An empty or failed graph counts as opened: the first commit must appear.
-  if (
-    store.nodes.length > 0 ||
-    store.topologyLastRefresh > 0 ||
-    store.topologyError
-  ) {
-    tasks.push(store.loadGraph());
-  }
 
   const results = await Promise.allSettled(tasks);
   const errors = results

@@ -2,7 +2,7 @@ import { FileText, History, Search } from "lucide-react";
 import { registerCommand } from "@/framework/command-palette/commandRegistry";
 import { usePaletteStore as useCommandPaletteStore } from "@/framework/command-palette/paletteStore";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
-import { showTopologyView } from "../lib/topologyNavigation";
+import { showHistory } from "../lib/historyNavigation";
 import { useGitOpsStore as useRepositoryStore } from "../stores/domain/git-ops";
 
 registerCommand({
@@ -33,12 +33,12 @@ registerCommand({
 registerCommand({
   id: "show-history",
   title: "Show History",
-  description: "Show the commits as a list",
+  description: "Show the commits and their branches",
   category: "Navigation",
   shortcut: "mod+2",
   icon: History,
   action: () => {
-    showTopologyView("history");
+    showHistory();
   },
   enabled: () => !!useRepositoryStore.getState().repoStatus,
 });
