@@ -113,6 +113,29 @@ pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
     INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Root of the repository `path` belongs to: itself, or a parent that tracks
+/// files in it. A folder the parent knows nothing about is not part of it (a
+/// new project somewhere below a versioned home folder).
+pub(crate) fn repository_root(path: &Path) -> Result<Option<PathBuf>, git2::Error> {
+    for dir in path.ancestors() {
+        let repo = match git2::Repository::open(dir) {
+            Ok(repo) => repo,
+            Err(e) if e.code() == git2::ErrorCode::NotFound => continue,
+            Err(e) if dir == path => return Err(e),
+            // A parent that cannot be read says nothing about this folder.
+            Err(_) => return Ok(None),
+        };
+        let Ok(folder) = path.strip_prefix(dir) else { return Ok(None) };
+        if folder.as_os_str().is_empty() {
+            return Ok(Some(dir.to_path_buf()));
+        }
+        let prefix: String = folder.iter().map(|name| name.to_string_lossy() + "/").collect();
+        let tracked = repo.index()?.iter().any(|e| e.path.starts_with(prefix.as_bytes()));
+        return Ok(tracked.then(|| dir.to_path_buf()));
+    }
+    Ok(None)
+}
+
 /// Application state holding the current repository path.
 ///
 /// CRITICAL: We store the PATH, not the Repository object.
@@ -141,18 +164,12 @@ impl RepositoryState {
 
     /// Open repository at path and validate it's a git repo.
     ///
-    /// This validates the path, stores it, and returns initial status.
+    /// This validates the path, stores the root it belongs to, and returns initial status.
     pub async fn open(&self, path: PathBuf) -> Result<RepoStatus, GitError> {
         // First validate it's a git repository (in blocking task)
-        let path_for_validation = path.clone();
-        tokio::task::spawn_blocking(move || {
-            git2::Repository::open(&path_for_validation).map_err(|e| {
-                if e.code() == git2::ErrorCode::NotFound {
-                    GitError::NotARepository(path_for_validation.display().to_string())
-                } else {
-                    GitError::from(e)
-                }
-            })
+        let path = tokio::task::spawn_blocking(move || {
+            repository_root(&path)?
+                .ok_or_else(|| GitError::NotARepository(path.display().to_string()))
         })
         .await
         .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))??;

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::git::error::GitError;
-use crate::git::repository::{RepoStatus, RepositoryState};
+use crate::git::repository::{RepoStatus, RepositoryState, repository_root};
 use crate::git::watcher::{WatcherState, start_watching, stop_watching};
 
 /// Quick health check result for a repository.
@@ -39,11 +39,13 @@ pub async fn open_repository<R: tauri::Runtime>(
     }
 
     // Open and validate the repository
-    let status = state.open(path_buf.clone()).await?;
+    let status = state.open(path_buf).await?;
+    // The root: a folder inside the repository may have been given.
+    let root = PathBuf::from(&status.repo_path);
 
     // Start watching after successful open
-    follow_current(&state, &watcher_state, &path_buf, |watcher| {
-        let _ = start_watching(watcher, path_buf.clone(), app_handle);
+    follow_current(&state, &watcher_state, &root, |watcher| {
+        let _ = start_watching(watcher, root.clone(), app_handle);
     });
 
     Ok(status)
@@ -74,7 +76,7 @@ pub async fn get_repository_status(
     state.get_status().await
 }
 
-/// Check if a path is a valid Git repository.
+/// Check if a path is a valid Git repository, or a folder one tracks.
 ///
 /// Used for drag-drop and "Open Repository" validation before attempting to open.
 ///
@@ -92,9 +94,8 @@ pub async fn is_git_repository(path: String) -> Result<bool, GitError> {
         return Ok(false);
     }
 
-    tokio::task::spawn_blocking(move || match git2::Repository::open(&path) {
-        Ok(_) => Ok(true),
-        Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(false),
+    tokio::task::spawn_blocking(move || match repository_root(&path) {
+        Ok(root) => Ok(root.is_some()),
         Err(e) => {
             // Not "no repository here" but a genuine failure — surface it rather
             // than masquerading as "not a repo" and offering `git init`.
@@ -139,7 +140,8 @@ pub async fn get_repo_health_quick(path: String) -> Result<RepoHealth, GitError>
     }
 
     tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&path)?;
+        let root = repository_root(&path)?.unwrap_or(path);
+        let repo = git2::Repository::open(&root)?;
 
         // Get current branch name
         let head = match repo.head() {
@@ -400,6 +402,29 @@ mod tests {
             .await
             .unwrap();
         assert!(!result, "a nonexistent path is not a repository");
+    }
+
+    #[tokio::test]
+    async fn a_folder_inside_a_repository_opens_the_repository() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        for folder in ["src/app", "new", "src-other"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        crate::gitflow::test_support::commit_file(&repo, "src/app/a.txt", "a\n", "a");
+        let is_repo = |folder: &str| is_git_repository(dir.path().join(folder).display().to_string());
+
+        assert!(is_repo("src/app").await.unwrap());
+        assert!(is_repo("src").await.unwrap());
+        // Nothing of these is versioned: `git init` stays possible.
+        assert!(!is_repo("new").await.unwrap());
+        assert!(!is_repo("src-other").await.unwrap());
+
+        let state = RepositoryState::new();
+        let status = state.open(dir.path().join("src/app")).await.unwrap();
+        assert_eq!(status.repo_path, dir.path().display().to_string());
+        assert_eq!(state.get_path().await.as_deref(), Some(dir.path()));
+        let health = get_repo_health_quick(dir.path().join("src").display().to_string());
+        assert_eq!(health.await.unwrap().branch_name, "main");
     }
 
     #[tokio::test]
