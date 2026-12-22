@@ -42,4 +42,12 @@ describe("repository extension, with a repository open", () => {
       expect(useGitOpsStore.getState().repoStatus?.repoPath).toBe("/b"),
     );
   });
+
+  it("offers the clone form from the Clone Repository command", async () => {
+    document.dispatchEvent(new CustomEvent("clone-repository-dialog"));
+
+    expect(
+      getNavigationActor().getSnapshot().context.bladeStack.at(-1)?.title,
+    ).toBe("Clone Repository");
+  });
 });

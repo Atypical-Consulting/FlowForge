@@ -24,6 +24,12 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     })),
   );
 
+  const CloneRepositoryBlade = lazy(() =>
+    import("./blades/CloneRepositoryBlade").then((m) => ({
+      default: m.CloneRepositoryBlade,
+    })),
+  );
+
   // ── Blade registration ──────────────────────────────────────────────
   api.registerBlade({
     type: "repo-browser",
@@ -40,15 +46,28 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     ),
   });
 
+  api.registerBlade({
+    type: "clone-repository",
+    title: "Clone Repository",
+    component: CloneRepositoryBlade,
+    lazy: true,
+    singleton: true,
+  });
+
   // ── Open / clone while a repository is open ─────────────────────────
   // The welcome screen answers these events itself when none is.
   const openDialog = () => {
     if (isRepositoryOpen()) pickAndSwitchRepository();
   };
+  const openCloneForm = () => {
+    if (isRepositoryOpen()) openBlade("ext:repository:clone-repository", {});
+  };
   document.addEventListener("open-repository-dialog", openDialog);
-  api.onDispose(() =>
-    document.removeEventListener("open-repository-dialog", openDialog),
-  );
+  document.addEventListener("clone-repository-dialog", openCloneForm);
+  api.onDispose(() => {
+    document.removeEventListener("open-repository-dialog", openDialog);
+    document.removeEventListener("clone-repository-dialog", openCloneForm);
+  });
 
   // ── Commands ────────────────────────────────────────────────────────
   api.registerCommand({

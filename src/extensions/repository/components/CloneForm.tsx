@@ -11,12 +11,9 @@ import {
   commands,
 } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
-import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
 import { getErrorMessage } from "../../../core/lib/errors";
-import {
-  useGitOpsStore as useCloneStore,
-  useGitOpsStore as useRepositoryStore,
-} from "../../../core/stores/domain/git-ops";
+import { useGitOpsStore as useCloneStore } from "../../../core/stores/domain/git-ops";
+import { switchRepository } from "../lib/switchRepository";
 import { CloneProgress } from "./CloneProgress";
 
 /** Addresses Git can clone from: a URL, user@host:path, or a local path */
@@ -64,8 +61,6 @@ export function CloneForm({ onCancel }: CloneFormProps) {
     setCloneError: setError,
     resetClone: reset,
   } = useCloneStore();
-  const { openRepository } = useRepositoryStore();
-  const { addRecentRepo } = useRecentRepos();
 
   useEffect(() => {
     getDefaultParent()
@@ -99,8 +94,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
 
       // Auto-open the cloned repository
       try {
-        await openRepository(clonedPath);
-        await addRecentRepo(clonedPath);
+        await switchRepository(clonedPath);
       } catch (e) {
         console.error("Failed to open cloned repository:", e);
       }
