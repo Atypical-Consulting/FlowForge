@@ -191,6 +191,14 @@ pub(crate) fn merge_branch_in_repo(
         });
     }
 
+    // Before touching anything: without an identity the merge would stop halfway.
+    let sig = repo.signature().map_err(|e| {
+        GitError::SignatureError(format!(
+            "Could not determine commit author. Please configure git: {}",
+            e.message()
+        ))
+    })?;
+
     // Normal merge
     repo.merge(&[&annotated], None, None)?;
 
@@ -223,13 +231,6 @@ pub(crate) fn merge_branch_in_repo(
     let mut index = repo.index()?;
     let tree_oid = index.write_tree()?;
     let tree = repo.find_tree(tree_oid)?;
-
-    let sig = repo.signature().map_err(|e| {
-        GitError::SignatureError(format!(
-            "Could not determine commit author. Please configure git: {}",
-            e.message()
-        ))
-    })?;
 
     let merge_commit_oid = repo.commit(
         Some("HEAD"),
@@ -554,5 +555,18 @@ mod tests {
 
         assert!(merge_branch_in_repo(&repo, "topic").unwrap().has_conflicts);
         assert_eq!(merge_status(&repo).unwrap().conflicted_files, ["gone.txt"]);
+    }
+
+    #[test]
+    fn a_merge_without_an_identity_changes_nothing() {
+        let (dir, repo) = init_repo();
+        diverge_cleanly(&repo);
+        repo.config().unwrap().set_str("user.name", "").unwrap();
+
+        let err = merge_branch_in_repo(&repo, "topic").unwrap_err();
+
+        assert!(matches!(err, GitError::SignatureError(_)), "got {err:?}");
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
+        assert!(!dir.path().join("topic.txt").exists());
     }
 }
