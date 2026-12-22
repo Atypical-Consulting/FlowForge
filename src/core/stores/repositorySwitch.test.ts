@@ -69,6 +69,26 @@ beforeEach(() => {
   );
 });
 
+it("ends on the repository opened last, however the backend is scheduled", async () => {
+  backendHolds("x");
+  await store().openRepository("/start");
+  // Like the real one: the switch happens some time after the call, and the
+  // first call takes the longest.
+  let backendOn = "";
+  let delay = 30;
+  mockCommands.openRepository.mockImplementation(async (path: string) => {
+    delay -= 10;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    backendOn = path;
+    return statusOf(path);
+  });
+
+  await Promise.all(["/a", "/b", "/c"].map((p) => store().openRepository(p)));
+
+  expect(store().repoStatus?.repoPath).toBe("/c");
+  expect(backendOn).toBe("/c");
+});
+
 it("replaces everything of the old repository when switching", async () => {
   backendHolds("a");
   await store().openRepository("/a");

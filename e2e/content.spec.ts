@@ -125,11 +125,10 @@ test("sets up an existing folder without touching or committing its files", asyn
   await page.getByRole("checkbox", { name: "Generate README.md" }).check();
   await page.getByRole("button", { name: "Initialize Repository" }).click();
 
-  await expect
-    .poll(() => git(dir, "ls-files").split("\n"))
-    .toEqual([".gitignore", "README.md"]);
-  await expect
-    .poll(() => git(dir, "log", "--format=%s", "--all"))
-    .toBe("Initial commit");
+  // Until `git init` ran there is no repository to ask; toPass retries that.
+  await expect(() => {
+    expect(git(dir, "log", "--format=%s", "--all")).toBe("Initial commit");
+  }).toPass({ timeout: 10_000 });
+  expect(git(dir, "ls-files").split("\n")).toEqual([".gitignore", "README.md"]);
   expect(readFileSync(join(dir, "README.md"), "utf8")).toBe("precious\n");
 });

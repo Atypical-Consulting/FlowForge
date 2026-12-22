@@ -69,6 +69,26 @@ function resetNavigation() {
   navigation.send({ type: "CONFIRM_DISCARD" });
 }
 
+/**
+ * Opening and closing take turns. Side by side, the answers could arrive in
+ * another order than the backend switched, leaving the UI on one repository
+ * while every command acts on the other.
+ */
+let lastTurn: Promise<unknown> = Promise.resolve();
+let turns = 0;
+async function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const start = async () => {
+    try {
+      return await run();
+    } finally {
+      turns--;
+    }
+  };
+  const turn = turns++ === 0 ? start() : lastTurn.then(start);
+  lastTurn = turn.catch(() => {});
+  return turn;
+}
+
 export const createRepositorySlice: StateCreator<
   GitOpsStore,
   GitOpsMiddleware,
@@ -79,63 +99,64 @@ export const createRepositorySlice: StateCreator<
   repoIsLoading: false,
   repoError: null,
 
-  openRepository: async (path: string) => {
-    const openPath = get().repoStatus?.repoPath;
-    if (openPath && openPath !== path && !(await mayLeaveRepository())) {
-      return false;
-    }
-    set(
-      { repoIsLoading: true, repoError: null },
-      undefined,
-      "gitOps:repo/open",
-    );
-    try {
-      const result = await commands.openRepository(path);
-      if (result.status === "ok") {
-        const previousPath = get().repoStatus?.repoPath;
-        const isSwitch =
-          !!previousPath && previousPath !== result.data.repoPath;
-        if (isSwitch) forgetRepository();
-        set(
-          { repoStatus: result.data, repoIsLoading: false },
-          undefined,
-          "gitOps:repo/openOk",
-        );
-        if (previousPath !== result.data.repoPath) {
-          void queryClient.resetQueries();
-        }
-        if (isSwitch) {
-          resetNavigation();
-          // The panels stay mounted, so nobody else reloads their lists.
-          void Promise.allSettled([
-            get().reloadBranchLists(),
-            get().loadTags(),
-            get().loadStashes(),
-            get().loadWorktrees(),
-            get().loadUndoInfo(),
-            get().refreshGitflow(),
-          ]);
-        }
-        return true;
+  openRepository: (path: string) =>
+    inTurn(async () => {
+      const openPath = get().repoStatus?.repoPath;
+      if (openPath && openPath !== path && !(await mayLeaveRepository())) {
+        return false;
       }
-      const errorMsg = getErrorMessage(result.error);
       set(
-        { repoError: errorMsg, repoIsLoading: false },
+        { repoIsLoading: true, repoError: null },
         undefined,
-        "gitOps:repo/openFail",
+        "gitOps:repo/open",
       );
-      throw new Error(errorMsg);
-    } catch (e) {
-      const errorMessage = e instanceof Error ? e.message : String(e);
-      if (!get().repoError) {
-        set({
-          repoError: errorMessage,
-          repoIsLoading: false,
-        });
+      try {
+        const result = await commands.openRepository(path);
+        if (result.status === "ok") {
+          const previousPath = get().repoStatus?.repoPath;
+          const isSwitch =
+            !!previousPath && previousPath !== result.data.repoPath;
+          if (isSwitch) forgetRepository();
+          set(
+            { repoStatus: result.data, repoIsLoading: false },
+            undefined,
+            "gitOps:repo/openOk",
+          );
+          if (previousPath !== result.data.repoPath) {
+            void queryClient.resetQueries();
+          }
+          if (isSwitch) {
+            resetNavigation();
+            // The panels stay mounted, so nobody else reloads their lists.
+            void Promise.allSettled([
+              get().reloadBranchLists(),
+              get().loadTags(),
+              get().loadStashes(),
+              get().loadWorktrees(),
+              get().loadUndoInfo(),
+              get().refreshGitflow(),
+            ]);
+          }
+          return true;
+        }
+        const errorMsg = getErrorMessage(result.error);
+        set(
+          { repoError: errorMsg, repoIsLoading: false },
+          undefined,
+          "gitOps:repo/openFail",
+        );
+        throw new Error(errorMsg);
+      } catch (e) {
+        const errorMessage = e instanceof Error ? e.message : String(e);
+        if (!get().repoError) {
+          set({
+            repoError: errorMessage,
+            repoIsLoading: false,
+          });
+        }
+        throw e;
       }
-      throw e;
-    }
-  },
+    }),
 
   adoptOpenRepository: async () => {
     if (get().repoStatus) return;
@@ -176,17 +197,18 @@ export const createRepositorySlice: StateCreator<
     }
   },
 
-  closeRepository: async () => {
-    if (!(await mayLeaveRepository())) return;
-    try {
-      await commands.closeRepository();
-    } catch (e) {
-      console.error("Failed to close repository:", e);
-      toast.error("Failed to close repository");
-    }
-    forgetRepository();
-    resetNavigation();
-  },
+  closeRepository: () =>
+    inTurn(async () => {
+      if (!(await mayLeaveRepository())) return;
+      try {
+        await commands.closeRepository();
+      } catch (e) {
+        console.error("Failed to close repository:", e);
+        toast.error("Failed to close repository");
+      }
+      forgetRepository();
+      resetNavigation();
+    }),
 
   clearRepoError: () =>
     set({ repoError: null }, undefined, "gitOps:repo/clearError"),
