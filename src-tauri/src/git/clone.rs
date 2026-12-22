@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use specta_typescript::Number;
 use std::path::{Path, PathBuf};
 use tauri::ipc::Channel;
 
@@ -23,7 +24,8 @@ pub enum CloneProgress {
     Receiving {
         received: u32,
         total: u32,
-        bytes: u32,
+        #[specta(type = Number)]
+        bytes: u64,
     },
     /// Resolving deltas
     Resolving { current: u32, total: u32 },
@@ -171,7 +173,7 @@ pub async fn clone_repository(
                 let _ = progress_transfer.send(CloneProgress::Receiving {
                     received,
                     total,
-                    bytes: stats.received_bytes() as u32,
+                    bytes: stats.received_bytes() as u64,
                 });
             }
             true

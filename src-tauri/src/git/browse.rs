@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use specta_typescript::Number;
 use tauri::State;
 
 use super::error::GitError;
@@ -12,7 +13,8 @@ pub struct RepoFileEntry {
     pub name: String,
     pub path: String,
     pub is_dir: bool,
-    pub size: u32,
+    #[specta(type = Number)]
+    pub size: u64,
 }
 
 /// File content read from the repository at HEAD.
@@ -21,7 +23,8 @@ pub struct RepoFileEntry {
 pub struct RepoFileContent {
     pub content: String,
     pub is_binary: bool,
-    pub size: u32,
+    #[specta(type = Number)]
+    pub size: u64,
 }
 
 fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>, GitError> {
@@ -68,7 +71,7 @@ fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>,
                             let size = entry
                                 .to_object(repo)
                                 .ok()
-                                .and_then(|o| o.as_blob().map(|b| b.size() as u32))
+                                .and_then(|o| o.as_blob().map(|b| b.size() as u64))
                                 .unwrap_or(0);
 
                             files.push(RepoFileEntry {
@@ -110,7 +113,7 @@ fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>,
                     let size = if is_dir {
                         0
                     } else {
-                        dir_entry.metadata().map_or(0, |m| m.len() as u32)
+                        dir_entry.metadata().map_or(0, |m| m.len())
                     };
 
                     if is_dir {
@@ -251,7 +254,7 @@ fn read_from_workdir(repo: &git2::Repository, file_path: &str) -> Result<RepoFil
     let data = std::fs::read(&full_path)
         .map_err(|_| GitError::PathNotFound(file_path.to_string()))?;
 
-    let size = data.len() as u32;
+    let size = data.len() as u64;
 
     // Binary detection: check first 8000 bytes for null byte
     let check_len = data.len().min(8000);
@@ -273,7 +276,7 @@ fn read_from_workdir(repo: &git2::Repository, file_path: &str) -> Result<RepoFil
 
 /// Convert a git blob to RepoFileContent.
 fn blob_to_content(blob: &git2::Blob<'_>) -> Result<RepoFileContent, GitError> {
-    let size = blob.size() as u32;
+    let size = blob.size() as u64;
     let data = blob.content();
 
     // Binary detection: check first 8000 bytes for null byte

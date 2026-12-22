@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use specta_typescript::Number;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
@@ -39,7 +40,8 @@ pub enum SyncProgress {
     Transferring {
         current: u32,
         total: u32,
-        bytes: u32,
+        #[specta(type = Number)]
+        bytes: u64,
     },
     Resolving {
         current: u32,
@@ -342,7 +344,7 @@ pub fn fetch_remote(
         progress_transfer(SyncProgress::Transferring {
             current: stats.received_objects() as u32,
             total: stats.total_objects() as u32,
-            bytes: stats.received_bytes() as u32,
+            bytes: stats.received_bytes() as u64,
         });
         true
     });
