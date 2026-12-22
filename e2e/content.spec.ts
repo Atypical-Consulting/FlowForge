@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { type App, expect, type Repo, test } from "./fixtures";
@@ -238,4 +238,36 @@ test("tells a screen reader which tasks of a list are done", async ({
   await browseTo({ app, page }, repo, "README.md");
   await expect(page.getByRole("checkbox", { name: "Done" })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "To do" })).not.toBeChecked();
+});
+
+test("asks before the README typed for a new repository is lost", async ({
+  app,
+  page,
+  repo,
+  tmp,
+}) => {
+  const dir = join(tmp, "new");
+  mkdirSync(dir);
+  await app.open(repo);
+  app.dialogAnswers.push(dir);
+  await page.keyboard.press(`${await mod(page)}+n`);
+  await page.getByRole("button", { name: "README.md" }).click();
+  await page.getByRole("checkbox", { name: "Generate README.md" }).check();
+  const description = page.getByLabel("Description");
+  await description.fill("A long story");
+  await description.blur();
+
+  for (const leave of [
+    () => page.keyboard.press("Escape"),
+    () => page.getByRole("button", { name: "Cancel" }).click(),
+  ]) {
+    await leave();
+    await page.getByRole("button", { name: "Stay" }).click();
+    await expect(description).toHaveValue("A long story");
+  }
+  // Not when it is used
+  await page.getByRole("button", { name: "Initialize Repository" }).click();
+  await expect(page.getByLabel("Repository: new")).toBeVisible();
+  await expect.poll(() => existsSync(join(dir, "README.md"))).toBe(true);
+  expect(readFileSync(join(dir, "README.md"), "utf8")).toContain("long story");
 });
