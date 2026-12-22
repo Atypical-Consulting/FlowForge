@@ -1368,6 +1368,8 @@ mod tests {
         write("[id].tsx", b"two\n");
         let status = || git(&repo, &["status", "--porcelain"]);
 
+        // As `with_index` does before every command.
+        crate::git::repository::unhide_racy_edits(&repo).unwrap();
         stage_hunks_in_repo(&repo, "[id].tsx", &[0]).unwrap();
         assert_eq!(status(), b"M  [id].tsx\n M i.tsx\n");
         git(&repo, &["add", "-A"]);
