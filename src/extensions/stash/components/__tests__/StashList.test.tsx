@@ -16,6 +16,7 @@ vi.mock("../../../../bindings", () => ({
 import { commands } from "../../../../bindings";
 import { StashList } from "../StashList";
 
+const OID = createStashEntry().oid;
 const DROP_MESSAGE = "Drop this stash? This cannot be undone.";
 
 function renderStashList() {
@@ -63,7 +64,7 @@ describe("StashList drop confirmation", () => {
     expect(dropButton).toHaveClass("bg-ctp-red");
     fireEvent.click(dropButton);
 
-    await waitFor(() => expect(commands.stashDrop).toHaveBeenCalledWith(0));
+    await waitFor(() => expect(commands.stashDrop).toHaveBeenCalledWith(OID));
     expect(commands.stashDrop).toHaveBeenCalledTimes(1);
   });
 
@@ -107,7 +108,9 @@ describe("StashList drop confirmation", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Drop" }));
       }
 
-      await waitFor(() => expect(commands[command]).toHaveBeenCalledWith(1));
+      await waitFor(() =>
+        expect(commands[command]).toHaveBeenCalledWith("aaa"),
+      );
     },
   );
 });

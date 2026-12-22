@@ -105,6 +105,72 @@ pub(crate) fn merge_message(repo: &git2::Repository) -> Option<String> {
         .filter(|m| !m.is_empty())
 }
 
+/// Taken by whatever rewrites the index or moves HEAD, see
+/// [`RepositoryState::with_index`]. Not reentrant.
+pub(crate) fn lock_index() -> MutexGuard<'static, ()> {
+    static INDEX_LOCK: Mutex<()> = Mutex::new(());
+    // A panic in another command leaves nothing to repair here.
+    INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keep edits made in the same second as the last index write visible to git.
+///
+/// Git compares file times by the second. It re-reads a file whose time is not
+/// older than the index's, so writing the index again later would make a
+/// same-size edit look clean. Like git, clear the recorded size of such files.
+/// libgit2 does it too, but down to the nanosecond, which misses these.
+pub(crate) fn unhide_racy_edits(repo: &git2::Repository) -> Result<(), git2::Error> {
+    use std::time::UNIX_EPOCH;
+    let mut index = repo.index()?;
+    let written = index
+        .path()
+        .and_then(|path| path.metadata().ok()?.modified().ok())
+        .and_then(|time| Some(time.duration_since(UNIX_EPOCH).ok()?.as_secs()));
+    let Some(written) = written else { return Ok(()) };
+    let racy = |entry: &git2::IndexEntry| {
+        entry.file_size != 0 && i64::from(entry.mtime.seconds()) >= written as i64
+    };
+    if !index.iter().any(|entry| racy(&entry)) {
+        return Ok(());
+    }
+
+    let edited: Vec<_> = repo
+        .diff_index_to_workdir(Some(&index), None)?
+        .deltas()
+        .filter(|delta| delta.status() == git2::Delta::Modified)
+        .filter_map(|delta| index.get_path(delta.old_file().path()?, 0))
+        .filter(racy)
+        .collect();
+    for mut entry in edited {
+        entry.file_size = 0;
+        index.add(&entry)?;
+    }
+    index.write()
+}
+
+/// Root of the repository `path` belongs to: itself, or a parent that tracks
+/// files in it. A folder the parent knows nothing about is not part of it (a
+/// new project somewhere below a versioned home folder).
+pub(crate) fn repository_root(path: &Path) -> Result<Option<PathBuf>, git2::Error> {
+    for dir in path.ancestors() {
+        let repo = match git2::Repository::open(dir) {
+            Ok(repo) => repo,
+            Err(e) if e.code() == git2::ErrorCode::NotFound => continue,
+            Err(e) if dir == path => return Err(e),
+            // A parent that cannot be read says nothing about this folder.
+            Err(_) => return Ok(None),
+        };
+        let Ok(folder) = path.strip_prefix(dir) else { return Ok(None) };
+        if folder.as_os_str().is_empty() {
+            return Ok(Some(dir.to_path_buf()));
+        }
+        let prefix: String = folder.iter().map(|name| name.to_string_lossy() + "/").collect();
+        let tracked = repo.index()?.iter().any(|e| e.path.starts_with(prefix.as_bytes()));
+        return Ok(tracked.then(|| dir.to_path_buf()));
+    }
+    Ok(None)
+}
+
 /// Application state holding the current repository path.
 ///
 /// CRITICAL: We store the PATH, not the Repository object.
@@ -133,18 +199,12 @@ impl RepositoryState {
 
     /// Open repository at path and validate it's a git repo.
     ///
-    /// This validates the path, stores it, and returns initial status.
+    /// This validates the path, stores the root it belongs to, and returns initial status.
     pub async fn open(&self, path: PathBuf) -> Result<RepoStatus, GitError> {
         // First validate it's a git repository (in blocking task)
-        let path_for_validation = path.clone();
-        tokio::task::spawn_blocking(move || {
-            git2::Repository::open(&path_for_validation).map_err(|e| {
-                if e.code() == git2::ErrorCode::NotFound {
-                    GitError::NotARepository(path_for_validation.display().to_string())
-                } else {
-                    GitError::from(e)
-                }
-            })
+        let path = tokio::task::spawn_blocking(move || {
+            repository_root(&path)?
+                .ok_or_else(|| GitError::NotARepository(path.display().to_string()))
         })
         .await
         .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))??;
@@ -269,21 +329,24 @@ impl RepositoryState {
     /// Every command that rewrites the index goes through here: two commands
     /// in parallel would each load the index, change it and write it back, and
     /// the slower one would erase what the faster one had just staged.
-    pub(crate) async fn with_index<T: Send + 'static>(
+    pub(crate) async fn with_index<T, E>(
         &self,
-        f: impl FnOnce(&git2::Repository) -> Result<T, GitError> + Send + 'static,
-    ) -> Result<T, GitError> {
-        static INDEX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+        f: impl FnOnce(&mut git2::Repository) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<GitError> + Send + 'static,
+    {
         let path = self
             .get_path()
             .await
             .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
         tokio::task::spawn_blocking(move || {
-            // A panic in another command leaves nothing to repair here.
-            let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let repo = git2::Repository::open(&path)?;
-            f(&repo)
+            let _guard = lock_index();
+            let mut repo = git2::Repository::open(&path).map_err(GitError::from)?;
+            // Failing here must not prevent the operation itself.
+            let _ = unhide_racy_edits(&repo);
+            f(&mut repo)
         })
         .await
         .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -380,7 +443,38 @@ mod open_tests {
 #[cfg(test)]
 mod index_lock_tests {
     use super::*;
-    use crate::gitflow::test_support::init_repo;
+    use crate::gitflow::test_support::{commit_file, init_repo};
+
+    #[test]
+    fn an_edit_in_the_same_second_as_the_index_stays_visible_to_git() {
+        let (dir, repo) = init_repo();
+        for name in ["edited.txt", "clean.txt"] {
+            commit_file(&repo, name, "aaa\n", name);
+        }
+        // The state git sees after a same-size edit within the second: the
+        // times it can compare are equal.
+        let index = repo.index().unwrap();
+        let written = index.path().unwrap().metadata().unwrap().modified().unwrap();
+        std::fs::write(dir.path().join("edited.txt"), "bbb\n").unwrap();
+        let mut index = repo.index().unwrap();
+        for name in ["edited.txt", "clean.txt"] {
+            let file = std::fs::File::options().write(true).open(dir.path().join(name)).unwrap();
+            file.set_modified(written).unwrap();
+            let secs = written.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i32;
+            let mut entry = index.get_path(Path::new(name), 0).unwrap();
+            entry.mtime = git2::IndexTime::new(secs, 0);
+            index.add(&entry).unwrap();
+        }
+        index.write().unwrap();
+        let file = std::fs::File::options().write(true).open(repo.path().join("index")).unwrap();
+        file.set_modified(written).unwrap();
+
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        unhide_racy_edits(&repo).unwrap();
+
+        let size = |name| repo.index().unwrap().get_path(Path::new(name), 0).unwrap().file_size;
+        assert_eq!((size("edited.txt"), size("clean.txt")), (0, 4));
+    }
 
     #[tokio::test]
     async fn concurrent_index_updates_are_all_kept() {
@@ -401,7 +495,7 @@ mod index_lock_tests {
                         let mut index = repo.index()?;
                         index.add_path(Path::new(&name))?;
                         index.write()?;
-                        Ok(())
+                        Ok::<_, GitError>(())
                     })
                     .await
             }));

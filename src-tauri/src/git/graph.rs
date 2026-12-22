@@ -75,21 +75,20 @@ pub struct CommitGraph {
 }
 
 /// Classify a branch name into a Gitflow branch type.
+///
+/// Keep in step with `classifyBranch` in `src/core/lib/branchClassifier.ts`:
+/// the graph and the branch list color the same branches.
 pub fn classify_branch(name: &str) -> BranchType {
-    let name_lower = name.to_lowercase();
-
-    if name_lower == "main" || name_lower == "master" {
-        BranchType::Main
-    } else if name_lower == "develop" || name_lower == "dev" {
-        BranchType::Develop
-    } else if name_lower.starts_with("feature/") {
-        BranchType::Feature
-    } else if name_lower.starts_with("release/") {
-        BranchType::Release
-    } else if name_lower.starts_with("hotfix/") {
-        BranchType::Hotfix
-    } else {
-        BranchType::Other
+    let has_prefix = |kind: &str| {
+        name.strip_prefix(kind).is_some_and(|rest| rest.starts_with(['/', '-']))
+    };
+    match name {
+        "main" | "master" => BranchType::Main,
+        "develop" | "development" | "dev" => BranchType::Develop,
+        _ if has_prefix("feature") => BranchType::Feature,
+        _ if has_prefix("release") => BranchType::Release,
+        _ if has_prefix("hotfix") => BranchType::Hotfix,
+        _ => BranchType::Other,
     }
 }
 
@@ -326,48 +325,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_classify_branch_main() {
-        assert_eq!(classify_branch("main"), BranchType::Main);
-        assert_eq!(classify_branch("Main"), BranchType::Main);
-        assert_eq!(classify_branch("MAIN"), BranchType::Main);
-        assert_eq!(classify_branch("master"), BranchType::Main);
-        assert_eq!(classify_branch("Master"), BranchType::Main);
-    }
-
-    #[test]
-    fn test_classify_branch_develop() {
-        assert_eq!(classify_branch("develop"), BranchType::Develop);
-        assert_eq!(classify_branch("Develop"), BranchType::Develop);
-        assert_eq!(classify_branch("dev"), BranchType::Develop);
-        assert_eq!(classify_branch("Dev"), BranchType::Develop);
-    }
-
-    #[test]
-    fn test_classify_branch_feature() {
-        assert_eq!(classify_branch("feature/login"), BranchType::Feature);
-        assert_eq!(classify_branch("feature/user-auth"), BranchType::Feature);
-        assert_eq!(classify_branch("Feature/CAPS"), BranchType::Feature);
-    }
-
-    #[test]
-    fn test_classify_branch_release() {
-        assert_eq!(classify_branch("release/1.0.0"), BranchType::Release);
-        assert_eq!(classify_branch("release/v2.0"), BranchType::Release);
-        assert_eq!(classify_branch("Release/3.0"), BranchType::Release);
-    }
-
-    #[test]
-    fn test_classify_branch_hotfix() {
-        assert_eq!(classify_branch("hotfix/critical-bug"), BranchType::Hotfix);
-        assert_eq!(classify_branch("hotfix/security-patch"), BranchType::Hotfix);
-        assert_eq!(classify_branch("Hotfix/urgent"), BranchType::Hotfix);
-    }
-
-    #[test]
-    fn test_classify_branch_other() {
-        assert_eq!(classify_branch("bugfix/something"), BranchType::Other);
-        assert_eq!(classify_branch("experiment"), BranchType::Other);
-        assert_eq!(classify_branch("feat-login"), BranchType::Other);
+    fn branches_are_classified_like_in_the_branch_list() {
+        for (expected, names) in [
+            (BranchType::Main, &["main", "master"][..]),
+            (BranchType::Develop, &["develop", "development", "dev"]),
+            (BranchType::Feature, &["feature/login", "feature-login"]),
+            (BranchType::Release, &["release/1.0.0", "release-2"]),
+            (BranchType::Hotfix, &["hotfix/critical-bug", "hotfix-1"]),
+            (BranchType::Other, &["bugfix/x", "Main", "Feature/x", "features/x", "feature"]),
+        ] {
+            for name in names {
+                assert_eq!(classify_branch(name), expected, "{name}");
+            }
+        }
     }
 
     #[tokio::test]
