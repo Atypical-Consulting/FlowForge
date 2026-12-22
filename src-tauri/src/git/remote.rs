@@ -203,10 +203,8 @@ pub fn push_branch(
         .map_err(|_| GitError::RemoteNotFound(remote_name.to_string()))?;
 
     let (branch_name, local_oid) = current_branch(repo, "push")?;
-    let tracking_name = format!("{}/{}", remote_name, branch_name);
-
-    let mut branch = repo.find_branch(&branch_name, git2::BranchType::Local)?;
-    let has_upstream = branch.upstream().is_ok();
+    let (target, set_upstream) = push_target(repo, remote_name, &branch_name);
+    let tracking_name = format!("{}/{}", remote_name, target);
 
     let remote_oid = repo
         .find_reference(&format!("refs/remotes/{}", tracking_name))
@@ -237,9 +235,9 @@ pub fn push_branch(
 
     // The tracking ref may be stale: a branch deleted on the server (typically
     // after its pull request was merged) has to be pushed again.
-    if has_upstream
+    if !set_upstream
         && remote_oid == Some(local_oid)
-        && remote_has_branch(&mut remote_obj, &branch_name)?
+        && remote_has_branch(&mut remote_obj, &target)?
     {
         return Ok(SyncResult {
             success: true,
@@ -256,7 +254,57 @@ pub fn push_branch(
         });
     }
 
-    let refspec = format!("refs/heads/{0}:refs/heads/{0}", branch_name);
+    let refspec = format!("refs/heads/{branch_name}:refs/heads/{target}");
+    push_with_libgit2(&mut remote_obj, &refspec, &tracking_name, progress)?;
+
+    let mut branch = repo.find_branch(&branch_name, git2::BranchType::Local)?;
+    let upstream_set = set_upstream && branch.set_upstream(Some(&tracking_name)).is_ok();
+
+    Ok(SyncResult {
+        success: true,
+        message: format!("Pushed {} to {}", branch_name, remote_name),
+        commits_transferred: commits_to_push,
+        remote: remote_name.to_string(),
+        branch: Some(branch_name),
+        updated_refs: 0,
+        up_to_date: false,
+        upstream_set,
+    })
+}
+
+/// Branch of `remote_name` to push `branch` to, and whether to track it.
+///
+/// Like git, that is the branch of the same name, even when another one is
+/// tracked: `topic` started from `origin/main` must not end up on `main`.
+/// Tracking then moves along, or pulls would keep coming from the other one.
+/// `push.default = upstream` asks for the tracked branch instead.
+fn push_target(repo: &git2::Repository, remote_name: &str, branch: &str) -> (String, bool) {
+    let refname = format!("refs/heads/{branch}");
+    let Ok(remote) = repo.branch_upstream_remote(&refname) else {
+        return (branch.to_string(), true);
+    };
+    if &*remote != remote_name.as_bytes() {
+        // Pushing elsewhere (a fork) leaves tracking alone.
+        return (branch.to_string(), repo.branch_upstream_name(&refname).is_err());
+    }
+    let config = repo.config().and_then(|mut config| config.snapshot());
+    let get = |key: &str| config.as_ref().ok()?.get_string(key).ok();
+    let upstream = get(&format!("branch.{branch}.merge"));
+    let upstream = upstream.as_deref().and_then(|name| name.strip_prefix("refs/heads/"));
+    let to_upstream = matches!(get("push.default").as_deref(), Some("upstream" | "tracking"));
+    match upstream {
+        Some(upstream) if to_upstream => (upstream.to_string(), false),
+        Some(upstream) => (branch.to_string(), upstream != branch),
+        None => (branch.to_string(), true),
+    }
+}
+
+fn push_with_libgit2(
+    remote: &mut git2::Remote<'_>,
+    refspec: &str,
+    tracking_name: &str,
+    progress: ProgressSink,
+) -> Result<(), GitError> {
     let rejection: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     let mut callbacks = git2::RemoteCallbacks::new();
@@ -288,37 +336,19 @@ pub fn push_branch(
     let mut opts = git2::PushOptions::new();
     opts.remote_callbacks(callbacks);
 
-    remote_obj.push(&[&refspec], Some(&mut opts)).map_err(|e| {
+    remote.push(&[refspec], Some(&mut opts)).map_err(|e| {
         let lower = e.message().to_lowercase();
-        if lower.contains("rejected")
-            || lower.contains("non-fast-forward")
-            || lower.contains("not present locally")
-        {
+        if lower.contains("non-fast-forward") || lower.contains("not present locally") {
             GitError::PushRejected(format!("{}: {}", tracking_name, e.message()))
         } else {
             map_transport_error(e)
         }
     })?;
 
-    if let Some(status) = rejection.lock().ok().and_then(|slot| slot.clone()) {
-        return Err(GitError::PushRejected(format!("{}: {}", tracking_name, status)));
+    match rejection.lock().ok().and_then(|slot| slot.clone()) {
+        None => Ok(()),
+        Some(status) => Err(GitError::PushRejected(format!("{tracking_name}: {status}"))),
     }
-
-    let mut upstream_set = false;
-    if !has_upstream && branch.set_upstream(Some(&tracking_name)).is_ok() {
-        upstream_set = true;
-    }
-
-    Ok(SyncResult {
-        success: true,
-        message: format!("Pushed {} to {}", branch_name, remote_name),
-        commits_transferred: commits_to_push,
-        remote: remote_name.to_string(),
-        branch: Some(branch_name),
-        updated_refs: 0,
-        up_to_date: false,
-        upstream_set,
-    })
 }
 
 /// Fetch every branch from `remote_name` without merging.
@@ -849,6 +879,31 @@ mod tests {
             GitError::PushRejected(msg) => assert!(msg.contains("origin/main"), "{}", msg),
             other => panic!("expected PushRejected, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn a_branch_started_from_another_remote_branch_is_pushed_under_its_own_name() {
+        let fx = fixture();
+        let head = fx.work.head().unwrap().peel_to_commit().unwrap();
+        let mut topic = fx.work.branch("topic", &head, false).unwrap();
+        topic.set_upstream(Some("origin/main")).unwrap();
+        fx.work.set_head("refs/heads/topic").unwrap();
+        let oid = commit_file(&fx.work, "t.txt", "t");
+
+        let result = push_branch(&fx.work, "origin", noop_sink()).unwrap();
+        assert!(result.upstream_set);
+        let server = git2::Repository::open(&fx.bare).unwrap();
+        assert_eq!(server.refname_to_id("refs/heads/topic").unwrap(), oid);
+        assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), head.id());
+        let upstream = fx.work.branch_upstream_name("refs/heads/topic").unwrap();
+        assert_eq!(&*upstream, b"refs/remotes/origin/topic");
+
+        // Unless configured otherwise.
+        let mut topic = fx.work.find_branch("topic", git2::BranchType::Local).unwrap();
+        topic.set_upstream(Some("origin/main")).unwrap();
+        fx.work.config().unwrap().set_str("push.default", "upstream").unwrap();
+        push_branch(&fx.work, "origin", noop_sink()).unwrap();
+        assert_eq!(server.refname_to_id("refs/heads/main").unwrap(), oid);
     }
 
     #[test]
