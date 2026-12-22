@@ -91,6 +91,15 @@ describe("invalidateRepositoryQueries", () => {
   });
 });
 
+it("refreshes open commit searches when HEAD or a ref moves", () => {
+  const queryClient = createTestQueryClient();
+  queryClient.setQueryData(["commitSearch", "fix"], []);
+  invalidateRepositoryQueries(queryClient);
+  expect(
+    queryClient.getQueryState(["commitSearch", "fix"])?.isInvalidated,
+  ).toBe(true);
+});
+
 describe("refreshRepositoryState", () => {
   beforeEach(() => {
     vi.clearAllMocks();
