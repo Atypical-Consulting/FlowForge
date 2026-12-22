@@ -70,6 +70,9 @@ const canUndo = () =>
 
 /** Take back the last Git operation, once confirmed. */
 async function undoLast(): Promise<void> {
+  // Named after what Git says now: a commit made a moment ago, here or in a
+  // terminal, is what would be undone.
+  await useRepositoryStore.getState().loadUndoInfo();
   const { undoInfo, performUndo } = useRepositoryStore.getState();
   if (!undoInfo?.canUndo) return;
 

@@ -280,3 +280,23 @@ test("the header names the repository and the branch at 150%", async ({
       .toBeLessThanOrEqual(0);
   }
 });
+
+test("undo asks about the operation it will undo", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.commit("the last one", { "a.txt": "a\n" });
+  const old = { canUndo: true, description: "Undo commit: an old one" };
+  app.stubs.set("get_undo_info", () => ({
+    ok: { ...old, targetOid: null, reflogMessage: null },
+  }));
+  await app.open(repo);
+  const undo = page.getByRole("button", { name: "Undo" });
+  await expect(undo).toBeVisible();
+  app.stubs.delete("get_undo_info");
+  await undo.click();
+  await expect(page.getByRole("alertdialog")).toContainText(
+    "Undo commit: the last one",
+  );
+});
