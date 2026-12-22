@@ -19,7 +19,7 @@ use super::token;
 /// and maps HTTP error statuses to typed `GitHubError` variants.
 pub async fn github_get(path: &str) -> Result<reqwest::Response, GitHubError> {
     let access_token = token::get_token().await?;
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
 
     let url = format!("https://api.github.com{}", path);
     let resp = client
@@ -57,7 +57,7 @@ pub async fn github_get_with_params(
     };
 
     let access_token = token::get_token().await?;
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
 
     let resp = client
         .get(&url)
@@ -102,7 +102,7 @@ fn next_page(resp: &reqwest::Response) -> Option<u32> {
 /// may take more time to complete on GitHub's side.
 pub async fn github_post<T: Serialize>(path: &str, body: &T) -> Result<reqwest::Response, GitHubError> {
     let access_token = token::get_token().await?;
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
 
     let url = format!("https://api.github.com{}", path);
     let resp = client
@@ -125,7 +125,7 @@ pub async fn github_post<T: Serialize>(path: &str, body: &T) -> Result<reqwest::
 /// Used for operations like merging pull requests.
 pub async fn github_put<T: Serialize>(path: &str, body: &T) -> Result<reqwest::Response, GitHubError> {
     let access_token = token::get_token().await?;
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
 
     let url = format!("https://api.github.com{}", path);
     let resp = client

@@ -119,6 +119,36 @@ fn parse_environment(output: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// For what is asked to a server without git, through the same proxy.
+pub(crate) fn http_client() -> reqwest::Client {
+    let builder = reqwest::Client::builder();
+    #[cfg(target_os = "macos")]
+    let builder = with_proxies(builder, shell_environment());
+    builder.build().unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn with_proxies(
+    mut builder: reqwest::ClientBuilder,
+    environment: &[(String, String)],
+) -> reqwest::ClientBuilder {
+    use reqwest::{NoProxy, Proxy};
+    let get = |name: &str| {
+        let found = environment.iter().find(|(n, _)| n.eq_ignore_ascii_case(name));
+        // reqwest is built without SOCKS: better none, as before, than one that fails.
+        found.map(|(_, value)| value.as_str()).filter(|v| !v.is_empty() && !v.starts_with("socks"))
+    };
+    let exceptions = get("no_proxy").and_then(NoProxy::from_string);
+    let https = get("https_proxy").map(Proxy::https);
+    let http = get("http_proxy").map(Proxy::http);
+    let all = get("all_proxy").map(Proxy::all);
+    // The first that applies is used.
+    for proxy in [https, http, all].into_iter().flatten().flatten() {
+        builder = builder.proxy(proxy.no_proxy(exceptions.clone()));
+    }
+    builder
+}
+
 #[cfg(target_os = "macos")]
 fn search_path() -> String {
     let from_shell = shell_environment().iter().find(|(name, _)| name == "PATH");
@@ -272,6 +302,31 @@ pub(crate) fn commit_with_git(
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn what_is_asked_without_git_goes_through_the_proxy_of_the_shell() {
+        use std::io::{BufRead, BufReader};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            line
+        });
+        let environment = [
+            ("http_proxy".to_string(), address),
+            ("NO_PROXY".to_string(), "other.invalid".to_string()),
+        ];
+
+        let client = with_proxies(reqwest::Client::builder(), &environment).build().unwrap();
+        client.get("http://api.invalid/user").send().await.unwrap();
+
+        assert_eq!(asked.join().unwrap(), "GET http://api.invalid/user HTTP/1.1\r\n");
+        assert!(client.get("http://other.invalid/").send().await.is_err());
+    }
 
     #[cfg(unix)]
     #[test]

@@ -128,7 +128,7 @@ pub async fn github_get_auth_status() -> Result<AuthResult, GitHubError> {
     };
 
     // Validate token by calling GitHub API
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
     match fetch_github_user(&client, &token).await {
         Ok((user, scopes)) => Ok(AuthResult {
             authenticated: true,
