@@ -1,4 +1,9 @@
-import type { DiffHunk, DiffHunkDetail } from "../../../../bindings";
+import type {
+  DiffHunk,
+  DiffHunkDetail,
+  DiffLine,
+  LineRange,
+} from "../../../../bindings";
 
 /**
  * Find which hunk a given line number belongs to (in the modified/new editor).
@@ -15,35 +20,38 @@ export function findHunkForLine(
 }
 
 /**
- * Convert a Set of individual line numbers into consolidated contiguous ranges.
- * Adjacent lines are merged into a single range.
+ * Identity of a changed line. Additions are numbered in the new file and
+ * deletions in the old one, so a bare number can mean two different lines.
  */
-export function linesToRanges(
-  lines: Set<number>,
-): Array<{ start: number; end: number }> {
-  const sorted = Array.from(lines).sort((a, b) => a - b);
-  if (sorted.length === 0) return [];
+export type LineId = `+${number}` | `-${number}`;
 
-  const ranges: Array<{ start: number; end: number }> = [];
-  let start = sorted[0];
-  let end = sorted[0];
-
-  for (let i = 1; i < sorted.length; i++) {
-    if (sorted[i] === end + 1) {
-      end = sorted[i];
-    } else {
-      ranges.push({ start, end });
-      start = sorted[i];
-      end = sorted[i];
-    }
-  }
-  ranges.push({ start, end });
-  return ranges;
+/** The identity of a changed line, or null for a context line. */
+export function lineId(line: DiffLine): LineId | null {
+  if (line.origin === "addition" && line.newLineno != null)
+    return `+${line.newLineno}`;
+  if (line.origin === "deletion" && line.oldLineno != null)
+    return `-${line.oldLineno}`;
+  return null;
 }
 
-/**
- * Check if a line is a changed line (addition or deletion) vs context.
- */
-export function isChangedLine(origin: string): boolean {
-  return origin === "addition" || origin === "deletion";
+/** Identities of the changed lines of a hunk, in diff order. */
+export function changedLineIds(hunk: DiffHunkDetail): LineId[] {
+  return hunk.lines.map(lineId).filter((id) => id !== null);
+}
+
+/** The selected lines of a hunk, in the form the backend expects. */
+export function selectedRanges(
+  hunk: DiffHunkDetail,
+  selected: ReadonlySet<LineId>,
+): LineRange[] {
+  return changedLineIds(hunk)
+    .filter((id) => selected.has(id))
+    .map((id) => {
+      const line = Number(id.slice(1));
+      return {
+        start: line,
+        end: line,
+        kind: id.startsWith("+") ? "addition" : "deletion",
+      };
+    });
 }

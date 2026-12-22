@@ -1,6 +1,8 @@
 import type { StateCreator } from "zustand";
+import { toast } from "@/framework/stores/toast";
 import type { UndoInfo } from "../../../../bindings";
 import { commands } from "../../../../bindings";
+import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
 import type { GitOpsMiddleware } from "./types";
 
@@ -55,9 +57,10 @@ export const createUndoSlice: StateCreator<
         return true;
       }
       set({ undoIsUndoing: false });
+      toast.error(`Undo failed: ${getErrorMessage(result.error)}`);
       return false;
     } catch (e) {
-      console.error("Failed to undo:", e);
+      toast.error(`Undo failed: ${e instanceof Error ? e.message : String(e)}`);
       set({ undoIsUndoing: false });
       return false;
     }

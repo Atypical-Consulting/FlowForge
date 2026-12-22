@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../../bindings";
+import { getErrorMessage } from "../../../lib/errors";
 import { usePreferencesStore as useSettingsStore } from "../../../stores/domain/preferences";
 import { SettingsField } from "./SettingsField";
 
@@ -9,6 +11,33 @@ type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 const inputClassName =
   "w-full max-w-xs px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded-md text-sm text-ctp-text placeholder-ctp-overlay0 focus:outline-none focus:ring-2 focus:ring-ctp-blue focus:border-transparent disabled:opacity-50";
+
+/** Leaves the text alone while typing, and only reports valid values. */
+function MinutesInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (minutes: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      aria-label="Minutes between fetches"
+      min="1"
+      max="60"
+      value={draft ?? value}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const n = Number(e.target.value);
+        if (Number.isInteger(n) && n >= 1 && n <= 60) onChange(n);
+      }}
+      onBlur={() => setDraft(null)}
+      className="w-20 px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded-md text-sm text-ctp-text focus:outline-none focus:ring-2 focus:ring-ctp-blue focus:border-transparent"
+    />
+  );
+}
 
 export function GitSettings() {
   const { settingsData: settings, updateSetting } = useSettingsStore();
@@ -22,10 +51,13 @@ export function GitSettings() {
   const [configError, setConfigError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
 
-  // Debounce timer refs
-  const nameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const emailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const branchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Debounced writes by config key, so that leaving can run them right away.
+  const pendingRef = useRef(
+    new Map<
+      string,
+      { timer: ReturnType<typeof setTimeout>; save: () => Promise<void> }
+    >(),
+  );
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Load global git config on mount
@@ -44,46 +76,48 @@ export function GitSettings() {
     loadConfig();
   }, []);
 
-  // Cleanup timers on unmount
+  // Leaving the page must not drop what was just typed
   useEffect(() => {
+    const pending = pendingRef.current;
     return () => {
-      if (nameTimerRef.current) clearTimeout(nameTimerRef.current);
-      if (emailTimerRef.current) clearTimeout(emailTimerRef.current);
-      if (branchTimerRef.current) clearTimeout(branchTimerRef.current);
+      for (const { timer, save } of pending.values()) {
+        clearTimeout(timer);
+        void save();
+      }
       if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
     };
   }, []);
 
-  const saveGitConfig = useCallback(
-    (
-      key: string,
-      value: string,
-      timerRef: React.MutableRefObject<ReturnType<typeof setTimeout> | null>,
-    ) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+  const saveGitConfig = useCallback((key: string, value: string) => {
+    const pending = pendingRef.current;
+    clearTimeout(pending.get(key)?.timer);
 
-      timerRef.current = setTimeout(async () => {
-        setSaveStatus("saving");
-        const result = await commands.setGitGlobalConfig(key, value);
-        if (result.status === "ok") {
-          setSaveStatus("saved");
-        } else {
-          setSaveStatus("error");
-        }
+    const save = async () => {
+      pending.delete(key);
+      setSaveStatus("saving");
+      const result = await commands.setGitGlobalConfig(key, value);
+      if (result.status === "ok") {
+        setSaveStatus("saved");
+      } else {
+        setSaveStatus("error");
+        toast.error(`Could not save ${key}: ${getErrorMessage(result.error)}`);
+      }
 
-        if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
-        statusTimerRef.current = setTimeout(() => {
-          setSaveStatus("idle");
-        }, 2000);
-      }, GIT_CONFIG_DEBOUNCE_MS);
-    },
-    [],
-  );
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = setTimeout(() => {
+        setSaveStatus("idle");
+      }, 2000);
+    };
+    pending.set(key, {
+      timer: setTimeout(save, GIT_CONFIG_DEBOUNCE_MS),
+      save,
+    });
+  }, []);
 
   const handleNameChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setUserName(e.target.value);
-      saveGitConfig("user.name", e.target.value, nameTimerRef);
+      saveGitConfig("user.name", e.target.value);
     },
     [saveGitConfig],
   );
@@ -91,7 +125,7 @@ export function GitSettings() {
   const handleEmailChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setUserEmail(e.target.value);
-      saveGitConfig("user.email", e.target.value, emailTimerRef);
+      saveGitConfig("user.email", e.target.value);
     },
     [saveGitConfig],
   );
@@ -99,7 +133,7 @@ export function GitSettings() {
   const handleBranchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setDefaultBranch(e.target.value);
-      saveGitConfig("init.defaultBranch", e.target.value, branchTimerRef);
+      saveGitConfig("init.defaultBranch", e.target.value);
     },
     [saveGitConfig],
   );
@@ -230,20 +264,11 @@ export function GitSettings() {
               </label>
               {autoFetchEnabled && (
                 <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="1"
-                    max="60"
+                  <MinutesInput
                     value={settings.git.autoFetchInterval ?? 5}
-                    onChange={(e) => {
-                      const n = parseInt(e.target.value, 10);
-                      updateSetting(
-                        "git",
-                        "autoFetchInterval",
-                        Number.isNaN(n) ? 5 : Math.min(60, Math.max(1, n)),
-                      );
-                    }}
-                    className="w-20 px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded-md text-sm text-ctp-text focus:outline-none focus:ring-2 focus:ring-ctp-blue focus:border-transparent"
+                    onChange={(n) =>
+                      updateSetting("git", "autoFetchInterval", n)
+                    }
                   />
                   <span className="text-sm text-ctp-subtext0">minutes</span>
                 </div>

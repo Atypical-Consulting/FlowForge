@@ -1,6 +1,5 @@
 import { Check, GitBranch, GitMerge, Loader2, Pin, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { gitHookBus } from "@/core/services/gitHookBus";
 import { useContextMenuRegistry } from "@/framework/extension-system/contextMenuRegistry";
 import { cn } from "@/framework/lib/utils";
 import type { AheadBehind } from "../../../bindings";
@@ -9,20 +8,15 @@ import type { EnrichedBranch } from "../../../core/lib/branchClassifier";
 import { BranchName } from "./BranchName";
 import { BranchTypeBadge } from "./BranchTypeBadge";
 
-function AheadBehindBadge({
-  branchName,
-  isRemote,
-}: {
-  branchName: string;
-  isRemote: boolean;
-}) {
+function AheadBehindBadge({ branch }: { branch: EnrichedBranch }) {
   const [counts, setCounts] = useState<AheadBehind | null>(null);
-  const [_tick, setTick] = useState(0);
 
+  // `branch` is a new object after every reload of the branch lists (commit,
+  // push, fetch, pull, outside ref change), which is when counts can change.
   useEffect(() => {
-    if (isRemote) return;
+    if (branch.isRemote) return;
     let cancelled = false;
-    commands.getBranchAheadBehind(branchName).then((result) => {
+    commands.getBranchAheadBehind(branch.name).then((result) => {
       if (!cancelled && result.status === "ok") {
         setCounts(result.data);
       }
@@ -30,22 +24,7 @@ function AheadBehindBadge({
     return () => {
       cancelled = true;
     };
-  }, [branchName, isRemote]);
-
-  // Re-fetch ahead/behind after push/fetch/pull
-  useEffect(() => {
-    if (isRemote) return;
-    const bump = () => setTick((t) => t + 1);
-    const unsubs = [
-      gitHookBus.onDid("push", bump, "ahead-behind-badge"),
-      gitHookBus.onDid("fetch", bump, "ahead-behind-badge"),
-      gitHookBus.onDid("pull", bump, "ahead-behind-badge"),
-    ];
-    return () =>
-      unsubs.forEach((u) => {
-        u();
-      });
-  }, [isRemote]);
+  }, [branch]);
 
   if (!counts || (counts.ahead === 0 && counts.behind === 0)) return null;
 
@@ -130,7 +109,10 @@ export function BranchItem({
             actions: {
               checkout: () => handleAction("checkout", onCheckout),
               merge: () => handleAction("merge", onMerge),
-              delete: () => handleAction("delete", onDelete),
+              // Only local branches can be deleted.
+              delete: branch.isRemote
+                ? undefined
+                : () => handleAction("delete", onDelete),
               togglePin: onTogglePin,
             },
           });
@@ -148,7 +130,7 @@ export function BranchItem({
               "p-0.5 rounded shrink-0 transition-opacity",
               branch.isPinned
                 ? "text-ctp-blue hover:text-ctp-sapphire opacity-100"
-                : "text-ctp-overlay0 hover:text-ctp-subtext0 opacity-0 group-hover/item:opacity-100",
+                : "text-ctp-overlay0 hover:text-ctp-subtext0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100",
             )}
             title={branch.isPinned ? "Unpin branch" : "Pin branch"}
             aria-label={branch.isPinned ? "Unpin branch" : "Pin branch"}
@@ -163,7 +145,7 @@ export function BranchItem({
         )}
         {branch.isMerged && !branch.isHead && (
           <span
-            className="shrink-0 text-[10px] leading-none text-ctp-overlay0 px-1 py-0.5 bg-ctp-surface0 rounded"
+            className="shrink-0 text-[10px] leading-none text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded"
             title="Merged into the current branch"
             data-testid="branch-merged-badge"
           >
@@ -171,7 +153,7 @@ export function BranchItem({
           </span>
         )}
         <BranchTypeBadge branchType={branch.branchType} variant="dot" />
-        <AheadBehindBadge branchName={branch.name} isRemote={branch.isRemote} />
+        <AheadBehindBadge branch={branch} />
       </div>
       {/* Hover actions collapse to zero width when idle so they do not steal
           room from the branch name; they expand on hover or keyboard focus. */}
@@ -212,19 +194,21 @@ export function BranchItem({
                 <GitMerge className="w-3.5 h-3.5" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => handleAction("delete", onDelete)}
-              disabled={disabled || isAnyLoading}
-              className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-red"
-              title="Delete branch"
-            >
-              {loadingAction === "delete" ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="w-3.5 h-3.5" />
-              )}
-            </button>
+            {!branch.isRemote && (
+              <button
+                type="button"
+                onClick={() => handleAction("delete", onDelete)}
+                disabled={disabled || isAnyLoading}
+                className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-red"
+                title="Delete branch"
+              >
+                {loadingAction === "delete" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
           </>
         )}
       </div>

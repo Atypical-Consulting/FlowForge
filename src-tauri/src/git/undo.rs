@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
+use crate::git::branch::{checkout_tree_safe, switch_to_local_branch};
 use crate::git::error::GitError;
 use crate::git::repository::RepositoryState;
 
@@ -19,8 +20,142 @@ pub struct UndoInfo {
     pub target_oid: Option<String>,
 }
 
-/// Get information about what can be undone.
-/// Looks at HEAD reflog to find the previous state.
+/// What undoing the last operation has to do.
+#[derive(Debug, PartialEq)]
+enum UndoStep {
+    /// HEAD was switched away from this branch (or detached commit).
+    Checkout(String),
+    /// The checked out branch was moved; `target` is where it was before.
+    /// `files` tells whether the operation also rewrote the working tree.
+    Move { target: git2::Oid, files: bool },
+}
+
+struct LastOperation {
+    step: UndoStep,
+    message: String,
+    /// Commit HEAD was on before the operation.
+    before: git2::Oid,
+}
+
+/// Find the last operation in the HEAD reflog that can be undone.
+///
+/// The step is read from the entry itself. Resetting to "the previous reflog
+/// entry" is only right for commits: after a checkout that entry belongs to
+/// another branch, and resetting to it would throw away the current one.
+fn last_operation(repo: &git2::Repository) -> Result<Option<LastOperation>, GitError> {
+    // The reset would wipe the pending merge, cherry-pick or rebase.
+    if repo.state() != git2::RepositoryState::Clean || repo.index()?.has_conflicts() {
+        return Ok(None);
+    }
+    let (Ok(reflog), Ok(head)) = (repo.reflog("HEAD"), repo.head()) else {
+        return Ok(None);
+    };
+    let message = |i: usize| -> String {
+        let entry = reflog.get(i);
+        let message = entry.as_ref().and_then(|e| e.message().ok().flatten());
+        message.unwrap_or("").to_string()
+    };
+
+    let mut i = 0;
+    while let Some(entry) = reflog.get(i) {
+        let msg = message(i);
+        let before = entry.id_old();
+
+        if let Some((from, to)) = msg
+            .strip_prefix("checkout: moving from ")
+            .and_then(|rest| rest.split_once(" to "))
+        {
+            i += 1;
+            if from == to {
+                continue;
+            }
+            let step = UndoStep::Checkout(from.to_string());
+            return Ok(Some(LastOperation { step, message: msg, before }));
+        }
+        // A rebase leaves one entry per step, the last of which changes nothing:
+        // the branch's own reflog has the whole operation as a single move.
+        if msg.contains("(finish)") {
+            let moved = repo.reflog(head.name()?)?;
+            let Some(entry) = moved.get(0).filter(|e| Some(e.id_new()) == head.target()) else {
+                return Ok(None);
+            };
+            if entry.id_old() == entry.id_new() || entry.id_old().is_zero() {
+                return Ok(None);
+            }
+            let before = entry.id_old();
+            let step = UndoStep::Move { target: before, files: true };
+            return Ok(Some(LastOperation { step, message: msg, before }));
+        }
+        // An aborted one put everything back: look past all of its steps.
+        if msg.contains("(abort)") {
+            while i < reflog.len() && !message(i).contains("(start)") {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        // `git stash` logs "reset: moving to HEAD": nothing to undo there.
+        if entry.id_old() == entry.id_new() {
+            i += 1;
+            continue;
+        }
+        if before.is_zero() || Some(entry.id_new()) != head.target() {
+            return Ok(None);
+        }
+        let files = ["merge", "pull", "commit (merge)", "reset:"]
+            .iter()
+            .any(|prefix| msg.starts_with(prefix));
+        let step = UndoStep::Move { target: before, files };
+        return Ok(Some(LastOperation { step, message: msg, before }));
+    }
+    Ok(None)
+}
+
+fn undo_info(repo: &git2::Repository) -> Result<UndoInfo, GitError> {
+    let last = last_operation(repo)?;
+    Ok(UndoInfo {
+        can_undo: last.is_some(),
+        description: last.as_ref().map(|op| parse_undo_description(&op.message)),
+        target_oid: last.as_ref().map(|op| op.before.to_string()),
+        reflog_message: last.map(|op| op.message),
+    })
+}
+
+fn undo_in_repo(repo: &git2::Repository) -> Result<(), GitError> {
+    let last = last_operation(repo)?
+        .ok_or_else(|| GitError::OperationFailed("Nothing to undo".to_string()))?;
+    match last.step {
+        UndoStep::Checkout(from) => {
+            if repo.find_branch(&from, git2::BranchType::Local).is_ok() {
+                return switch_to_local_branch(repo, &from);
+            }
+            // HEAD was detached: git logs the commit id instead of a name.
+            let oid = git2::Oid::from_str(&from)
+                .ok()
+                .filter(|oid| repo.find_commit(*oid).is_ok())
+                .ok_or(GitError::BranchNotFound(from))?;
+            checkout_tree_safe(repo, repo.find_commit(oid)?.as_object())?;
+            repo.set_head_detached(oid)?;
+        }
+        UndoStep::Move { target, files } => {
+            let commit = repo.find_commit(target)?;
+            // Otherwise everything the merge brought in would be left behind
+            // as uncommitted changes. Local edits are carried over or, when they
+            // overlap, refused; a reset can always fall back to keeping files.
+            if files
+                && let Err(e) = checkout_tree_safe(repo, commit.as_object())
+                && !last.message.starts_with("reset:")
+            {
+                return Err(e);
+            }
+            // Mixed: the index follows, working directory changes are kept.
+            repo.reset(commit.as_object(), git2::ResetType::Mixed, None)?;
+        }
+    }
+    Ok(())
+}
+
+/// Get information about what can be undone, from the HEAD reflog.
 #[tauri::command]
 pub async fn get_undo_info(state: State<'_, RepositoryState>) -> Result<UndoInfo, GitError> {
     let repo_path = state
@@ -28,95 +163,16 @@ pub async fn get_undo_info(state: State<'_, RepositoryState>) -> Result<UndoInfo
         .await
         .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
 
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        // Get HEAD reflog
-        let reflog = match repo.reflog("HEAD") {
-            Ok(r) => r,
-            Err(_) => {
-                return Ok(UndoInfo {
-                    can_undo: false,
-                    description: None,
-                    reflog_message: None,
-                    target_oid: None,
-                });
-            }
-        };
-
-        // Need at least 2 entries to undo (current + previous)
-        if reflog.len() < 2 {
-            return Ok(UndoInfo {
-                can_undo: false,
-                description: None,
-                reflog_message: None,
-                target_oid: None,
-            });
-        }
-
-        // Entry 0 is current state, entry 1 is previous state
-        let current = reflog.get(0);
-        let previous = reflog.get(1);
-
-        match (current, previous) {
-            (Some(curr), Some(prev)) => {
-                let curr_msg = curr.message().ok().flatten().unwrap_or("").to_string();
-                let prev_oid = prev.id_new().to_string();
-
-                // Parse the reflog message to create a human-readable description
-                let description = parse_undo_description(&curr_msg);
-
-                Ok(UndoInfo {
-                    can_undo: true,
-                    description: Some(description),
-                    reflog_message: Some(curr_msg),
-                    target_oid: Some(prev_oid),
-                })
-            }
-            _ => Ok(UndoInfo {
-                can_undo: false,
-                description: None,
-                reflog_message: None,
-                target_oid: None,
-            }),
-        }
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || undo_info(&git2::Repository::open(&repo_path)?))
+        .await
+        .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
-/// Undo the last operation by resetting HEAD to the previous reflog entry.
+/// Undo the last operation: switch back after a checkout, otherwise put the
+/// current branch back where it was.
 #[tauri::command]
 pub async fn undo_last_operation(state: State<'_, RepositoryState>) -> Result<(), GitError> {
-    let repo_path = state
-        .get_path()
-        .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-
-        // Get the target from reflog
-        let reflog = repo.reflog("HEAD")?;
-
-        if reflog.len() < 2 {
-            return Err(GitError::OperationFailed("Nothing to undo".to_string()));
-        }
-
-        let previous = reflog.get(1).ok_or_else(|| {
-            GitError::OperationFailed("Could not find previous state".to_string())
-        })?;
-
-        let target_oid = previous.id_new();
-        let target_commit = repo.find_commit(target_oid)?;
-
-        // Reset to the previous state (mixed reset - keeps working directory changes)
-        repo.reset(target_commit.as_object(), git2::ResetType::Mixed, None)?;
-
-        Ok(())
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+    state.with_index(undo_in_repo).await
 }
 
 /// Parse reflog message into human-readable description
@@ -129,13 +185,156 @@ fn parse_undo_description(msg: &str) -> String {
         "Undo reset".to_string()
     } else if msg.starts_with("checkout:") {
         "Undo checkout".to_string()
-    } else if msg.starts_with("merge") {
+    } else if msg.starts_with("merge") || msg.starts_with("commit (merge)") {
         "Undo merge".to_string()
     } else if msg.starts_with("rebase") {
         "Undo rebase".to_string()
-    } else if msg.starts_with("pull:") {
+    } else if msg.starts_with("pull") {
         "Undo pull".to_string()
     } else {
         format!("Undo: {}", msg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gitflow::test_support::{
+        checkout, commit_file, create_and_checkout, current_branch, init_repo, write_file,
+    };
+
+    fn tip(repo: &git2::Repository, branch: &str) -> git2::Oid {
+        repo.refname_to_id(&format!("refs/heads/{branch}")).unwrap()
+    }
+
+    fn is_clean(repo: &git2::Repository) -> bool {
+        let mut opts = git2::StatusOptions::new();
+        repo.statuses(Some(opts.include_untracked(true))).unwrap().is_empty()
+    }
+
+    #[test]
+    fn undoing_a_commit_keeps_its_changes() {
+        let (dir, repo) = init_repo();
+        let before = tip(&repo, "main");
+        commit_file(&repo, "a.txt", "one\n", "add a");
+        assert_eq!(
+            undo_info(&repo).unwrap().description.as_deref(),
+            Some("Undo commit: add a")
+        );
+        undo_in_repo(&repo).unwrap();
+        assert_eq!(tip(&repo, "main"), before);
+        assert!(dir.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn undoing_a_checkout_goes_back_without_moving_any_branch() {
+        let (_dir, repo) = init_repo();
+        create_and_checkout(&repo, "topic");
+        let topic = commit_file(&repo, "a.txt", "one\n", "work");
+        checkout(&repo, "main");
+        let main = tip(&repo, "main");
+        checkout(&repo, "topic");
+
+        undo_in_repo(&repo).unwrap();
+        assert_eq!(current_branch(&repo), "main");
+        assert_eq!((tip(&repo, "main"), tip(&repo, "topic")), (main, topic));
+        assert!(is_clean(&repo));
+
+        // From a detached HEAD too.
+        repo.set_head_detached(topic).unwrap();
+        repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+        checkout(&repo, "main");
+        undo_in_repo(&repo).unwrap();
+        assert!(repo.head_detached().unwrap());
+        assert_eq!(repo.head().unwrap().target(), Some(topic));
+    }
+
+    #[test]
+    fn entries_that_moved_nothing_are_not_offered_for_undo() {
+        let (_dir, mut repo) = init_repo();
+        let before = tip(&repo, "main");
+        commit_file(&repo, "a.txt", "one\n", "add a");
+        write_file(&repo, "a.txt", "two\n");
+        // Logged by git as "reset: moving to HEAD".
+        let sig = repo.signature().unwrap();
+        repo.stash_save(&sig, "wip", None).unwrap();
+        let head = repo.head().unwrap().peel(git2::ObjectType::Any).unwrap();
+        repo.reset(&head, git2::ResetType::Hard, None).unwrap();
+
+        assert_eq!(
+            undo_info(&repo).unwrap().description.as_deref(),
+            Some("Undo commit: add a")
+        );
+        undo_in_repo(&repo).unwrap();
+        assert_eq!(tip(&repo, "main"), before);
+    }
+
+    #[test]
+    fn undoing_a_rebase_restores_the_branch() {
+        let (_dir, repo) = init_repo();
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "a.txt", "one\n", "one");
+        let topic = commit_file(&repo, "b.txt", "two\n", "two");
+        checkout(&repo, "main");
+        commit_file(&repo, "c.txt", "three\n", "three");
+        checkout(&repo, "topic");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(repo.workdir().unwrap())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+        };
+        if git(&["rebase", "main"]).is_err() {
+            eprintln!("git not installed, skipping");
+            return;
+        }
+        assert_ne!(tip(&repo, "topic"), topic);
+
+        undo_in_repo(&repo).unwrap();
+        assert_eq!(tip(&repo, "topic"), topic);
+        assert_eq!(current_branch(&repo), "topic");
+    }
+
+    #[test]
+    fn undoing_a_merge_also_takes_its_files_away() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "mine.txt", "one\n", "mine");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "topic.txt", "topic\n", "topic");
+        checkout(&repo, "main");
+        for diverged in [false, true] {
+            if diverged {
+                commit_file(&repo, "main.txt", "main\n", "main");
+            }
+            let before = tip(&repo, "main");
+            crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
+            write_file(&repo, "mine.txt", "edited\n");
+
+            undo_in_repo(&repo).unwrap();
+            assert_eq!(tip(&repo, "main"), before);
+            assert!(!dir.path().join("topic.txt").exists());
+            let edited = std::fs::read_to_string(dir.path().join("mine.txt")).unwrap();
+            assert_eq!(edited, "edited\n", "local edits survive");
+            write_file(&repo, "mine.txt", "one\n");
+            assert!(is_clean(&repo));
+        }
+    }
+
+    #[test]
+    fn undo_is_not_offered_during_a_merge() {
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        create_and_checkout(&repo, "topic");
+        commit_file(&repo, "a.txt", "topic\n", "topic");
+        checkout(&repo, "main");
+        commit_file(&repo, "a.txt", "main\n", "main");
+        crate::git::merge::merge_branch_in_repo(&repo, "topic").unwrap();
+
+        assert!(!undo_info(&repo).unwrap().can_undo);
+        undo_in_repo(&repo).unwrap_err();
+        assert_eq!(repo.state(), git2::RepositoryState::Merge);
+        assert!(repo.index().unwrap().has_conflicts());
     }
 }

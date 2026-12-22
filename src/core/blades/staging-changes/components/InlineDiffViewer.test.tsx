@@ -72,7 +72,9 @@ describe("InlineDiffViewer", () => {
     it("passes the gutter options to the diff editor", async () => {
       render(<InlineDiffViewer filePath="package.json" staged={false} />);
       await screen.findByTestId("mock-diff-editor");
-      expect(diffEditorProps.current?.options).toBe(INLINE_DIFF_OPTIONS);
+      expect(diffEditorProps.current?.options).toMatchObject(
+        INLINE_DIFF_OPTIONS,
+      );
     });
   });
 
@@ -168,5 +170,46 @@ describe("InlineDiffViewer", () => {
         );
       });
     });
+  });
+
+  it("says so when the diff cannot be loaded", async () => {
+    mockCommands.getFileDiff.mockResolvedValueOnce({
+      status: "error",
+      error: { type: "OperationFailed", message: "unreadable" },
+    });
+    render(<InlineDiffViewer filePath="broken.txt" staged={false} />);
+    expect(await screen.findByText("Failed to load diff")).toBeInTheDocument();
+  });
+
+  it("saves the scroll position for the file on display", async () => {
+    let scroll = (_: { scrollTop: number }) => {};
+    const codeEditor = {
+      setScrollTop: vi.fn(),
+      onDidScrollChange: (cb: typeof scroll) => {
+        scroll = cb;
+        return { dispose: vi.fn() };
+      },
+    };
+    const onA = vi.fn();
+    const onB = vi.fn();
+    const { rerender } = render(
+      <InlineDiffViewer filePath="a" staged onScrollPositionChange={onA} />,
+    );
+    await screen.findByTestId("mock-diff-editor");
+    const mount = diffEditorProps.current?.onMount as (e: unknown) => void;
+    act(() =>
+      mount({
+        getModifiedEditor: () => codeEditor,
+        getModel: () => null,
+        setModel: () => {},
+      }),
+    );
+    // The editor is reused when another file is selected.
+    rerender(
+      <InlineDiffViewer filePath="b" staged onScrollPositionChange={onB} />,
+    );
+    scroll({ scrollTop: 40 });
+    expect(onB).toHaveBeenCalledWith(40);
+    expect(onA).not.toHaveBeenCalled();
   });
 });

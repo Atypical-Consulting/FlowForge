@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import type { FileChange } from "../../../../bindings";
+import { getSectionPaths } from "../utils/sectionPaths";
 import { FileItem } from "./FileItem";
 
 interface FileListProps {
@@ -41,16 +42,19 @@ export function FileList({
     });
   }, []);
 
+  // Ticked files may have been staged, reverted or filtered out since.
+  const selected = files.filter((f) => selectedPaths.has(f.path));
+
   const handleSelectAll = useCallback(() => {
-    if (selectedPaths.size === files.length) {
+    if (selected.length === files.length) {
       setSelectedPaths(new Set());
     } else {
       setSelectedPaths(new Set(files.map((f) => f.path)));
     }
-  }, [selectedPaths.size, files]);
+  }, [selected.length, files]);
 
   const handleBulkAction = useCallback(() => {
-    const paths = Array.from(selectedPaths);
+    const paths = getSectionPaths(selected);
     if (paths.length === 0) return;
     if (section === "staged") {
       onBulkUnstage?.(paths);
@@ -58,12 +62,12 @@ export function FileList({
       onBulkStage?.(paths);
     }
     setSelectedPaths(new Set());
-  }, [selectedPaths, section, onBulkStage, onBulkUnstage]);
+  }, [selected, section, onBulkStage, onBulkUnstage]);
 
   if (files.length === 0) return null;
 
-  const allSelected = selectedPaths.size === files.length;
-  const someSelected = selectedPaths.size > 0;
+  const allSelected = selected.length === files.length;
+  const someSelected = selected.length > 0;
 
   return (
     <div className="mb-2">
@@ -145,8 +149,8 @@ export function FileList({
                 }`}
               >
                 {section === "staged"
-                  ? `Unstage Selected (${selectedPaths.size})`
-                  : `Stage Selected (${selectedPaths.size})`}
+                  ? `Unstage Selected (${selected.length})`
+                  : `Stage Selected (${selected.length})`}
               </button>
             )}
           </div>

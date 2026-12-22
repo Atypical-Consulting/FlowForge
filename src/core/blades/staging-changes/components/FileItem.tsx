@@ -1,11 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { FileChange, FileStatus } from "../../../../bindings";
-import { commands } from "../../../../bindings";
 import { FileTypeIcon } from "../../../components/icons/FileTypeIcon";
 import { cn } from "../../../lib/utils";
 import { useUIStore as useStagingStore } from "../../../stores/domain/ui-state";
+import { useStagingActions } from "../hooks/useStagingActions";
 
 interface FileItemProps {
   file: FileChange;
@@ -41,9 +40,12 @@ export function FileItem({
   onCheckChange,
   isPartiallyStaged = false,
 }: FileItemProps) {
-  const queryClient = useQueryClient();
-  const { stagingSelectedFile, selectFile } = useStagingStore();
-  const isSelected = stagingSelectedFile?.path === file.path;
+  const { stageFile, unstageFile } = useStagingActions();
+  const { stagingSelectedFile, stagingSelectedSection, selectFile } =
+    useStagingStore();
+  const isSelected =
+    stagingSelectedFile?.path === file.path &&
+    stagingSelectedSection === section;
   const itemRef = useRef<HTMLDivElement>(null);
 
   // Scroll into view when programmatically selected (keyboard navigation)
@@ -53,18 +55,6 @@ export function FileItem({
     }
   }, [isSelected]);
 
-  const stageMutation = useMutation({
-    mutationFn: () => commands.stageFile(file.path),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
-
-  const unstageMutation = useMutation({
-    mutationFn: () => commands.unstageFile(file.path),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
-
   const statusDot = getStatusDot(file.status);
   const displayName = showFilenameOnly
     ? file.path.split("/").pop() || file.path
@@ -73,9 +63,9 @@ export function FileItem({
   const handleAction = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (section === "staged") {
-      unstageMutation.mutate();
+      unstageFile(file.path);
     } else {
-      stageMutation.mutate();
+      stageFile(file.path);
     }
   };
 
@@ -161,12 +151,13 @@ export function FileItem({
         type="button"
         onClick={handleAction}
         className={cn(
-          "opacity-0 group-hover:opacity-100 p-1 rounded transition-opacity",
+          "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded transition-opacity",
           section === "staged"
             ? "hover:bg-ctp-red/20 text-ctp-red"
             : "hover:bg-ctp-green/20 text-ctp-green",
         )}
         title={section === "staged" ? "Unstage" : "Stage"}
+        aria-label={`${section === "staged" ? "Unstage" : "Stage"} ${file.path}`}
       >
         {section === "staged" ? (
           <X className="w-3 h-3" />

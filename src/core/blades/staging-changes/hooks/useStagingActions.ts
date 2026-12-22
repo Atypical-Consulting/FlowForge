@@ -1,41 +1,36 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../../bindings";
+import { orThrow } from "../../../lib/orThrow";
 
-/**
- * Shared hook extracting staging mutations with consistent query invalidation.
- * Replaces duplicated mutation logic across FileItem, StagingPanel, etc.
- */
+/** Stage/unstage files: failures are reported and stale queries refreshed. */
 export function useStagingActions() {
   const queryClient = useQueryClient();
 
-  const invalidateStaging = () => {
-    queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
-  };
-
-  const invalidateStagingAndDiff = (filePath?: string) => {
-    queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
-    if (filePath) {
-      queryClient.invalidateQueries({ queryKey: ["fileDiff", filePath] });
-      queryClient.invalidateQueries({
-        queryKey: ["fileDiffHunks", filePath],
-      });
-    }
-  };
-
-  const stageFile = useMutation({
-    mutationFn: (path: string) => commands.stageFile(path),
-    onSuccess: () => invalidateStaging(),
-  });
-
-  const unstageFile = useMutation({
-    mutationFn: (path: string) => commands.unstageFile(path),
-    onSuccess: () => invalidateStaging(),
+  const { mutate } = useMutation({
+    mutationFn: ({ run }: { verb: string; run: () => Promise<null> }) => run(),
+    onError: (error, { verb }) =>
+      toast.error(`Could not ${verb}: ${error.message}`),
+    onSettled: () => {
+      for (const key of ["stagingStatus", "fileDiff", "fileDiffHunks"])
+        queryClient.invalidateQueries({ queryKey: [key] });
+    },
   });
 
   return {
-    stageFile,
-    unstageFile,
-    invalidateStaging,
-    invalidateStagingAndDiff,
+    stageFile: (path: string) =>
+      mutate({ verb: "stage", run: () => orThrow(commands.stageFile(path)) }),
+    unstageFile: (path: string) =>
+      mutate({
+        verb: "unstage",
+        run: () => orThrow(commands.unstageFile(path)),
+      }),
+    stageFiles: (paths: string[]) =>
+      mutate({ verb: "stage", run: () => orThrow(commands.stageFiles(paths)) }),
+    unstageFiles: (paths: string[]) =>
+      mutate({
+        verb: "unstage",
+        run: () => orThrow(commands.unstageFiles(paths)),
+      }),
   };
 }

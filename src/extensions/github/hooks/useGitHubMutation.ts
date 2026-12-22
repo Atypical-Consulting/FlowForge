@@ -8,28 +8,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
-
-/**
- * Extract a human-readable error message from a GitHubError or unknown error.
- */
-function extractGitHubErrorMessage(error: unknown): string {
-  if (error && typeof error === "object") {
-    if (
-      "message" in error &&
-      typeof (error as Record<string, unknown>).message === "string"
-    ) {
-      return (error as Record<string, string>).message;
-    }
-    if (
-      "type" in error &&
-      typeof (error as Record<string, unknown>).type === "string"
-    ) {
-      return (error as Record<string, string>).type;
-    }
-  }
-  if (error instanceof Error) return error.message;
-  return "Unknown GitHub error";
-}
+import { toGitHubError } from "../githubStore";
 
 interface MergePullRequestParams {
   pullNumber: number;
@@ -42,7 +21,7 @@ interface MergePullRequestParams {
 /**
  * Mutation hook for merging a pull request.
  *
- * On success, invalidates both the PR detail and PR list queries.
+ * Invalidates both the PR detail and PR list queries, whatever the outcome.
  */
 export function useMergePullRequest(owner: string, repo: string) {
   const queryClient = useQueryClient();
@@ -59,12 +38,16 @@ export function useMergePullRequest(owner: string, repo: string) {
         params.sha ?? null,
       );
       if (result.status === "error") {
-        throw new Error(extractGitHubErrorMessage(result.error));
+        throw toGitHubError(result.error);
       }
       return result.data;
     },
     onSuccess: (_data, variables) => {
       toast.success(`Pull request #${variables.pullNumber} merged`);
+    },
+    // Also after a refusal: it often means that what is displayed is outdated
+    // (new commits, already merged), and a retry needs the new head.
+    onSettled: (_data, _error, variables) => {
       queryClient.invalidateQueries({
         queryKey: [
           "ext:github",
@@ -112,7 +95,7 @@ export function useCreatePullRequest(owner: string, repo: string) {
         params.draft ?? null,
       );
       if (result.status === "error") {
-        throw new Error(extractGitHubErrorMessage(result.error));
+        throw toGitHubError(result.error);
       }
       return result.data;
     },

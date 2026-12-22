@@ -30,7 +30,7 @@ export function MenuItem({
       className={cn(
         "w-full flex items-center gap-3 px-3 py-1.5 text-sm text-left transition-colors",
         disabled
-          ? "text-ctp-overlay0 cursor-default"
+          ? "text-ctp-overlay0 opacity-50 cursor-default"
           : "text-ctp-text cursor-pointer",
         !disabled && isHighlighted && "bg-ctp-surface0",
         !disabled && !isHighlighted && "hover:bg-ctp-surface0",

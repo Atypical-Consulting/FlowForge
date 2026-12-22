@@ -3,6 +3,7 @@ import type { TagInfo } from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface TagSlice {
@@ -27,7 +28,9 @@ export const createTagSlice: StateCreator<
 
   loadTags: async () => {
     set({ tagIsLoading: true, tagError: null }, undefined, "gitOps:tag/load");
+    const isSameRepository = trackRepository(get);
     const result = await commands.listTags();
+    if (!isSameRepository()) return;
     if (result.status === "ok") {
       set(
         { tagList: result.data, tagIsLoading: false },

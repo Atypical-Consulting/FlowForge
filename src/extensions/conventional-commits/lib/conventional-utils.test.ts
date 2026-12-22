@@ -204,6 +204,18 @@ describe("parseConventionalMessage", () => {
     expect(result?.breakingDescription).toBe("Old API removed");
   });
 
+  it.each([
+    "feat!: x\n\nbody\n\nBREAKING CHANGE: first line\nsecond line\nSigned-off-by: A <a@b.c>",
+    "fix: x\n\nno blank line lost",
+  ])("rebuilds an amended message without losing or moving text: %j", (m) => {
+    const parts = parseConventionalMessage(m);
+    expect(parts && buildCommitMessage(parts)).toBe(m);
+  });
+
+  it("keeps a body that follows the subject without a blank line", () => {
+    expect(parseConventionalMessage("fix: x\nmore")?.body).toBe("more");
+  });
+
   it("handles ! and BREAKING CHANGE footer together", () => {
     const result = parseConventionalMessage(
       "feat(api)!: change format\n\nBREAKING CHANGE: JSON only now",

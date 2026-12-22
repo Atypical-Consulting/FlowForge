@@ -8,10 +8,12 @@ import { commands } from "../../../../bindings";
 
 interface StagingDiffNavigationProps {
   currentFilePath: string;
+  staged: boolean;
 }
 
 export function StagingDiffNavigation({
   currentFilePath,
+  staged,
 }: StagingDiffNavigationProps) {
   const { selectFile } = useStagingStore();
   const { replaceBlade } = useBladeNavigation();
@@ -34,9 +36,15 @@ export function StagingDiffNavigation({
     ];
   }, [statusResult]);
 
-  const currentIndex = allFiles.findIndex(
-    (f) => f.file.path === currentFilePath,
+  // A partially staged file is listed twice; once staged or unstaged from
+  // here, it is only left in the other section.
+  const isCurrent = (f: (typeof allFiles)[number]) =>
+    f.file.path === currentFilePath;
+  const exactIndex = allFiles.findIndex(
+    (f) => isCurrent(f) && (f.section === "staged") === staged,
   );
+  const currentIndex =
+    exactIndex >= 0 ? exactIndex : allFiles.findIndex(isCurrent);
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex < allFiles.length - 1;
 

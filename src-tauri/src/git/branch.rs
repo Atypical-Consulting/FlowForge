@@ -7,6 +7,7 @@ use specta_typescript::Number;
 use tauri::State;
 
 use crate::git::error::GitError;
+use crate::git::history::decode;
 use crate::git::repository::RepositoryState;
 
 /// How many commits a local branch is ahead/behind its upstream.
@@ -39,6 +40,16 @@ pub struct BranchInfo {
     pub remote_name: Option<String>,
 }
 
+/// Whether every commit of `tip` is reachable from `head`. Unrelated histories
+/// (an orphan `gh-pages` branch) have no merge base and are simply not merged.
+fn is_merged_into(
+    repo: &git2::Repository,
+    head: git2::Oid,
+    tip: git2::Oid,
+) -> Result<bool, git2::Error> {
+    Ok(head == tip || repo.graph_descendant_of(head, tip)?)
+}
+
 /// List all local branches of the repository at `repo_path`.
 ///
 /// Opens a fresh repository handle, so the result always reflects the refs
@@ -59,22 +70,23 @@ pub fn list_local_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, GitError
     for branch_result in repo.branches(Some(git2::BranchType::Local))? {
         let (branch, _branch_type) = branch_result?;
 
-        let name = branch
-            .name()?
-            .ok_or_else(|| GitError::OperationFailed("Invalid branch name".to_string()))?
-            .to_string();
+        // Leave out a branch that cannot be shown (non-UTF-8 name, missing tip
+        // commit) rather than failing the whole list because of it.
+        let Some(name) = branch.name()?.map(str::to_string) else {
+            continue;
+        };
+        let Ok(commit) = branch.get().peel_to_commit() else {
+            continue;
+        };
 
         let is_head = branch.is_head();
-
-        let commit = branch.get().peel_to_commit()?;
         let last_commit_oid = format!("{:.7}", commit.id());
-        let last_commit_message = commit.summary().ok().flatten().unwrap_or("").to_string();
+        let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
 
         let is_merged = if is_head {
             None
         } else if let Some(ref head) = head_commit {
-            let merge_base = repo.merge_base(head.id(), commit.id())?;
-            Some(merge_base == commit.id())
+            Some(is_merged_into(&repo, head.id(), commit.id())?)
         } else {
             Some(false)
         };
@@ -115,6 +127,37 @@ pub async fn list_branches(state: State<'_, RepositoryState>) -> Result<Vec<Bran
         .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Paths whose staged content a checkout of `target` would replace: staged
+/// differently from HEAD, changed between HEAD and `target`, and not already
+/// staged as `target` has them. libgit2 only compares the working tree, so it
+/// misses a staged change whose file was put back to the HEAD version.
+fn staged_paths_overwritten_by(
+    repo: &git2::Repository,
+    target: &git2::Object<'_>,
+) -> Result<Vec<String>, GitError> {
+    fn paths(diff: &git2::Diff<'_>) -> HashSet<std::path::PathBuf> {
+        diff.deltas()
+            .flat_map(|d| [d.old_file().path(), d.new_file().path()])
+            .flatten()
+            .map(Path::to_path_buf)
+            .collect()
+    }
+
+    let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+    let mut staged = paths(&repo.diff_tree_to_index(head.as_ref(), None, None)?);
+    if staged.is_empty() {
+        return Ok(Vec::new());
+    }
+    let target = target.peel_to_tree()?;
+    let incoming = paths(&repo.diff_tree_to_tree(head.as_ref(), Some(&target), None)?);
+    let unlike_target = paths(&repo.diff_tree_to_index(Some(&target), None, None)?);
+    staged.retain(|p| incoming.contains(p) && unlike_target.contains(p));
+
+    let mut staged: Vec<String> = staged.iter().map(|p| p.display().to_string()).collect();
+    staged.sort();
+    Ok(staged)
+}
+
 /// Update the index and working tree to `target` with a *safe* checkout.
 ///
 /// Local modifications that do not overlap with the differences between the
@@ -126,6 +169,11 @@ pub(crate) fn checkout_tree_safe(
     repo: &git2::Repository,
     target: &git2::Object<'_>,
 ) -> Result<(), GitError> {
+    let staged = staged_paths_overwritten_by(repo, target)?;
+    if !staged.is_empty() {
+        return Err(GitError::CheckoutWouldOverwrite(staged.join(", ")));
+    }
+
     let conflicts = std::cell::RefCell::new(Vec::<String>::new());
 
     let result = {
@@ -157,6 +205,27 @@ pub(crate) fn checkout_tree_safe(
     }
 }
 
+/// Refuse to `action` while a merge, cherry-pick, revert or rebase is pending.
+///
+/// Moving HEAD or starting another merge under it would attach the pending
+/// operation to the wrong commit, or silently drop it.
+pub(crate) fn ensure_no_operation_in_progress(
+    repo: &git2::Repository,
+    action: &str,
+) -> Result<(), GitError> {
+    use git2::RepositoryState as S;
+    let operation = match repo.state() {
+        S::Clean | S::Bisect => return Ok(()),
+        S::Merge => "a merge",
+        S::CherryPick | S::CherryPickSequence => "a cherry-pick",
+        S::Revert | S::RevertSequence => "a revert",
+        _ => "a rebase",
+    };
+    Err(GitError::OperationFailed(format!(
+        "Cannot {action} while {operation} is in progress. Finish or abort it first."
+    )))
+}
+
 /// Switch HEAD to the local branch `branch_name` (`git checkout <branch>`).
 ///
 /// The index and working tree are brought to the branch tip with a safe
@@ -174,12 +243,80 @@ pub(crate) fn switch_to_local_branch(
     let branch = repo
         .find_branch(branch_name, git2::BranchType::Local)
         .map_err(|_| GitError::BranchNotFound(branch_name.to_string()))?;
+    if branch.is_head() {
+        return Ok(());
+    }
+    ensure_no_operation_in_progress(repo, "switch branches")?;
+    if is_checked_out_in_a_worktree(repo, branch_name) {
+        return Err(GitError::OperationFailed(format!(
+            "Branch '{}' is already checked out in another worktree",
+            branch_name
+        )));
+    }
     let commit = branch.get().peel_to_commit()?;
 
     // Working tree and index first; only move HEAD once that succeeded.
     checkout_tree_safe(repo, commit.as_object())?;
-    repo.set_head(&format!("refs/heads/{}", branch_name))?;
+
+    // `Repository::set_head` repeats the worktree check above, but it also
+    // fails when any entry of `.git/worktrees` is damaged. That would strike
+    // after the files were already switched, so write HEAD directly.
+    let head = repo.find_reference("HEAD")?;
+    let from = match head.symbolic_target()? {
+        Some(target) => target.trim_start_matches("refs/heads/").to_string(),
+        None => head.target().map(|oid| oid.to_string()).unwrap_or_default(),
+    };
+    repo.reference_symbolic(
+        "HEAD",
+        &format!("refs/heads/{}", branch_name),
+        true,
+        &format!("checkout: moving from {} to {}", from, branch_name),
+    )?;
     Ok(())
+}
+
+/// Whether the main or any linked worktree has `branch_name` checked out.
+fn is_checked_out_in_a_worktree(repo: &git2::Repository, branch_name: &str) -> bool {
+    let refname = format!("refs/heads/{}", branch_name);
+    let head_is_branch = |wt: &git2::Repository| {
+        !wt.is_bare()
+            && wt.find_reference("HEAD").is_ok_and(|head| {
+                head.symbolic_target().ok().flatten() == Some(refname.as_str())
+            })
+    };
+
+    if git2::Repository::open(repo.commondir()).is_ok_and(|main| head_is_branch(&main)) {
+        return true;
+    }
+    let Ok(names) = repo.worktrees() else {
+        return false;
+    };
+    names.iter().filter_map(|n| n.ok().flatten()).any(|name| {
+        repo.find_worktree(name)
+            .and_then(|wt| git2::Repository::open_from_worktree(&wt))
+            .is_ok_and(|wt| head_is_branch(&wt))
+    })
+}
+
+/// Switch to a branch that was just created, removing it again if the switch
+/// is refused so that a failed "create and check out" leaves nothing behind.
+fn switch_or_delete_new_branch(
+    repo: &git2::Repository,
+    name: &str,
+    branch: &mut git2::Branch<'_>,
+) -> Result<(), GitError> {
+    switch_to_local_branch(repo, name).inspect_err(|_| {
+        let _ = branch.delete();
+    })
+}
+
+/// Commit HEAD points at, or [`GitError::EmptyRepository`] before the first one.
+pub(crate) fn head_commit(repo: &git2::Repository) -> Result<git2::Commit<'_>, GitError> {
+    match repo.head() {
+        Ok(head) => Ok(head.peel_to_commit()?),
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Err(GitError::EmptyRepository),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Create a new branch from HEAD.
@@ -208,14 +345,14 @@ pub async fn create_branch(
         }
 
         // Get HEAD commit
-        let head_commit = repo.head()?.peel_to_commit()?;
+        let head_commit = head_commit(&repo)?;
 
         // Create branch
-        let branch = repo.branch(&name, &head_commit, false)?;
+        let mut branch = repo.branch(&name, &head_commit, false)?;
 
         // Optionally checkout the new branch
         if checkout {
-            switch_to_local_branch(&repo, &name)?;
+            switch_or_delete_new_branch(&repo, &name, &mut branch)?;
         }
 
         let commit = branch.get().peel_to_commit()?;
@@ -224,7 +361,7 @@ pub async fn create_branch(
             name: name.clone(),
             is_head: checkout,
             last_commit_oid: format!("{:.7}", commit.id()),
-            last_commit_message: commit.summary().ok().flatten().unwrap_or("").to_string(),
+            last_commit_message: decode(commit.summary_bytes().unwrap_or_default()),
             is_merged: if checkout { None } else { Some(true) },
             is_remote: false,
             remote_name: None,
@@ -254,6 +391,49 @@ pub async fn checkout_branch(
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// Delete `name` unless it is checked out or, without `force`, holds commits
+/// that HEAD does not have. Nothing is merged into a HEAD without commits.
+fn delete_local_branch(
+    repo: &git2::Repository,
+    name: &str,
+    force: bool,
+) -> Result<(), GitError> {
+    let mut branch = repo
+        .find_branch(name, git2::BranchType::Local)
+        .map_err(|_| GitError::BranchNotFound(name.to_string()))?;
+
+    if branch.is_head() {
+        return Err(GitError::CannotDeleteCurrentBranch);
+    }
+
+    if !force {
+        ensure_merged(repo, &branch, name)?;
+    }
+
+    branch.delete()?;
+    Ok(())
+}
+
+/// Fail with [`GitError::BranchNotMerged`] if deleting `branch` could lose
+/// commits, i.e. HEAD does not contain them all.
+pub(crate) fn ensure_merged(
+    repo: &git2::Repository,
+    branch: &git2::Branch<'_>,
+    name: &str,
+) -> Result<(), GitError> {
+    let tip = branch.get().peel_to_commit()?.id();
+    let merged = match repo.head() {
+        Ok(head) => is_merged_into(repo, head.peel_to_commit()?.id(), tip)?,
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => false,
+        Err(e) => return Err(e.into()),
+    };
+    if merged {
+        Ok(())
+    } else {
+        Err(GitError::BranchNotMerged(name.to_string()))
+    }
+}
+
 /// Delete a local branch.
 #[tauri::command]
 pub async fn delete_branch(
@@ -269,30 +449,17 @@ pub async fn delete_branch(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let mut branch = repo
-            .find_branch(&branch_name, git2::BranchType::Local)
-            .map_err(|_| GitError::BranchNotFound(branch_name.clone()))?;
-
-        if branch.is_head() {
-            return Err(GitError::CannotDeleteCurrentBranch);
-        }
-
-        if !force {
-            let head_commit = repo.head()?.peel_to_commit()?;
-            let branch_commit = branch.get().peel_to_commit()?;
-            let merge_base = repo.merge_base(head_commit.id(), branch_commit.id())?;
-
-            if merge_base != branch_commit.id() {
-                return Err(GitError::BranchNotMerged(branch_name));
-            }
-        }
-
-        branch.delete()?;
-
-        Ok(())
+        delete_local_branch(&repo, &branch_name, force)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+/// Remote owning the tracking branch `name` ("origin/x"). Remote names may
+/// themselves contain slashes, so the first path segment is not enough.
+fn remote_of(repo: &git2::Repository, name: &str) -> Option<String> {
+    let remote = repo.branch_remote_name(&format!("refs/remotes/{name}")).ok()?;
+    std::str::from_utf8(&remote).ok().map(str::to_string)
 }
 
 /// List all branches (local and optionally remote) in the repository.
@@ -315,42 +482,8 @@ pub async fn list_all_branches(
             Err(e) => return Err(e.into()),
         };
 
-        let mut branches = Vec::new();
-
         // Always include local branches
-        for branch_result in repo.branches(Some(git2::BranchType::Local))? {
-            let (branch, _branch_type) = branch_result?;
-
-            let name = branch
-                .name()?
-                .ok_or_else(|| GitError::OperationFailed("Invalid branch name".to_string()))?
-                .to_string();
-
-            let is_head = branch.is_head();
-
-            let commit = branch.get().peel_to_commit()?;
-            let last_commit_oid = format!("{:.7}", commit.id());
-            let last_commit_message = commit.summary().ok().flatten().unwrap_or("").to_string();
-
-            let is_merged = if is_head {
-                None
-            } else if let Some(ref head) = head_commit {
-                let merge_base = repo.merge_base(head.id(), commit.id())?;
-                Some(merge_base == commit.id())
-            } else {
-                Some(false)
-            };
-
-            branches.push(BranchInfo {
-                name,
-                is_head,
-                last_commit_oid,
-                last_commit_message,
-                is_merged,
-                is_remote: false,
-                remote_name: None,
-            });
-        }
+        let mut branches = list_local_branches(&repo_path)?;
 
         // Optionally include remote branches
         if include_remote {
@@ -367,14 +500,17 @@ pub async fn list_all_branches(
                     continue;
                 }
 
-                let remote_name = name.split('/').next().map(|s| s.to_string());
+                let remote_name = remote_of(&repo, &name).or_else(|| {
+                    // Tracking ref of a remote that is no longer configured.
+                    name.split('/').next().map(str::to_string)
+                });
 
                 let commit = match branch.get().peel_to_commit() {
                     Ok(c) => c,
                     Err(_) => continue,
                 };
                 let last_commit_oid = format!("{:.7}", commit.id());
-                let last_commit_message = commit.summary().ok().flatten().unwrap_or("").to_string();
+                let last_commit_message = decode(commit.summary_bytes().unwrap_or_default());
 
                 let is_merged = if let Some(ref head) = head_commit {
                     match repo.merge_base(head.id(), commit.id()) {
@@ -427,44 +563,48 @@ pub async fn checkout_remote_branch(
 
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
-
-        // Parse local name from remote branch (e.g., "origin/feature/x" -> "feature/x")
-        let local_name = remote_branch
-            .split_once('/')
-            .map(|(_, rest)| rest.to_string())
-            .ok_or_else(|| {
-                GitError::InvalidBranchName(format!(
-                    "Invalid remote branch format: {}",
-                    remote_branch
-                ))
-            })?;
-
-        // Check if a local branch with that name already exists
-        if repo
-            .find_branch(&local_name, git2::BranchType::Local)
-            .is_ok()
-        {
-            return switch_to_local_branch(&repo, &local_name);
-        }
-
-        // Find the remote reference
-        let remote_ref = repo
-            .find_branch(&remote_branch, git2::BranchType::Remote)
-            .map_err(|_| GitError::BranchNotFound(remote_branch.clone()))?;
-
-        let commit = remote_ref.get().peel_to_commit()?;
-
-        // Create a local branch from that commit
-        let mut local_branch = repo.branch(&local_name, &commit, false)?;
-
-        // Set the upstream tracking
-        local_branch.set_upstream(Some(&remote_branch))?;
-
-        // Checkout the new local branch
-        switch_to_local_branch(&repo, &local_name)
+        checkout_remote_in_repo(&repo, &remote_branch)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+fn checkout_remote_in_repo(repo: &git2::Repository, remote_branch: &str) -> Result<(), GitError> {
+    // Parse local name from remote branch (e.g., "origin/feature/x" -> "feature/x")
+    let local_name = remote_of(repo, remote_branch)
+        .and_then(|remote| remote_branch.strip_prefix(&format!("{remote}/")))
+        .or_else(|| remote_branch.split_once('/').map(|(_, rest)| rest))
+        .map(str::to_string)
+        .ok_or_else(|| {
+            GitError::InvalidBranchName(format!(
+                "Invalid remote branch format: {}",
+                remote_branch
+            ))
+        })?;
+
+    // Check if a local branch with that name already exists
+    if repo
+        .find_branch(&local_name, git2::BranchType::Local)
+        .is_ok()
+    {
+        return switch_to_local_branch(repo, &local_name);
+    }
+
+    // Find the remote reference
+    let remote_ref = repo
+        .find_branch(remote_branch, git2::BranchType::Remote)
+        .map_err(|_| GitError::BranchNotFound(remote_branch.to_string()))?;
+
+    let commit = remote_ref.get().peel_to_commit()?;
+
+    // Create a local branch from that commit
+    let mut local_branch = repo.branch(&local_name, &commit, false)?;
+
+    // Set the upstream tracking
+    local_branch.set_upstream(Some(remote_branch))?;
+
+    // Checkout the new local branch
+    switch_or_delete_new_branch(repo, &local_name, &mut local_branch)
 }
 
 /// A recently checked-out branch extracted from the reflog.
@@ -568,43 +708,12 @@ pub async fn batch_delete_branches(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let head_commit = match repo.head() {
-            Ok(head) => Some(head.peel_to_commit()?),
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
-            Err(e) => return Err(e.into()),
-        };
-
         let mut results = Vec::with_capacity(branch_names.len());
         let mut total_deleted = 0u32;
         let mut total_failed = 0u32;
 
         for name in &branch_names {
-            let result: Result<(), String> = (|| {
-                let mut branch = repo
-                    .find_branch(name, git2::BranchType::Local)
-                    .map_err(|_| format!("Branch '{}' not found", name))?;
-
-                if branch.is_head() {
-                    return Err("Cannot delete the current branch".to_string());
-                }
-
-                if !force
-                    && let Some(ref head) = head_commit {
-                        let branch_commit = branch
-                            .get()
-                            .peel_to_commit()
-                            .map_err(|e| e.message().to_string())?;
-                        let merge_base = repo
-                            .merge_base(head.id(), branch_commit.id())
-                            .map_err(|e| e.message().to_string())?;
-                        if merge_base != branch_commit.id() {
-                            return Err(format!("Branch '{}' is not fully merged", name));
-                        }
-                    }
-
-                branch.delete().map_err(|e| e.message().to_string())?;
-                Ok(())
-            })();
+            let result = delete_local_branch(&repo, name, force);
 
             match result {
                 Ok(()) => {
@@ -620,7 +729,16 @@ pub async fn batch_delete_branches(
                     results.push(BranchDeleteResult {
                         name: name.clone(),
                         deleted: false,
-                        error: Some(e),
+                        error: Some(match e {
+                            GitError::BranchNotFound(_) => format!("Branch '{}' not found", name),
+                            GitError::CannotDeleteCurrentBranch => {
+                                "Cannot delete the current branch".to_string()
+                            }
+                            GitError::BranchNotMerged(_) => {
+                                format!("Branch '{}' is not fully merged", name)
+                            }
+                            other => other.to_string(),
+                        }),
                     });
                 }
             }
@@ -689,7 +807,8 @@ pub async fn get_branch_ahead_behind(
 mod tests {
     use super::*;
     use crate::gitflow::test_support::{
-        commit_file, create_and_checkout, current_branch, init_repo, read_file, write_file,
+        commit_file, create_and_checkout, current_branch, init_repo, read_file, stage_file,
+        write_file,
     };
 
     /// `main` has `shared.txt` + `readme.txt`; `feature` (one commit ahead) has
@@ -832,5 +951,153 @@ mod tests {
         assert!(!after[1].is_head, "main is no longer HEAD");
         assert_eq!(after[0].is_merged, None, "HEAD branch has no merged flag");
         assert_eq!(after[1].is_merged, Some(true));
+    }
+
+    #[test]
+    fn orphan_branch_does_not_break_the_branch_list() {
+        let (dir, repo) = init_repo();
+        let sig = repo.signature().unwrap();
+        let tree = repo.head().unwrap().peel_to_tree().unwrap();
+        repo.commit(Some("refs/heads/gh-pages"), &sig, &sig, "pages", &tree, &[])
+            .unwrap();
+
+        let branches = list_local_branches(dir.path()).unwrap();
+
+        assert_eq!(branches.len(), 2);
+        assert_eq!(branches[1].name, "gh-pages");
+        assert_eq!(branches[1].is_merged, Some(false));
+    }
+
+    #[test]
+    fn one_unreadable_branch_does_not_hide_the_others() {
+        let (dir, repo) = init_repo();
+        std::fs::write(repo.path().join("refs/heads/broken"), "1".repeat(40) + "\n").unwrap();
+        let head = repo.head().unwrap().target().unwrap();
+        let mut packed = format!("# pack-refs with: peeled fully-peeled sorted \n{head} ").into_bytes();
+        packed.extend_from_slice(b"refs/heads/caf\xe9\n");
+        std::fs::write(repo.path().join("packed-refs"), packed).unwrap();
+
+        let names: Vec<String> = list_local_branches(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|b| b.name)
+            .collect();
+
+        assert_eq!(names, ["main"]);
+    }
+
+    #[test]
+    fn checkout_of_a_branch_used_by_another_worktree_touches_nothing() {
+        let (_dir, repo) = two_branch_repo();
+        let other = tempfile::TempDir::new().unwrap();
+        let main = repo.find_reference("refs/heads/main").unwrap();
+        let mut opts = git2::WorktreeAddOptions::new();
+        opts.reference(Some(&main));
+        repo.worktree("wt", &other.path().join("wt"), Some(&opts))
+            .unwrap();
+
+        let err = switch_to_local_branch(&repo, "main").unwrap_err();
+
+        assert!(err.to_string().contains("another worktree"), "got: {err}");
+        assert_eq!(current_branch(&repo), "feature");
+        assert_eq!(status_paths(&repo), Vec::new(), "files must not be switched");
+    }
+
+    #[test]
+    fn checkout_works_despite_a_damaged_worktree_entry() {
+        let (_dir, repo) = two_branch_repo();
+        std::fs::create_dir_all(repo.path().join("worktrees/stale")).unwrap();
+
+        switch_to_local_branch(&repo, "main").unwrap();
+
+        assert_eq!(current_branch(&repo), "main");
+        assert_eq!(status_paths(&repo), Vec::new());
+        assert_eq!(
+            repo.reflog("HEAD").unwrap().get(0).unwrap().message().unwrap(),
+            Some("checkout: moving from feature to main")
+        );
+    }
+
+    #[test]
+    fn checkout_is_refused_while_a_merge_is_in_progress() {
+        let (_dir, repo) = two_branch_repo();
+        switch_to_local_branch(&repo, "main").unwrap();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.branch("third", &head, false).unwrap();
+        commit_file(&repo, "main.txt", "m\n", "main work");
+        let topic = repo.find_reference("refs/heads/feature").unwrap();
+        let topic = repo.reference_to_annotated_commit(&topic).unwrap();
+        repo.merge(&[&topic], None, None).unwrap();
+
+        let err = switch_to_local_branch(&repo, "third").unwrap_err();
+
+        assert!(err.to_string().contains("merge is in progress"), "got: {err}");
+        assert_eq!(current_branch(&repo), "main");
+        assert_eq!(repo.state(), git2::RepositoryState::Merge);
+    }
+
+    #[test]
+    fn checkout_does_not_discard_a_staged_change_reverted_on_disk() {
+        let (_dir, repo) = two_branch_repo();
+        write_file(&repo, "readme.txt", "staged work\n");
+        stage_file(&repo, "readme.txt");
+        write_file(&repo, "readme.txt", "feature readme\n");
+
+        let err = switch_to_local_branch(&repo, "main").unwrap_err();
+
+        assert!(matches!(err, GitError::CheckoutWouldOverwrite(p) if p == "readme.txt"));
+        let entry = repo.index().unwrap().get_path(Path::new("readme.txt"), 0).unwrap();
+        assert_eq!(repo.find_blob(entry.id).unwrap().content(), b"staged work\n");
+    }
+
+    /// Adds remote `name` holding `branch` at the tip of the local `feature`.
+    fn add_remote_branch(repo: &git2::Repository, name: &str, branch: &str) {
+        repo.remote(name, "/nonexistent").unwrap();
+        let tip = repo.find_reference("refs/heads/feature").unwrap().target().unwrap();
+        repo.reference(&format!("refs/remotes/{name}/{branch}"), tip, true, "")
+            .unwrap();
+    }
+
+    #[test]
+    fn refused_remote_checkout_leaves_no_local_branch() {
+        let (_dir, repo) = two_branch_repo();
+        switch_to_local_branch(&repo, "main").unwrap();
+        add_remote_branch(&repo, "origin", "topic");
+        write_file(&repo, "pay.ts", "mine\n");
+
+        let err = checkout_remote_in_repo(&repo, "origin/topic").unwrap_err();
+
+        assert!(matches!(err, GitError::CheckoutWouldOverwrite(_)), "got {err:?}");
+        assert!(repo.find_branch("topic", git2::BranchType::Local).is_err());
+    }
+
+    #[test]
+    fn remote_checkout_handles_a_remote_name_with_a_slash() {
+        let (_dir, repo) = two_branch_repo();
+        add_remote_branch(&repo, "team/fork", "topic/x");
+
+        checkout_remote_in_repo(&repo, "team/fork/topic/x").unwrap();
+
+        assert_eq!(current_branch(&repo), "topic/x");
+        assert_eq!(remote_of(&repo, "team/fork/topic/x").as_deref(), Some("team/fork"));
+    }
+
+    #[test]
+    fn unmerged_branch_survives_an_unforced_delete_on_an_unborn_head() {
+        let (_dir, repo) = two_branch_repo();
+        repo.set_head("refs/heads/fresh-orphan").unwrap();
+
+        let err = delete_local_branch(&repo, "feature", false).unwrap_err();
+
+        assert!(matches!(err, GitError::BranchNotMerged(_)), "got {err:?}");
+        assert!(repo.find_branch("feature", git2::BranchType::Local).is_ok());
+        delete_local_branch(&repo, "feature", true).unwrap();
+    }
+
+    #[test]
+    fn repository_without_commits_is_reported_as_such() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        assert!(matches!(head_commit(&repo), Err(GitError::EmptyRepository)));
     }
 }

@@ -92,4 +92,49 @@ describe("ToolbarOverflowMenu", () => {
     expect(screen.getByText("Ctrl+P")).toBeInTheDocument();
     expect(screen.queryByText("Ctrl+K")).not.toBeInTheDocument();
   });
+
+  it("offers the widget itself, not a dead entry", () => {
+    const onClick = vi.fn();
+    render(
+      <ToolbarOverflowMenu
+        actions={[
+          {
+            ...createBranch,
+            label: "Theme",
+            renderCustom: () => (
+              <button type="button" onClick={onClick}>
+                Dark theme
+              </button>
+            ),
+          },
+        ]}
+      />,
+    );
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Dark theme" }));
+    expect(onClick).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole("menuitem", { name: "Theme" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("is operable from the keyboard and keeps its keys to itself", () => {
+    const outside = vi.fn();
+    render(
+      <div onKeyDown={outside}>
+        <ToolbarOverflowMenu actions={[createBranch, commandPalette]} />
+      </div>,
+    );
+    openMenu();
+    const [first, second] = screen.getAllByRole("menuitem");
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: "ArrowDown" });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More actions" })).toHaveFocus();
+    expect(outside).not.toHaveBeenCalled();
+  });
 });

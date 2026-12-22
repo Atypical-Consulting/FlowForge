@@ -1,16 +1,8 @@
 import { Archive, GitBranch, Tag } from "lucide-react";
 import type { ErrorInfo, ReactNode } from "react";
-import {
-  Component,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { Component, useCallback, useEffect, useMemo, useState } from "react";
 import type { Layout } from "react-resizable-panels";
-import { useGroupRef, usePanelRef } from "react-resizable-panels";
-import { getPresetById } from "@/framework/layout/layoutPresets";
+import { useGroupRef } from "react-resizable-panels";
 import {
   getVisiblePanels,
   type SidebarPanelConfig,
@@ -107,95 +99,28 @@ export function RepositoryView() {
   const [showStashDialog, setShowStashDialog] = useState(false);
   const [showTagDialog, setShowTagDialog] = useState(false);
 
-  // Imperative refs for programmatic layout control
+  // Imperative ref for programmatic layout control
   const groupRef = useGroupRef();
-  const sidebarRef = usePanelRef();
 
   // Layout store subscriptions
   const layoutState = usePreferencesStore((s) => s.layoutState);
   const setPanelSizes = usePreferencesStore((s) => s.setPanelSizes);
 
-  // Guard to prevent onLayoutChanged from marking preset changes as "custom"
-  const isApplyingPreset = useRef(false);
-
-  // Apply preset changes via imperative API
+  // The store decides the layout: apply it whenever it changes.
+  const { panelSizes, focusedPanel } = layoutState;
+  const sidebarHidden =
+    focusedPanel === "blades" || layoutState.hiddenPanels.includes("sidebar");
   useEffect(() => {
-    if (layoutState.activePreset === "custom") return;
-    const preset = getPresetById(layoutState.activePreset);
-    if (!preset || !groupRef.current) return;
+    groupRef.current?.setLayout(
+      sidebarHidden ? { sidebar: 0, blades: 100 } : panelSizes,
+    );
+  }, [panelSizes, sidebarHidden, groupRef]);
 
-    isApplyingPreset.current = true;
-    groupRef.current.setLayout(preset.layout);
-
-    // Handle sidebar collapse/expand for focus preset
-    if (!preset.visiblePanels.includes("sidebar")) {
-      sidebarRef.current?.collapse();
-    } else if (sidebarRef.current?.isCollapsed()) {
-      sidebarRef.current?.expand();
-    }
-
-    queueMicrotask(() => {
-      isApplyingPreset.current = false;
-    });
-  }, [layoutState.activePreset, groupRef, sidebarRef]);
-
-  // Handle focus mode
-  useEffect(() => {
-    if (layoutState.focusedPanel === "blades") {
-      // Maximize blades: collapse sidebar
-      isApplyingPreset.current = true;
-      sidebarRef.current?.collapse();
-      groupRef.current?.setLayout({ sidebar: 0, blades: 100 });
-      queueMicrotask(() => {
-        isApplyingPreset.current = false;
-      });
-    } else if (layoutState.focusedPanel === null) {
-      // Restore to active preset's layout
-      const preset = getPresetById(layoutState.activePreset);
-      isApplyingPreset.current = true;
-      if (preset && groupRef.current) {
-        groupRef.current.setLayout(preset.layout);
-        if (preset.visiblePanels.includes("sidebar")) {
-          sidebarRef.current?.expand();
-        }
-      } else {
-        // custom: restore saved sizes
-        groupRef.current?.setLayout(layoutState.panelSizes);
-        if (!layoutState.hiddenPanels.includes("sidebar")) {
-          sidebarRef.current?.expand();
-        }
-      }
-      queueMicrotask(() => {
-        isApplyingPreset.current = false;
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    layoutState.focusedPanel,
-    groupRef.current,
-    layoutState.activePreset,
-    layoutState.hiddenPanels.includes,
-    layoutState.panelSizes,
-    sidebarRef.current?.collapse,
-    sidebarRef.current?.expand,
-  ]);
-
-  // Handle sidebar toggle via hiddenPanels
-  useEffect(() => {
-    const sidebarHidden = layoutState.hiddenPanels.includes("sidebar");
-    if (sidebarHidden) {
-      sidebarRef.current?.collapse();
-    } else if (sidebarRef.current?.isCollapsed()) {
-      sidebarRef.current?.expand();
-    }
-  }, [layoutState.hiddenPanels, sidebarRef]);
-
-  // Persist manual resize via onLayoutChanged
+  // Remember a resize only when it comes from the user. The library also calls
+  // back on mount and after setLayout().
   const handleLayoutChanged = useCallback(
-    (layout: Layout) => {
-      // Don't mark as "custom" when we're programmatically applying a preset
-      if (isApplyingPreset.current) return;
-      setPanelSizes(layout as Record<string, number>);
+    (layout: Layout, meta: { isUserInteraction: boolean }) => {
+      if (meta.isUserInteraction) setPanelSizes(layout);
     },
     [setPanelSizes],
   );
@@ -222,7 +147,6 @@ export function RepositoryView() {
         defaultSize={20}
         minSize={15}
         maxSize={30}
-        panelRef={sidebarRef}
         collapsible
         collapsedSize={0}
       >

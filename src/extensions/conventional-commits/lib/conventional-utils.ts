@@ -76,44 +76,20 @@ export function parseConventionalMessage(
   const bangBreaking = match[4] === "!";
   const description = match[5].trim();
 
-  // Extract body: everything after the first blank line, excluding BREAKING CHANGE footer
-  let body = "";
-  let breakingDescription = "";
-  let isBreaking = bangBreaking;
-
-  // Find the body start (after first blank line)
-  let bodyStartIndex = -1;
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i].trim() === "") {
-      bodyStartIndex = i + 1;
-      break;
-    }
-  }
-
-  if (bodyStartIndex > 0 && bodyStartIndex < lines.length) {
-    const remainingLines = lines.slice(bodyStartIndex);
-    const bodyLines: string[] = [];
-
-    for (const line of remainingLines) {
-      if (line.startsWith("BREAKING CHANGE: ")) {
-        isBreaking = true;
-        breakingDescription = line.slice("BREAKING CHANGE: ".length).trim();
-      } else if (line.startsWith("BREAKING-CHANGE: ")) {
-        isBreaking = true;
-        breakingDescription = line.slice("BREAKING-CHANGE: ".length).trim();
-      } else {
-        bodyLines.push(line);
-      }
-    }
-
-    body = bodyLines.join("\n").trim();
-  }
+  // The footer runs to the end of the message, trailers included, so that
+  // rebuilding an amended message neither drops nor reorders anything.
+  const [body, footer] = lines
+    .slice(1)
+    .join("\n")
+    .split(/^BREAKING[ -]CHANGE: ([\s\S]*)/m);
+  const breakingDescription = (footer ?? "").trim();
+  const isBreaking = bangBreaking || footer !== undefined;
 
   return {
     commitType,
     scope,
     description,
-    body,
+    body: body.trim(),
     isBreaking,
     breakingDescription,
   };

@@ -1,3 +1,4 @@
+import { useToastStore } from "@/framework/stores/toast";
 import {
   createBranchInfo,
   createStashEntry,
@@ -564,6 +565,72 @@ describe("useGitOpsStore", () => {
       // The stale load must not repopulate the reset graph.
       expect(useGitOpsStore.getState().nodes).toEqual([]);
       expect(useGitOpsStore.getState().topologyCurrentOffset).toBe(0);
+    });
+
+    it("a reload keeps the pages already loaded", async () => {
+      const total = makeNodes(620, "c");
+      mockCommands.getCommitGraph.mockImplementation(
+        async (limit: number, offset: number) =>
+          ok({
+            nodes: total.slice(offset, offset + Math.min(limit, 500)),
+            edges: [],
+          }),
+      );
+      const store = useGitOpsStore.getState();
+      await store.loadGraph();
+      while (useGitOpsStore.getState().nodes.length < 600) {
+        await store.loadMore();
+      }
+
+      await store.loadGraph();
+
+      const state = useGitOpsStore.getState();
+      expect(state.nodes).toHaveLength(600);
+      expect(new Set(state.nodes.map((n) => n.oid)).size).toBe(600);
+      expect(state.topologyCurrentOffset).toBe(600);
+      expect(state.topologyHasMore).toBe(true);
+    });
+
+    it("a failed 'Load More' keeps the commits already shown", async () => {
+      mockCommands.getCommitGraph.mockResolvedValueOnce(
+        ok({ nodes: makeNodes(100, "c"), edges: [] }),
+      );
+      await useGitOpsStore.getState().loadGraph();
+      mockCommands.getCommitGraph.mockResolvedValueOnce(
+        err({ type: "Internal", message: "disk gone" }),
+      );
+
+      await useGitOpsStore.getState().loadMore();
+
+      const state = useGitOpsStore.getState();
+      expect(state.topologyError).toBeNull(); // would replace the graph
+      expect(state.nodes).toHaveLength(100);
+      expect(state.topologyIsLoading).toBe(false);
+      expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+        "Could not load more commits: disk gone",
+      ]);
+    });
+  });
+
+  describe("Undo slice", () => {
+    it("says why an undo failed", async () => {
+      useGitOpsStore.setState({
+        undoInfo: {
+          canUndo: true,
+          description: "Undo commit",
+          reflogMessage: null,
+          targetOid: null,
+        },
+      });
+      mockCommands.undoLastOperation.mockResolvedValueOnce(
+        err({ type: "DirtyWorkingDirectory" }),
+      );
+
+      expect(await useGitOpsStore.getState().performUndo()).toBe(false);
+
+      expect(useToastStore.getState().toasts.at(-1)?.message).toBe(
+        "Undo failed: You have uncommitted changes; commit or stash them first",
+      );
     });
   });
 });

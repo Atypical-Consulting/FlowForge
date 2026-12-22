@@ -11,7 +11,7 @@ Start, finish, and manage **feature**, **release**, and **hotfix** branches thro
 View file diffs, stage individual files or hunks, write commit messages, and amend previous commits — all from a unified panel. [Learn more &rarr;](/features/staging)
 
 ### Branch Management
-Create, checkout, rename, merge, and delete branches. Pin frequently used branches and track recent activity. [Learn more &rarr;](/features/branches)
+Create, checkout, merge, and delete branches. Pin frequently used branches and track recent activity. [Learn more &rarr;](/features/branches)
 
 ### Commit Topology
 Visualize your repository's commit graph in an interactive node-based view. Select commits to inspect details, navigate history, and understand branch relationships at a glance.
@@ -35,7 +35,7 @@ Before finishing a Gitflow branch, an advisory checklist reminds you of common p
 Connect your local repository to GitHub without leaving FlowForge. Browse and create pull requests, view issues, and manage your GitHub account — all from dedicated blades. Sign in securely via GitHub's Device Flow. [Learn more &rarr;](/features/github-integration)
 
 ### Content Viewers
-Preview Markdown files, source code (via Monaco editor), and 3D models (`.gltf`/`.glb`) directly in FlowForge. Ships as a toggleable built-in extension — when disabled, file previews fall back to plain text display.
+Preview Markdown files, images, source code (via Monaco editor), NuGet packages, and 3D models (`.gltf`/`.glb`) directly in FlowForge. Each viewer is a toggleable built-in extension — when it is disabled, its files fall back to plain text display.
 
 ### Extension Platform
-FlowForge v1.6.0 features a fully extensible platform with four independently toggleable built-in extensions: **GitHub**, **Gitflow**, **Conventional Commits**, and **Content Viewers**. Extensions can contribute context menus, sidebar panels, status bar widgets, toolbar actions, and git operation hooks. Sandbox infrastructure (trust levels, Worker prototype) prepares for future third-party extension safety. [Learn about the API &rarr;](/extension-api)
+Most of FlowForge is made of built-in extensions you can turn on and off, such as **GitHub**, **Gitflow**, **Conventional Commits**, **Worktrees**, and one extension per file viewer. Extensions can contribute context menus, sidebar panels, status bar widgets, toolbar actions, and git operation hooks. Sandbox infrastructure (trust levels, Worker prototype) prepares for future third-party extension safety. [Learn about the API &rarr;](/extension-api)

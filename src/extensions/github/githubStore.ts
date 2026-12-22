@@ -11,12 +11,16 @@ import { create } from "zustand";
 import { devtools } from "zustand/middleware";
 import { openBlade } from "@/framework/layout/bladeOpener";
 import { toast } from "@/framework/stores/toast";
-import { commands } from "../../bindings";
+import { commands, type GitHubError } from "../../bindings";
+import { queryClient } from "../../core/lib/queryClient";
 import type { AuthStep } from "./types";
 
 // Deduplication guard: prevents duplicate "Linked to" toast
 // (React StrictMode double-fires effects, causing two detectRemotes calls)
 let lastLinkedToastRepo: string | null = null;
+
+// Number of the last remote detection: an older one answering late is ignored
+let latestDetection = 0;
 
 // Module-level poll timeout ID (NOT in Zustand state -- non-serializable)
 let pollTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -105,6 +109,7 @@ export const useGitHubStore = create<GitHubState>()(
       // -------------------------------------------------------------------
 
       startDeviceFlow: async (selectedScopes: string[]) => {
+        if (get().isAuthenticating) return;
         set(
           { isAuthenticating: true, authError: null },
           false,
@@ -166,10 +171,19 @@ export const useGitHubStore = create<GitHubState>()(
             pollInterval,
           );
 
+          // Cancelled or restarted in the meantime
+          if (get().deviceCode !== deviceCode) {
+            if (result.status === "ok" && !get().isAuthenticated) {
+              await commands.githubSignOut();
+            }
+            return;
+          }
+
           if (result.status === "error") {
             const err = result.error;
             switch (err.type) {
               case "AuthorizationPending":
+              case "NetworkError": // a hiccup does not void the code
                 // Continue polling with setTimeout chain
                 pollTimeoutId = setTimeout(
                   () => get().pollForAuth(),
@@ -254,6 +268,7 @@ export const useGitHubStore = create<GitHubState>()(
           // Check rate limit after successful auth
           get().checkRateLimit();
         } catch (e) {
+          if (get().deviceCode !== deviceCode) return;
           set(
             {
               authError: e instanceof Error ? e.message : String(e),
@@ -299,25 +314,7 @@ export const useGitHubStore = create<GitHubState>()(
             return;
           }
 
-          set(
-            {
-              isAuthenticated: false,
-              isAuthenticating: false,
-              authStep: "scopes",
-              username: null,
-              avatarUrl: null,
-              scopes: [],
-              rateLimit: null,
-              deviceCode: null,
-              userCode: null,
-              verificationUri: null,
-              expiresAt: null,
-              authError: null,
-            },
-            false,
-            "github/sign-out",
-          );
-
+          clearSession();
           toast.success("Signed out of GitHub");
         } catch (e) {
           toast.error(
@@ -329,7 +326,15 @@ export const useGitHubStore = create<GitHubState>()(
       checkAuth: async () => {
         try {
           const result = await commands.githubGetAuthStatus();
-          if (result.status === "error") return;
+          if (result.status === "error") {
+            // Offline at launch: restore the session once back online
+            if (result.error.type === "NetworkError") {
+              window.addEventListener("online", () => get().checkAuth(), {
+                once: true,
+              });
+            }
+            return;
+          }
 
           const data = result.data;
           if (data.authenticated) {
@@ -393,19 +398,33 @@ export const useGitHubStore = create<GitHubState>()(
       },
 
       detectRemotes: async () => {
+        // The previous repository's remotes and selection are void from here
+        const detection = ++latestDetection;
+        set(
+          { detectedRemotes: [], selectedRemoteIndex: 0 },
+          false,
+          "github/detect-remotes",
+        );
         try {
           const result = await commands.githubDetectRemotes();
+          if (detection !== latestDetection) return;
           if (result.status === "error") return;
 
+          const origin = result.data.findIndex(
+            (r) => r.remoteName === "origin",
+          );
           set(
-            { detectedRemotes: result.data },
+            {
+              detectedRemotes: result.data,
+              selectedRemoteIndex: Math.max(0, origin),
+            },
             false,
             "github/remotes-detected",
           );
 
           // Show info toast if remotes found and authenticated (deduplicate)
           if (result.data.length > 0 && get().isAuthenticated) {
-            const first = result.data[0];
+            const first = result.data[get().selectedRemoteIndex];
             const key = `${first.owner}/${first.repo}`;
             if (lastLinkedToastRepo !== key) {
               lastLinkedToastRepo = key;
@@ -418,6 +437,7 @@ export const useGitHubStore = create<GitHubState>()(
       },
 
       resetRemotes: () => {
+        latestDetection++;
         lastLinkedToastRepo = null;
         set(
           { detectedRemotes: [], selectedRemoteIndex: 0 },
@@ -437,6 +457,41 @@ export const useGitHubStore = create<GitHubState>()(
     { name: "github-auth", enabled: import.meta.env.DEV },
   ),
 );
+
+/** Forget the account and everything fetched with it. */
+function clearSession(): void {
+  queryClient.removeQueries({ queryKey: ["ext:github"] });
+  useGitHubStore.setState(
+    {
+      isAuthenticated: false,
+      isAuthenticating: false,
+      authStep: "scopes",
+      username: null,
+      avatarUrl: null,
+      scopes: [],
+      rateLimit: null,
+      deviceCode: null,
+      userCode: null,
+      verificationUri: null,
+      expiresAt: null,
+      authError: null,
+    },
+    false,
+    "github/clear-session",
+  );
+}
+
+/**
+ * Turn a failed GitHub command into an error to show. A rejected token
+ * (revoked or expired) also ends the session, so the UI offers to sign in.
+ */
+export function toGitHubError(error: GitHubError): Error {
+  if (error.type === "NotAuthenticated") {
+    clearSession();
+    return new Error("Your GitHub session has expired. Sign in again.");
+  }
+  return new Error("message" in error ? error.message : error.type);
+}
 
 /**
  * Get the currently selected GitHub remote.

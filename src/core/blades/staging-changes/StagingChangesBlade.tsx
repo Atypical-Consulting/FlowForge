@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type FocusEvent, useCallback, useMemo, useRef, useState } from "react";
 import { commands } from "../../../bindings";
 import { SplitPaneLayout } from "../../components/layout";
@@ -6,11 +6,12 @@ import { useBladeNavigation } from "../../hooks/useBladeNavigation";
 import { useUIStore as useStagingStore } from "../../stores/domain/ui-state";
 import { StagingDiffPreview } from "./components/StagingDiffPreview";
 import { StagingPanel } from "./components/StagingPanel";
+import { useStagingActions } from "./hooks/useStagingActions";
 import { useStagingKeyboard } from "./hooks/useStagingKeyboard";
 
 export function StagingChangesBlade() {
   const { openStagingDiff } = useBladeNavigation();
-  const queryClient = useQueryClient();
+  const { stageFile, unstageFile } = useStagingActions();
   const {
     stagingSelectedFile: selectedFile,
     stagingSelectedSection: selectedSection,
@@ -46,8 +47,14 @@ export function StagingChangesBlade() {
   }, [statusResult]);
 
   const currentIndex = useMemo(
-    () => allFiles.findIndex((item) => item.file.path === selectedFile?.path),
-    [allFiles, selectedFile?.path],
+    () =>
+      // A partially staged file is listed twice.
+      allFiles.findIndex(
+        (item) =>
+          item.file.path === selectedFile?.path &&
+          item.section === selectedSection,
+      ),
+    [allFiles, selectedFile?.path, selectedSection],
   );
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex < allFiles.length - 1;
@@ -58,22 +65,11 @@ export function StagingChangesBlade() {
     }
   }, [selectedFile, selectedSection, openStagingDiff]);
 
-  const handleToggleStage = useCallback(() => {
-    if (!selectedFile || !selectedSection) return;
-    if (selectedSection === "staged") {
-      commands
-        .unstageFile(selectedFile.path)
-        .then(() =>
-          queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-        );
-    } else {
-      commands
-        .stageFile(selectedFile.path)
-        .then(() =>
-          queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-        );
-    }
-  }, [selectedFile, selectedSection, queryClient]);
+  const handleToggleStage = () => {
+    if (!selectedFile) return;
+    if (selectedSection === "staged") unstageFile(selectedFile.path);
+    else stageFile(selectedFile.path);
+  };
 
   const handleNavigateFile = useCallback(
     (direction: "next" | "prev") => {
@@ -108,7 +104,9 @@ export function StagingChangesBlade() {
           aria-label="Changed files"
           onFocus={handleFocus}
           onBlur={handleBlur}
-          className="h-full outline-none"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a composite widget; clicking or tabbing here enables the arrow, Space and Enter shortcuts
+          tabIndex={0}
+          className="h-full outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ctp-blue"
         >
           <StagingPanel />
         </div>

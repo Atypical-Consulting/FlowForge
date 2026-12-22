@@ -6,13 +6,17 @@ import {
   Loader2,
 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
 import { getErrorMessage } from "../../../core/lib/errors";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
-import { composeGitignore } from "../lib/gitignoreComposer";
+import {
+  composeGitignore,
+  type TemplateSection,
+} from "../lib/gitignoreComposer";
 import { useInitRepoStore } from "../store";
 import { ProjectDetectionBanner } from "./ProjectDetectionBanner";
 import { TemplateChips } from "./TemplateChips";
@@ -20,7 +24,7 @@ import { TemplatePicker } from "./TemplatePicker";
 
 interface InitRepoFormProps {
   onCancel?: () => void;
-  onComplete?: (path: string) => void;
+  onComplete?: (path: string) => void | Promise<void>;
 }
 
 export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
@@ -47,6 +51,23 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
     store.setInitError(null);
 
     try {
+      // The preview may still be loading a template, or have failed to
+      const templates: TemplateSection[] = [];
+      for (const name of store.selectedTemplates) {
+        let content = store.templateContents[name];
+        if (!content) {
+          const result = await commands.getGitignoreTemplate(name);
+          if (result.status === "error") {
+            store.setInitError(
+              `Could not load the ${name} template: ${getErrorMessage(result.error)}`,
+            );
+            return;
+          }
+          content = result.data.content;
+        }
+        templates.push({ name, content });
+      }
+
       // Step 1: git init
       const initResult = await commands.gitInit(
         store.directoryPath,
@@ -57,17 +78,14 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
         return;
       }
 
-      // Step 2: Write init files
+      // Step 2: Compose the files to write
       const files: Array<{ filename: string; content: string }> = [];
 
-      if (store.selectedTemplates.length > 0) {
-        const composed = composeGitignore(
-          store.selectedTemplates.map((name) => ({
-            name,
-            content: store.templateContents[name] || "",
-          })),
-        );
-        files.push({ filename: ".gitignore", content: composed });
+      if (templates.length > 0) {
+        files.push({
+          filename: ".gitignore",
+          content: composeGitignore(templates),
+        });
       }
 
       if (store.readmeEnabled) {
@@ -78,32 +96,66 @@ export function InitRepoForm({ onCancel, onComplete }: InitRepoFormProps) {
         files.push({ filename: "README.md", content: readme });
       }
 
+      // Step 3: Open repository
+      if (onComplete) {
+        await onComplete(store.directoryPath);
+      } else {
+        await openRepository(store.directoryPath);
+        await addRecentRepo(store.directoryPath);
+        // Leave the wizard, and any blade of the repository open before
+        navigation.resetStack();
+      }
+
+      // Step 4: Write the files, except those the folder already has: writing
+      // truncates them and they are not in Git yet, so they would be lost.
+      // The wizard is gone by now, hence toasts for errors.
+      let toCommit = files.map((f) => f.filename);
       if (files.length > 0) {
+        const status = await commands.getStagingStatus();
+        if (status.status === "error") {
+          toast.error(
+            `The files were not created: ${getErrorMessage(status.error)}`,
+          );
+          return;
+        }
+        // Ignore case: readme.md and README.md are one file on macOS and Windows
+        const existing = new Map(
+          status.data.untracked.map((f) => [f.path.toLowerCase(), f.path]),
+        );
+        const nameInFolder = (name: string) => existing.get(name.toLowerCase());
+        const missing = files.filter((f) => !nameInFolder(f.filename));
+        const kept = toCommit.flatMap((name) => nameInFolder(name) ?? []);
+        toCommit = toCommit.map((name) => nameInFolder(name) ?? name);
+        if (kept.length > 0) {
+          toast.info(`Kept your existing ${kept.join(" and ")}`);
+        }
         const writeResult = await commands.writeInitFiles(
           store.directoryPath,
-          files,
+          missing,
         );
         if (writeResult.status === "error") {
-          store.setInitError(getErrorMessage(writeResult.error));
+          toast.error(
+            `The files were not created: ${getErrorMessage(writeResult.error)}`,
+          );
           return;
         }
       }
 
-      // Step 3: Open repository
-      if (onComplete) {
-        onComplete(store.directoryPath);
-      } else {
-        await openRepository(store.directoryPath);
-        await addRecentRepo(store.directoryPath);
-      }
-
-      // Step 4: Optional initial commit
+      // Step 5: Optional initial commit
       if (store.commitEnabled && files.length > 0) {
-        const stageResult = await commands.stageAll();
-        if (stageResult.status === "ok") {
-          await commands.createCommit(
+        let result: Awaited<
+          ReturnType<typeof commands.stageFiles | typeof commands.createCommit>
+        > = await commands.stageFiles(toCommit);
+        if (result.status === "ok") {
+          result = await commands.createCommit(
             store.commitMessage || "Initial commit",
             false,
+          );
+        }
+        // A toast: the wizard is gone now that the repository is open
+        if (result.status === "error") {
+          toast.error(
+            `The initial commit was not created: ${getErrorMessage(result.error)}`,
           );
         }
       }

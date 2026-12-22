@@ -30,10 +30,9 @@ export function composeGitignore(templates: TemplateSection[]): string {
         continue;
       }
 
-      // Deduplicate rules (case-insensitive comparison)
-      const normalized = trimmed.toLowerCase();
-      if (!seenRules.has(normalized)) {
-        seenRules.add(normalized);
+      // Deduplicate rules (Git matches them case-sensitively)
+      if (!seenRules.has(trimmed)) {
+        seenRules.add(trimmed);
         sectionLines.push(line);
       }
     }

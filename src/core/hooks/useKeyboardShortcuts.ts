@@ -12,12 +12,64 @@ import {
   describeSyncResult,
   formatSyncException,
 } from "../../extensions/sync/lib/syncMessages";
+import { getErrorMessage } from "../lib/errors";
 import { showTopologyView } from "../lib/topologyNavigation";
 import {
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useTopologyStore,
 } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
+
+/** The "Default remote" setting. */
+export function getDefaultRemote(): string {
+  const { settingsData } = usePreferencesStore.getState();
+  return settingsData.git.defaultRemote.trim() || "origin";
+}
+
+const ASCII = /^[ -~]$/;
+
+const PALETTE_KEYS = ["mod+k", "mod+shift+p"];
+
+/** The app is inert while a dialog or the command palette covers it. */
+function isBehindOverlay(keys: string): boolean {
+  if (document.querySelector('[aria-modal="true"]')) return true;
+  return (
+    useCommandPaletteStore.getState().paletteIsOpen &&
+    !PALETTE_KEYS.includes(keys)
+  );
+}
+
+/**
+ * `useHotkeys` matching what the user typed rather than the physical key, so
+ * the shortcuts follow the labels on AZERTY, QWERTZ, Dvorak... The physical key
+ * is only a fallback: digits on AZERTY, letters on a non-Latin layout.
+ */
+function useShortcut(
+  keys: string,
+  handler: (e: KeyboardEvent) => void,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  const key = keys.slice(keys.lastIndexOf("+") + 1);
+  const hasModifier = keys.startsWith("mod+");
+  useHotkeys(keys, handler, {
+    enabled,
+    preventDefault: hasModifier,
+    // Bare keys belong to the focused field; combinations never type anything.
+    // The library also counts a menu item as one: after a menu is closed the
+    // focus is back on the menu bar, where only an open menu needs the keys.
+    enableOnFormTags: hasModifier || ["menuitem"],
+    enableOnContentEditable: hasModifier,
+    useKey: true,
+    // The default delimiter would split "mod+," in two.
+    delimiter: "|",
+    ignoreEventWhen: (e) =>
+      (/^[a-z]$/.test(key) &&
+        ASCII.test(e.key) &&
+        e.key.toLowerCase() !== key) ||
+      (!hasModifier && !!document.querySelector('[role="menu"]')) ||
+      isBehindOverlay(keys),
+  });
+}
 
 /**
  * Keyboard shortcuts for common Git operations.
@@ -51,13 +103,17 @@ export function useKeyboardShortcuts() {
 
   // Stage all mutation
   const stageAllMutation = useMutation({
-    mutationFn: () => commands.stageAll(),
+    mutationFn: async () => {
+      const result = await commands.stageAll();
+      if (result.status === "error")
+        throw new Error(getErrorMessage(result.error));
+    },
     onSuccess: () => {
       toast.success("Staged all changes");
       queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
     },
     onError: (error) => {
-      toast.error(`Failed to stage: ${String(error)}`);
+      toast.error(`Failed to stage: ${error.message}`);
     },
   });
 
@@ -65,10 +121,10 @@ export function useKeyboardShortcuts() {
   const pushMutation = useMutation({
     mutationFn: () => {
       const channel = new Channel<SyncProgress>();
-      return commands.pushToRemote("origin", channel);
+      return commands.pushToRemote(getDefaultRemote(), channel);
     },
     onSuccess: (result) => {
-      const outcome = describeSyncResult("push", result, "origin");
+      const outcome = describeSyncResult("push", result, getDefaultRemote());
       if (!outcome.ok) {
         toast.error(outcome.message);
         return;
@@ -88,10 +144,10 @@ export function useKeyboardShortcuts() {
   const pullMutation = useMutation({
     mutationFn: () => {
       const channel = new Channel<SyncProgress>();
-      return commands.pullFromRemote("origin", channel);
+      return commands.pullFromRemote(getDefaultRemote(), channel);
     },
     onSuccess: (result) => {
-      const outcome = describeSyncResult("pull", result, "origin");
+      const outcome = describeSyncResult("pull", result, getDefaultRemote());
       if (!outcome.ok) {
         toast.error(outcome.message);
         return;
@@ -112,10 +168,10 @@ export function useKeyboardShortcuts() {
   const fetchMutation = useMutation({
     mutationFn: () => {
       const channel = new Channel<SyncProgress>();
-      return commands.fetchFromRemote("origin", channel);
+      return commands.fetchFromRemote(getDefaultRemote(), channel);
     },
     onSuccess: (result) => {
-      const outcome = describeSyncResult("fetch", result, "origin");
+      const outcome = describeSyncResult("fetch", result, getDefaultRemote());
       if (!outcome.ok) {
         toast.error(outcome.message);
         return;
@@ -131,173 +187,128 @@ export function useKeyboardShortcuts() {
     },
   });
 
+  // One sync at a time: holding the keys down repeats the shortcut.
+  const isSyncing =
+    pushMutation.isPending || pullMutation.isPending || fetchMutation.isPending;
+
   // Open repo shortcut - dispatches custom event
-  useHotkeys(
-    "mod+o",
-    (e) => {
-      e.preventDefault();
-      document.dispatchEvent(new CustomEvent("open-repository-dialog"));
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+o", () => {
+    document.dispatchEvent(new CustomEvent("open-repository-dialog"));
+  });
 
   // Settings shortcut
-  useHotkeys(
-    "mod+,",
-    (e) => {
-      e.preventDefault();
-      openBlade("settings", {} as Record<string, never>);
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+,", () => {
+    openBlade("settings", {} as Record<string, never>);
+  });
 
   // Stage all shortcut - only when repo is open
-  useHotkeys(
+  useShortcut(
     "mod+shift+a",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         stageAllMutation.mutate();
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Push shortcut (Upload mnemonic)
-  useHotkeys(
+  useShortcut(
     "mod+shift+u",
-    (e) => {
-      e.preventDefault();
-      if (status) {
+    () => {
+      if (status && !isSyncing) {
         pushMutation.mutate();
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Pull shortcut (using L for "Latest")
-  useHotkeys(
+  useShortcut(
     "mod+shift+l",
-    (e) => {
-      e.preventDefault();
-      if (status) {
+    () => {
+      if (status && !isSyncing) {
         pullMutation.mutate();
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Fetch shortcut
-  useHotkeys(
+  useShortcut(
     "mod+shift+f",
-    (e) => {
-      e.preventDefault();
-      if (status) {
+    () => {
+      if (status && !isSyncing) {
         fetchMutation.mutate();
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Toggle amend shortcut
-  useHotkeys(
+  useShortcut(
     "mod+shift+m",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         document.dispatchEvent(new CustomEvent("toggle-amend"));
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Command palette alias (VS Code muscle memory); not shown in the UI
-  useHotkeys(
-    "mod+shift+p",
-    (e) => {
-      e.preventDefault();
-      useCommandPaletteStore.getState().togglePalette();
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+shift+p", () => {
+    useCommandPaletteStore.getState().togglePalette();
+  });
 
   // Command palette shortcut (the one advertised by the "command-palette" command)
-  useHotkeys(
-    "mod+k",
-    (e) => {
-      e.preventDefault();
-      useCommandPaletteStore.getState().togglePalette();
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+k", () => {
+    useCommandPaletteStore.getState().togglePalette();
+  });
 
   // Escape - exit focus mode or close current blade (pop blade stack)
-  useHotkeys(
-    "escape",
-    () => {
-      // Priority 1: Don't pop blade if command palette is open
-      if (useCommandPaletteStore.getState().paletteIsOpen) return;
+  useShortcut("escape", () => {
+    // Priority 1: Exit focus mode if active
+    const { layoutState, exitFocusMode } = usePreferencesStore.getState();
+    if (layoutState.focusedPanel) {
+      exitFocusMode();
+      return;
+    }
 
-      // Priority 2: Exit focus mode if active
-      const { layoutState, exitFocusMode } = usePreferencesStore.getState();
-      if (layoutState.focusedPanel) {
-        exitFocusMode();
-        return;
-      }
-
-      // Priority 3: Pop blade stack
-      getNavigationActor().send({ type: "POP_BLADE" });
-    },
-    { enableOnFormTags: false },
-  );
+    // Priority 2: Pop blade stack
+    getNavigationActor().send({ type: "POP_BLADE" });
+  });
 
   // Backspace - navigate back (pop blade stack)
-  useHotkeys(
-    "backspace",
-    () => {
-      if (useCommandPaletteStore.getState().paletteIsOpen) return;
-      getNavigationActor().send({ type: "POP_BLADE" });
-    },
-    { enableOnFormTags: false },
-  );
+  useShortcut("backspace", () => {
+    getNavigationActor().send({ type: "POP_BLADE" });
+  });
 
   // New Repository shortcut
-  useHotkeys(
-    "mod+n",
-    (e) => {
-      e.preventDefault();
-      executeCommand("ext:init-repo:init-repository");
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+n", () => {
+    executeCommand("ext:init-repo:init-repository");
+  });
 
   // Clone Repository shortcut
-  useHotkeys(
-    "mod+shift+o",
-    (e) => {
-      e.preventDefault();
-      executeCommand("ext:repository:clone-repository");
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+shift+o", () => {
+    executeCommand("ext:repository:clone-repository");
+  });
 
   // Toggle sidebar visibility
-  useHotkeys(
+  useShortcut(
     "mod+\\",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         usePreferencesStore.getState().togglePanel("sidebar");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Show Changes (staging) shortcut
-  useHotkeys(
+  useShortcut(
     "mod+1",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         getNavigationActor().send({
           type: "SWITCH_WORKFLOW",
@@ -305,49 +316,49 @@ export function useKeyboardShortcuts() {
         });
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Show History (topology) shortcut -- only when topology extension is active
-  useHotkeys(
+  useShortcut(
     "mod+2",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         showTopologyView("history");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Show Branches shortcut
-  useHotkeys(
+  useShortcut(
     "mod+b",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         executeCommand("ext:branches:show-branches");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // New Branch shortcut
-  useHotkeys(
+  useShortcut(
     "mod+shift+n",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         executeCommand("ext:branches:create-branch");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Enter - open details for selected commit in topology (only when extension active)
-  useHotkeys(
+  useShortcut(
     "enter",
-    () => {
+    (e) => {
+      // Enter on a focused control activates that control.
+      const target = e.target as Element | null;
+      if (target?.closest('button, a, [role="button"]')) return;
       if (!useBladeRegistry.getState().items.has("topology-graph")) return;
       const ctx = getNavigationActor().getSnapshot().context;
       const topologyStore = useTopologyStore.getState();
@@ -361,7 +372,7 @@ export function useKeyboardShortcuts() {
         });
       }
     },
-    { enableOnFormTags: false, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Return loading states for UI feedback

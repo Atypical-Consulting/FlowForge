@@ -209,6 +209,12 @@ export function ConflictResolutionBlade({
                 Retry
               </button>
             </div>
+          ) : activeFile.blocked ? (
+            <div className="flex flex-col items-center justify-center gap-3 h-full px-6 text-center text-ctp-subtext0 text-sm">
+              <AlertTriangle className="w-6 h-6 text-ctp-yellow" />
+              <p>{activeFile.path}</p>
+              <p>{activeFile.blocked}</p>
+            </div>
           ) : (
             <ResizablePanelLayout
               autoSaveId="conflict-editor-split"
@@ -245,6 +251,8 @@ export function ConflictResolutionBlade({
 
                   {/* Result editor */}
                   <ConflictResultEditor
+                    // One undo history per file.
+                    key={activeFile.path}
                     content={activeFile.resultContent}
                     language={language}
                     onChange={handleResultChange}
@@ -268,7 +276,7 @@ export function ConflictResolutionBlade({
                       title={
                         canResolve
                           ? "Write the result to disk and stage the file"
-                          : "Choose Ours, Theirs or Both for every conflict first"
+                          : "Choose a side or edit the result for every conflict first"
                       }
                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded font-medium transition-colors bg-ctp-green text-ctp-base hover:bg-ctp-green/80 disabled:opacity-40 disabled:cursor-not-allowed"
                       aria-label="Mark file as resolved and stage it"

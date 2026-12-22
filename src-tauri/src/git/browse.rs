@@ -24,6 +24,112 @@ pub struct RepoFileContent {
     pub size: u32,
 }
 
+fn list_files(repo: &git2::Repository, path: &str) -> Result<Vec<RepoFileEntry>, GitError> {
+    let mut known_names = std::collections::HashSet::new();
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+
+    // 1. Collect entries from HEAD tree (if it exists)
+    if let Ok(head) = repo.head()
+        && let Ok(root_tree) = head.peel_to_tree() {
+            let target_tree_opt = if path.is_empty() {
+                Some(root_tree)
+            } else {
+                root_tree
+                    .get_path(std::path::Path::new(path))
+                    .ok()
+                    .and_then(|e| e.to_object(repo).ok())
+                    .and_then(|o| o.into_tree().ok())
+            };
+
+            if let Some(target_tree) = target_tree_opt {
+                for entry in target_tree.iter() {
+                    let name = entry.name().unwrap_or("").to_string();
+                    if name.is_empty() { continue; }
+                    let entry_path = if path.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{}/{}", path, name)
+                    };
+
+                    known_names.insert(name.clone());
+
+                    match entry.kind() {
+                        // A submodule (a commit entry) is browsed like a folder.
+                        Some(git2::ObjectType::Tree | git2::ObjectType::Commit) => {
+                            dirs.push(RepoFileEntry {
+                                name,
+                                path: entry_path,
+                                is_dir: true,
+                                size: 0,
+                            });
+                        }
+                        Some(git2::ObjectType::Blob) => {
+                            let size = entry
+                                .to_object(repo)
+                                .ok()
+                                .and_then(|o| o.as_blob().map(|b| b.size() as u32))
+                                .unwrap_or(0);
+
+                            files.push(RepoFileEntry {
+                                name,
+                                path: entry_path,
+                                is_dir: false,
+                                size,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+    // 2. Merge in working-directory entries not already in the tree
+    if let Some(workdir) = repo.workdir() {
+        // The directory may exist in HEAD only, but it must not lie outside.
+        let dir_to_scan = match safe_join(workdir, path) {
+            Ok(dir) => Some(dir),
+            Err(GitError::PathNotFound(_)) => None,
+            Err(e) => return Err(e),
+        };
+
+        if let Some(dir_to_scan) = dir_to_scan
+            && let Ok(read_dir) = std::fs::read_dir(&dir_to_scan) {
+                for dir_entry in read_dir.flatten() {
+                    let name = dir_entry.file_name().to_string_lossy().into_owned();
+                    // Skip hidden files/dirs (like .git) and already-known entries
+                    if name.starts_with('.') || known_names.contains(&name) {
+                        continue;
+                    }
+                    let entry_path = if path.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{}/{}", path, name)
+                    };
+                    let is_dir = dir_entry.file_type().is_ok_and(|t| t.is_dir());
+                    let size = if is_dir {
+                        0
+                    } else {
+                        dir_entry.metadata().map_or(0, |m| m.len() as u32)
+                    };
+
+                    if is_dir {
+                        dirs.push(RepoFileEntry { name, path: entry_path, is_dir: true, size: 0 });
+                    } else {
+                        files.push(RepoFileEntry { name, path: entry_path, is_dir: false, size });
+                    }
+                }
+            }
+    }
+
+    // Sort: dirs first alphabetically, then files alphabetically
+    dirs.sort_by_key(|a| a.name.to_lowercase());
+    files.sort_by_key(|a| a.name.to_lowercase());
+    dirs.append(&mut files);
+
+    Ok(dirs)
+}
+
 /// List files and directories at a given path within the repository.
 ///
 /// Merges entries from the HEAD tree and the working directory so that
@@ -43,107 +149,7 @@ pub async fn list_repo_files(
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
 
-        let mut known_names = std::collections::HashSet::new();
-        let mut dirs = Vec::new();
-        let mut files = Vec::new();
-
-        // 1. Collect entries from HEAD tree (if it exists)
-        if let Ok(head) = repo.head()
-            && let Ok(root_tree) = head.peel_to_tree() {
-                let target_tree_opt = if path.is_empty() {
-                    Some(root_tree)
-                } else {
-                    root_tree
-                        .get_path(std::path::Path::new(&path))
-                        .ok()
-                        .and_then(|e| e.to_object(&repo).ok())
-                        .and_then(|o| o.into_tree().ok())
-                };
-
-                if let Some(target_tree) = target_tree_opt {
-                    for entry in target_tree.iter() {
-                        let name = entry.name().unwrap_or("").to_string();
-                        if name.is_empty() { continue; }
-                        let entry_path = if path.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{}/{}", path, name)
-                        };
-
-                        known_names.insert(name.clone());
-
-                        match entry.kind() {
-                            Some(git2::ObjectType::Tree) => {
-                                dirs.push(RepoFileEntry {
-                                    name,
-                                    path: entry_path,
-                                    is_dir: true,
-                                    size: 0,
-                                });
-                            }
-                            Some(git2::ObjectType::Blob) => {
-                                let size = entry
-                                    .to_object(&repo)
-                                    .ok()
-                                    .and_then(|o| o.as_blob().map(|b| b.size() as u32))
-                                    .unwrap_or(0);
-
-                                files.push(RepoFileEntry {
-                                    name,
-                                    path: entry_path,
-                                    is_dir: false,
-                                    size,
-                                });
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-
-        // 2. Merge in working-directory entries not already in the tree
-        if let Some(workdir) = repo.workdir() {
-            let dir_to_scan = if path.is_empty() {
-                workdir.to_path_buf()
-            } else {
-                workdir.join(&path)
-            };
-
-            if dir_to_scan.is_dir()
-                && let Ok(read_dir) = std::fs::read_dir(&dir_to_scan) {
-                    for dir_entry in read_dir.flatten() {
-                        let name = dir_entry.file_name().to_string_lossy().into_owned();
-                        // Skip hidden files/dirs (like .git) and already-known entries
-                        if name.starts_with('.') || known_names.contains(&name) {
-                            continue;
-                        }
-                        let entry_path = if path.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{}/{}", path, name)
-                        };
-                        let is_dir = dir_entry.file_type().is_ok_and(|t| t.is_dir());
-                        let size = if is_dir {
-                            0
-                        } else {
-                            dir_entry.metadata().map_or(0, |m| m.len() as u32)
-                        };
-
-                        if is_dir {
-                            dirs.push(RepoFileEntry { name, path: entry_path, is_dir: true, size: 0 });
-                        } else {
-                            files.push(RepoFileEntry { name, path: entry_path, is_dir: false, size });
-                        }
-                    }
-                }
-        }
-
-        // Sort: dirs first alphabetically, then files alphabetically
-        dirs.sort_by_key(|a| a.name.to_lowercase());
-        files.sort_by_key(|a| a.name.to_lowercase());
-        dirs.append(&mut files);
-
-        Ok(dirs)
+        list_files(&repo, &path)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -327,5 +333,36 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let err = safe_join(dir.path(), "does_not_exist.txt").unwrap_err();
         assert!(matches!(err, GitError::PathNotFound(_)));
+    }
+
+    #[test]
+    fn listing_cannot_leave_the_repository() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        fs::write(dir.path().join("a.txt"), "a").unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        fs::write(outside.path().join("secret.txt"), "s").unwrap();
+
+        assert_eq!(list_files(&repo, "").unwrap().len(), 1);
+        for path in ["..", outside.path().to_str().unwrap()] {
+            let err = list_files(&repo, path).unwrap_err();
+            assert!(matches!(err, GitError::InvalidPath(_)), "{path}: {err:?}");
+        }
+    }
+
+    #[test]
+    fn submodule_is_listed_as_a_folder() {
+        let (dir, repo) = crate::gitflow::test_support::init_repo();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut builder = repo.treebuilder(None).unwrap();
+        builder.insert("lib", head.id(), 0o160000).unwrap();
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "sub", &tree, &[&head]).unwrap();
+        fs::create_dir(dir.path().join("lib")).unwrap();
+        fs::write(dir.path().join("lib/x.txt"), "x").unwrap();
+
+        let root = list_files(&repo, "").unwrap();
+        assert_eq!((root[0].name.as_str(), root[0].is_dir), ("lib", true));
+        assert_eq!(list_files(&repo, "lib").unwrap()[0].path, "lib/x.txt");
     }
 }

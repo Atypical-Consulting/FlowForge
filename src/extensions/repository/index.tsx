@@ -172,12 +172,9 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
       );
     },
     execute: async () => {
-      const store = useRepositoryStore.getState();
-      await Promise.all([
-        store.reloadBranchLists(),
-        store.loadStashes(),
-        store.loadTags(),
-      ]);
+      await refreshRepositoryState().catch((e) => {
+        console.error("Refresh All failed:", e);
+      });
     },
   });
 

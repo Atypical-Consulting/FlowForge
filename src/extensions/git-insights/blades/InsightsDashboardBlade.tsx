@@ -15,17 +15,6 @@ export function InsightsDashboardBlade() {
   const timeRange = useInsightsStore((s) => s.timeRange);
   const setTimeRange = useInsightsStore((s) => s.setTimeRange);
 
-  if (error) {
-    return (
-      <div className="flex h-full items-center justify-center text-ctp-red">
-        <div className="text-center">
-          <BarChart3 className="mx-auto mb-2 h-8 w-8 opacity-50" />
-          <p className="text-sm">{error}</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Header with title and time range */}
@@ -40,55 +29,67 @@ export function InsightsDashboardBlade() {
       </div>
 
       {/* Dashboard content */}
-      <div className="flex-1 overflow-y-auto p-5">
-        <motion.div
-          className="flex flex-col gap-5"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.2 }}
+      {error ? (
+        <div
+          role="alert"
+          className="flex flex-1 items-center justify-center text-ctp-red"
         >
-          {/* Row 1: Stats cards */}
-          <RepoStatsCards
-            insights={insights}
-            branchCount={countActiveBranches(branchHealth, timeRange)}
-            timeRange={timeRange}
-            isLoading={isLoading}
-          />
-
-          {/* Row 2: Commit activity chart (full width) */}
-          <DashboardCard
-            title="Commit Activity"
-            icon={Activity}
-            isLoading={isLoading}
-          >
-            {insights && <CommitActivityChart data={insights.dailyCommits} />}
-          </DashboardCard>
-
-          {/* Row 3: Contributors + Branch Health */}
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-            <DashboardCard
-              title="Contributors"
-              icon={Users}
-              isLoading={isLoading}
-            >
-              {insights && (
-                <ContributorBreakdown
-                  contributors={insights.contributors}
-                  totalCommits={insights.totalCommits}
-                />
-              )}
-            </DashboardCard>
-
-            <DashboardCard
-              title="Branch Health"
-              icon={GitBranch}
-              isLoading={isLoading}
-            >
-              <BranchHealthOverview branches={branchHealth} />
-            </DashboardCard>
+          <div className="text-center">
+            <BarChart3 className="mx-auto mb-2 h-8 w-8 opacity-50" />
+            <p className="text-sm">{error}</p>
           </div>
-        </motion.div>
-      </div>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto p-5">
+          <motion.div
+            className="flex flex-col gap-5"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.2 }}
+          >
+            {/* Row 1: Stats cards */}
+            <RepoStatsCards
+              insights={insights}
+              branchCount={countActiveBranches(branchHealth, timeRange)}
+              timeRange={timeRange}
+              isLoading={isLoading}
+            />
+
+            {/* Row 2: Commit activity chart (full width) */}
+            <DashboardCard
+              title="Commit Activity"
+              icon={Activity}
+              isLoading={isLoading}
+            >
+              {insights && <CommitActivityChart data={insights.dailyCommits} />}
+            </DashboardCard>
+
+            {/* Row 3: Contributors + Branch Health */}
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+              <DashboardCard
+                title="Contributors"
+                icon={Users}
+                isLoading={isLoading}
+              >
+                {insights && (
+                  <ContributorBreakdown
+                    contributors={insights.contributors}
+                    totalCommits={insights.totalCommits}
+                  />
+                )}
+              </DashboardCard>
+
+              <DashboardCard
+                title="Branch Health"
+                icon={GitBranch}
+                isLoading={isLoading}
+              >
+                <BranchHealthOverview branches={branchHealth} />
+              </DashboardCard>
+            </div>
+          </motion.div>
+        </div>
+      )}
     </div>
   );
 }

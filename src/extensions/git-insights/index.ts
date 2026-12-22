@@ -61,7 +61,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   const unlisten = await listen<{ paths: string[] }>(
     "repository-changed",
     () => {
-      if (useInsightsStore.getState().insights) {
+      const { insights, error } = useInsightsStore.getState();
+      if (insights || error) {
         useInsightsStore.getState().loadInsights();
         useInsightsStore.getState().loadBranchHealth();
       }

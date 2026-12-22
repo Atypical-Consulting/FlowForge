@@ -1,12 +1,21 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Channel } from "@tauri-apps/api/core";
+import { useRef } from "react";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import { toast } from "@/framework/stores/toast";
-import { commands, type SyncProgress } from "../../bindings";
+import { commands, type GitError, type SyncProgress } from "../../bindings";
 import {
   describeSyncResult,
   formatSyncException,
 } from "../../extensions/sync/lib/syncMessages";
+import { getErrorMessage } from "../lib/errors";
+
+function commitErrorMessage(error: GitError): string {
+  // The backend only sends the paths for this one.
+  return error.type === "UnresolvedConflicts"
+    ? `Resolve the conflicts in ${error.message} first`
+    : getErrorMessage(error);
+}
 
 interface UseCommitExecutionOptions {
   onCommitSuccess?: (message: string) => void;
@@ -53,8 +62,20 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
   });
 
   const commitMutation = useMutation({
-    mutationFn: ({ message, amend }: { message: string; amend: boolean }) =>
-      commands.createCommit(message, amend),
+    mutationFn: async ({
+      message,
+      amend,
+    }: {
+      message: string;
+      amend: boolean;
+    }) => {
+      // The binding resolves with an error status instead of rejecting.
+      const result = await commands.createCommit(message, amend);
+      if (result.status === "error") {
+        throw new Error(commitErrorMessage(result.error));
+      }
+      return result.data;
+    },
     onSuccess: (_data, { message: commitMessage }) => {
       queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
       queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
@@ -72,49 +93,37 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
       options?.onCommitSuccess?.(commitMessage);
     },
     onError: (error) => {
-      toast.error(`Commit failed: ${String(error)}`);
+      toast.error(`Commit failed: ${error.message}`);
     },
   });
 
-  const commit = async (message: string, amend = false) => {
-    const willResult = await gitHookBus.emitWill("commit", {
-      commitMessage: message,
-    });
-    if (willResult.cancel) {
-      toast.warning(willResult.reason ?? "Commit cancelled by extension");
-      return;
-    }
-    // Errors are surfaced via commitMutation.onError; swallow the rejection
-    // here so callers (fire-and-forget) don't trigger unhandled rejections.
+  // `isPending` only turns true after the hook round-trip and a re-render, so a
+  // double click would otherwise create two commits.
+  const inFlight = useRef(false);
+
+  /** Resolves with whether the commit was created; failures are toasted. */
+  const commit = async (message: string, amend = false): Promise<boolean> => {
+    if (inFlight.current) return false;
+    inFlight.current = true;
     try {
+      const willResult = await gitHookBus.emitWill("commit", {
+        commitMessage: message,
+      });
+      if (willResult.cancel) {
+        toast.warning(willResult.reason ?? "Commit cancelled by extension");
+        return false;
+      }
       await commitMutation.mutateAsync({ message, amend });
+      return true;
     } catch {
-      /* surfaced by onError toast */
+      return false; // surfaced by the onError toast
+    } finally {
+      inFlight.current = false;
     }
   };
 
   const commitAndPush = async (message: string, amend = false) => {
-    const willResult = await gitHookBus.emitWill("commit", {
-      commitMessage: message,
-    });
-    if (willResult.cancel) {
-      toast.warning(willResult.reason ?? "Commit cancelled by extension");
-      return;
-    }
-    // Errors are surfaced via mutation onError handlers; swallow the rejections
-    // so fire-and-forget callers don't trigger unhandled rejections. If the
-    // commit fails, do not attempt to push.
-    try {
-      await commitMutation.mutateAsync({ message, amend });
-    } catch {
-      /* surfaced by onError toast */
-      return;
-    }
-    try {
-      await pushMutation.mutateAsync();
-    } catch {
-      /* surfaced by onError toast */
-    }
+    if (await commit(message, amend)) await push();
   };
 
   const push = async () => {

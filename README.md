@@ -7,7 +7,7 @@
 <!-- Badges: Row 1 — Identity -->
 [![Atypical-Consulting - FlowForge](https://img.shields.io/static/v1?label=Atypical-Consulting&message=FlowForge&color=blue&logo=github)](https://github.com/Atypical-Consulting/FlowForge)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-1.70+-purple?logo=rust)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-1.85+-purple?logo=rust)](https://www.rust-lang.org/)
 [![stars - FlowForge](https://img.shields.io/github/stars/Atypical-Consulting/FlowForge?style=social)](https://github.com/Atypical-Consulting/FlowForge)
 [![forks - FlowForge](https://img.shields.io/github/forks/Atypical-Consulting/FlowForge?style=social)](https://github.com/Atypical-Consulting/FlowForge)
 
@@ -22,8 +22,6 @@
 [![Release](https://github.com/Atypical-Consulting/FlowForge/actions/workflows/release-please.yml/badge.svg)](https://github.com/Atypical-Consulting/FlowForge/actions/workflows/release-please.yml)
 
 ---
-
-![FlowForge Screenshot](docs/screenshot.png)
 
 ## Table of Contents
 
@@ -58,7 +56,7 @@ Most Git GUIs treat Gitflow as an afterthought -- buried in menus or requiring m
 - **Stash Operations** - Save and restore work-in-progress with full stash management.
 - **Tag Support** - Create and manage both lightweight and annotated tags.
 - **Worktree Management** - Work on multiple branches simultaneously with git worktree support.
-- **Beautiful Theme** - Catppuccin Mocha color scheme throughout for a consistent, eye-friendly experience.
+- **Beautiful Theme** - Catppuccin colors throughout, with a light (Latte) and a dark (Mocha) theme.
 
 ## Tech Stack
 
@@ -68,18 +66,17 @@ Most Git GUIs treat Gitflow as an afterthought -- buried in menus or requiring m
 | Frontend | React 19, TypeScript |
 | Styling | Tailwind CSS v4 |
 | Backend | Rust |
-| Git Engine | libgit2 via git2-rs (no shell-out) |
+| Git Engine | libgit2 via git2-rs (the `git` command is used only for stored credentials) |
 | State Management | Zustand + TanStack Query |
-| Visualization | React Flow + dagre |
-| Animations | Framer Motion |
+| Animations | Motion |
 
 ## Getting Started
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) >= 18
-- [Rust](https://www.rust-lang.org/tools/install) >= 1.70
-- [pnpm](https://pnpm.io/) (recommended) or npm
+- [Node.js](https://nodejs.org/) >= 22.12
+- [Rust](https://www.rust-lang.org/tools/install) >= 1.85 (edition 2024)
+- [Git](https://git-scm.com/)
 
 #### Platform-specific dependencies
 
@@ -123,11 +120,11 @@ Download the latest release from the [Releases page](https://github.com/Atypical
 ```bash
 git clone https://github.com/Atypical-Consulting/FlowForge.git
 cd FlowForge
-pnpm install
-pnpm tauri build
+npm install
+npm run tauri build
 ```
 
-The built application will be in `src-tauri/target/release/bundle/`.
+The built application will be in `target/release/bundle/`.
 
 ## Usage
 
@@ -135,30 +132,30 @@ The built application will be in `src-tauri/target/release/bundle/`.
 
 ```bash
 # Start the full Tauri app with hot reload
-pnpm tauri dev
+npm run tauri dev
 
 # Run the frontend only (without Tauri shell)
-pnpm dev
+npm run dev
 ```
 
 ### Gitflow Workflows
 
-1. **Start a Feature** -- Click the "New Feature" button, enter a name, and FlowForge creates `feature/<name>` from `develop`.
-2. **Start a Release** -- Click "New Release", enter a version, and FlowForge creates `release/<version>` from `develop`.
-3. **Start a Hotfix** -- Click "New Hotfix", enter a version, and FlowForge creates `hotfix/<version>` from `main`.
+1. **Start a Feature** -- Click **Feature** in the Gitflow panel, enter a name, and FlowForge creates `feature/<name>` from `develop`.
+2. **Start a Release** -- Click **Release**, enter a version, and FlowForge creates `release/<version>` from `develop`.
+3. **Start a Hotfix** -- Click **Hotfix**, enter a version, and FlowForge creates `hotfix/<version>` from `main`.
 4. **Finish** -- When done, FlowForge merges the branch back into the correct targets and cleans up.
 
 ### Quality Tools
 
 ```bash
 # Run tests
-pnpm test
+npm test
 
 # Type check
-pnpm type-check
+npx tsc --noEmit
 
 # Lint and format
-pnpm check
+npm run check
 ```
 
 ## Architecture
@@ -166,7 +163,7 @@ pnpm check
 ```
 ┌─────────────────────────────────────────────┐
 │              React Frontend                 │
-│   (React 19 + Tailwind + Zustand + R.Flow) │
+│   (React 19 + Tailwind + Zustand + XState) │
 ├─────────────────────────────────────────────┤
 │             Tauri Bridge (IPC)              │
 │          (Commands + Events + FS)           │
@@ -184,18 +181,17 @@ pnpm check
 ```
 FlowForge/
 ├── src/                    # React frontend
-│   ├── components/         # UI components
-│   ├── stores/             # Zustand state stores
-│   ├── hooks/              # Custom React hooks
-│   └── lib/                # Utilities
+│   ├── core/               # App shell, shared components, stores, hooks
+│   ├── extensions/         # Built-in extensions (branches, gitflow, viewers...)
+│   └── framework/          # Extension system, layout, command palette
 ├── src-tauri/              # Rust backend
 │   ├── src/
-│   │   ├── commands/       # Tauri command handlers
-│   │   └── git/            # Git operations (libgit2)
-│   └── Cargo.toml
+│   │   ├── extensions/     # Extension discovery and installation
+│   │   └── git/            # Git operations and their Tauri commands
+│   ├── Cargo.toml
+│   └── tauri.conf.json
 ├── docs/                   # VitePress documentation site
-├── package.json
-└── tauri.conf.json
+└── package.json
 ```
 
 ## Roadmap
@@ -205,14 +201,9 @@ FlowForge/
 - [ ] Team collaboration features (shared branch policies)
 - [ ] Custom branch naming policies
 - [ ] Interactive rebase visualizer
-- [ ] Built-in diff and merge conflict resolver
+- [x] Built-in diff and merge conflict resolver
 
 > Want to contribute? Pick any roadmap item and open a PR!
-
-## Stats
-
-<!-- Get your hash from https://repobeats.axiom.co -->
-![Alt](https://repobeats.axiom.co/api/embed/00000000000000000000000000000000000000000000.svg "Repobeats analytics image")
 
 ## Contributing
 

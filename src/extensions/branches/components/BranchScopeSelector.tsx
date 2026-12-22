@@ -12,16 +12,18 @@ export function BranchScopeSelector({
   activeScopeId,
   onChange,
 }: BranchScopeSelectorProps) {
-  const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    if (e.key === "ArrowRight") {
-      e.preventDefault();
-      const next = (idx + 1) % scopes.length;
-      onChange(scopes[next].id);
-    } else if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      const prev = (idx - 1 + scopes.length) % scopes.length;
-      onChange(scopes[prev].id);
-    }
+  const handleKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    idx: number,
+  ) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = (idx + step + scopes.length) % scopes.length;
+    onChange(scopes[next].id);
+    // Only the active radio is tabbable: the focus has to follow it.
+    const radios = e.currentTarget.parentElement?.children;
+    (radios?.[next] as HTMLElement | undefined)?.focus();
   };
 
   return (

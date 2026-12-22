@@ -1,7 +1,17 @@
-import { useCallback, useState } from "react";
-import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { open } from "@tauri-apps/plugin-dialog";
+import { useSelector } from "@xstate/react";
+import { useCallback, useEffect, useState } from "react";
+import { openBlade } from "@/framework/layout/bladeOpener";
+import {
+  getBladeRegistration,
+  useBladeRegistry,
+} from "@/framework/layout/bladeRegistry";
+import { useNavigationActorRef } from "@/framework/layout/navigation/context";
+import { selectBladeStack } from "@/framework/layout/navigation/selectors";
 import { toast } from "@/framework/stores/toast";
+import { commands } from "../../bindings";
 import { BranchSwitcher } from "../../extensions/branches/components/BranchSwitcher";
+import { CloneForm } from "../../extensions/repository/components/CloneForm";
 import { RepoSwitcher } from "../../extensions/repository/components/RepoSwitcher";
 import { WorkflowNavigation } from "../blades/_shared";
 import { useRecentRepos } from "../hooks/useRecentRepos";
@@ -9,8 +19,6 @@ import {
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useStashStore,
-  useGitOpsStore as useTagStore,
-  useGitOpsStore as useUndoStore,
 } from "../stores/domain/git-ops";
 import { usePreferencesStore as useNavigationStore } from "../stores/domain/preferences";
 import { MenuBar } from "./menu-bar";
@@ -36,46 +44,19 @@ export function Header() {
     openRepository,
     refreshRepoStatus: refreshStatus,
   } = useRepositoryStore();
-  const { loadBranches, checkoutBranch, checkoutRemoteBranch } =
-    useBranchStore();
-  const { loadStashes, saveStash } = useStashStore();
-  const { loadTags } = useTagStore();
-  const { loadUndoInfo } = useUndoStore();
+  const { checkoutBranch, checkoutRemoteBranch } = useBranchStore();
+  const { saveStash } = useStashStore();
   const { addRecentRepo } = useRecentRepos();
   const navigationStore = useNavigationStore();
   const [stashConfirmTarget, setStashConfirmTarget] =
     useState<StashConfirmTarget | null>(null);
 
-  // Repo switching: open new repo atomically, restore last branch, show toast
+  // Repo switching: open new repo atomically, show toast
   const handleRepoSwitch = useCallback(
     async (path: string) => {
       try {
-        if (status) {
-          await navigationStore.setNavLastActiveBranch(
-            status.repoPath,
-            status.branchName,
-          );
-        }
-
         await openRepository(path);
-        getNavigationActor().send({ type: "RESET_STACK" });
         await addRecentRepo(path);
-
-        const lastBranch = navigationStore.getNavLastActiveBranch(path);
-        if (lastBranch) {
-          try {
-            await checkoutBranch(lastBranch);
-          } catch {
-            // Branch may have been deleted -- stay on current
-          }
-        }
-
-        await Promise.all([
-          loadBranches(),
-          loadStashes(),
-          loadTags(),
-          loadUndoInfo(),
-        ]);
 
         const repoName = path.split(/[/\\]/).filter(Boolean).pop() || path;
         toast.success(`Switched to ${repoName}`);
@@ -85,18 +66,53 @@ export function Header() {
         );
       }
     },
-    [
-      status,
-      navigationStore,
-      openRepository,
-      addRecentRepo,
-      checkoutBranch,
-      loadBranches,
-      loadStashes,
-      loadTags,
-      loadUndoInfo,
-    ],
+    [openRepository, addRecentRepo],
   );
+
+  // The welcome page answers "Open" and "Clone" itself while it is on screen;
+  // everywhere else nothing would.
+  const repoPath = status?.repoPath;
+  const hasWelcomePage = useBladeRegistry((s) => s.items.has("welcome-screen"));
+  const isRootBlade = useSelector(
+    useNavigationActorRef(),
+    (state) => selectBladeStack(state).length === 1,
+  );
+  const isWelcomeVisible = !repoPath && hasWelcomePage && isRootBlade;
+  const [showClone, setShowClone] = useState(false);
+
+  useEffect(() => {
+    if (isWelcomeVisible) return;
+    const onOpen = async () => {
+      const path = await open({
+        directory: true,
+        multiple: false,
+        title: "Open Git Repository",
+      });
+      if (typeof path !== "string") return;
+      const isRepo = await commands.isGitRepository(path);
+      if (isRepo.status === "ok" && !isRepo.data) {
+        if (getBladeRegistration("init-repo")) {
+          openBlade("init-repo", { directoryPath: path });
+        } else {
+          toast.error(`${path} is not a Git repository`);
+        }
+        return;
+      }
+      await handleRepoSwitch(path);
+    };
+    const onClone = () => setShowClone(true);
+    document.addEventListener("open-repository-dialog", onOpen);
+    document.addEventListener("clone-repository-dialog", onClone);
+    return () => {
+      document.removeEventListener("open-repository-dialog", onOpen);
+      document.removeEventListener("clone-repository-dialog", onClone);
+    };
+  }, [isWelcomeVisible, handleRepoSwitch]);
+
+  // The clone form opens what it cloned.
+  useEffect(() => {
+    if (repoPath) setShowClone(false);
+  }, [repoPath]);
 
   // Perform the actual branch switch (local or remote)
   const performBranchSwitch = useCallback(
@@ -174,16 +190,21 @@ export function Header() {
 
   return (
     <>
-      <header className="flex items-center justify-between h-14 px-4 border-b border-ctp-surface0 bg-ctp-mantle/80 backdrop-blur-md select-none sticky top-0 z-50">
-        <div className="flex items-center gap-2">
-          <h1 className="text-lg font-semibold text-ctp-text">FlowForge</h1>
-          <div className="w-px h-6 bg-ctp-surface1" />
+      <header className="flex flex-wrap items-center justify-between min-h-14 px-4 border-b border-ctp-surface0 bg-ctp-mantle/80 backdrop-blur-md select-none sticky top-0 z-50">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
+          <h1 className="text-lg font-semibold text-ctp-text max-lg:sr-only">
+            FlowForge
+          </h1>
+          <div className="w-px h-6 bg-ctp-surface1 max-lg:hidden" />
           <MenuBar />
           {status && (
             <>
               <div className="w-px h-6 bg-ctp-surface1" />
               <RepoSwitcher onSelectRepo={handleRepoSwitch} />
-              <BranchSwitcher onSelectBranch={handleBranchSwitch} />
+              {/* A long branch name must not push the toolbar away */}
+              <div className="max-w-64 [&_button]:max-w-full">
+                <BranchSwitcher onSelectBranch={handleBranchSwitch} />
+              </div>
             </>
           )}
           {status && <WorkflowNavigation className="ml-4" />}
@@ -191,6 +212,13 @@ export function Header() {
 
         <Toolbar />
       </header>
+
+      <Dialog open={showClone} onOpenChange={setShowClone}>
+        <DialogContent>
+          <DialogTitle className="sr-only">Clone Repository</DialogTitle>
+          <CloneForm onCancel={() => setShowClone(false)} />
+        </DialogContent>
+      </Dialog>
 
       {/* Stash-and-switch confirmation dialog */}
       <Dialog

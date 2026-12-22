@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { Channel } from "@tauri-apps/api/core";
+import { homeDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, GitFork, Loader2, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -10,22 +11,18 @@ import {
   commands,
 } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
-import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
-import {
-  useGitOpsStore as useCloneStore,
-  useGitOpsStore as useRepositoryStore,
-} from "../../../core/stores/domain/git-ops";
+import { getErrorMessage } from "../../../core/lib/errors";
+import { useGitOpsStore as useCloneStore } from "../../../core/stores/domain/git-ops";
+import { switchRepository } from "../lib/switchRepository";
 import { CloneProgress } from "./CloneProgress";
 
-/** Extract repository name from a Git URL */
-function extractRepoName(url: string): string | null {
-  if (!url.trim()) return null;
+/** Addresses Git can clone from: a URL, user@host:path, or a local path */
+const REPO_ADDRESS =
+  /^((https?|ssh|git|file):\/\/|[^\s/:@]+@[^\s/:]+:|\/|[a-z]:[/\\]).+/i;
 
-  // Handle various URL formats:
-  // https://github.com/user/repo.git
-  // git@github.com:user/repo.git
-  // https://github.com/user/repo
-  const match = url.match(/[/:]([^/:]+?)(?:\.git)?$/);
+/** Name of the folder to clone into: the last segment, without ".git" */
+function extractRepoName(url: string): string | null {
+  const match = url.match(/[/\\:]([^/\\:]+?)(?:\.git)?$/);
   return match ? match[1] : null;
 }
 
@@ -34,13 +31,15 @@ function isWindows(): boolean {
   return navigator.platform.toLowerCase().includes("win");
 }
 
-/** Get default clone destination path based on platform and repo name */
-function getDefaultDestination(repoName: string): string {
-  if (isWindows()) {
-    return `C:\\repo\\${repoName}`;
-  }
-  // macOS and Linux use ~/repo
-  return `~/repo/${repoName}`;
+/** Folder that new clones go into by default (nothing expands a "~" for us) */
+async function getDefaultParent(): Promise<string> {
+  return isWindows() ? "C:\\repo" : `${await homeDir()}/repo`;
+}
+
+/** Append a folder name to a path, with the separator the path uses */
+function joinPath(parent: string, name: string): string {
+  const separator = parent.includes("\\") ? "\\" : "/";
+  return `${parent.replace(/[/\\]$/, "")}${separator}${name}`;
 }
 
 interface CloneFormProps {
@@ -48,9 +47,11 @@ interface CloneFormProps {
 }
 
 export function CloneForm({ onCancel }: CloneFormProps) {
-  const [url, setUrl] = useState("");
-  const [destination, setDestination] = useState("");
-  const [userOverrodeDestination, setUserOverrodeDestination] = useState(false);
+  const [urlInput, setUrl] = useState("");
+  // Pasted addresses often come with spaces or a trailing slash
+  const url = urlInput.trim().replace(/[/\\]+$/, "");
+  const [defaultParent, setDefaultParent] = useState("");
+  const [pickedParent, setPickedParent] = useState<string | null>(null);
   const {
     cloneIsCloning: isCloning,
     cloneProgress: progress,
@@ -60,20 +61,17 @@ export function CloneForm({ onCancel }: CloneFormProps) {
     setCloneError: setError,
     resetClone: reset,
   } = useCloneStore();
-  const { openRepository } = useRepositoryStore();
-  const { addRecentRepo } = useRecentRepos();
 
-  // Auto-set destination based on URL (unless user manually chose a folder)
   useEffect(() => {
-    if (userOverrodeDestination) return;
+    getDefaultParent()
+      .then(setDefaultParent)
+      .catch((e) => console.error("Failed to find the home folder:", e));
+  }, []);
 
-    const repoName = extractRepoName(url);
-    if (repoName) {
-      setDestination(getDefaultDestination(repoName));
-    } else {
-      setDestination("");
-    }
-  }, [url, userOverrodeDestination]);
+  // The clone gets its own folder inside the chosen (or default) one
+  const repoName = extractRepoName(url);
+  const parent = pickedParent ?? (repoName ? defaultParent : "");
+  const destination = parent && repoName ? joinPath(parent, repoName) : parent;
 
   const cloneMutation = useMutation({
     mutationFn: async () => {
@@ -86,11 +84,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
 
       const result = await commands.cloneRepository(url, destination, channel);
       if (result.status === "error") {
-        throw new Error(
-          typeof result.error === "object" && "message" in result.error
-            ? String(result.error.message)
-            : "Clone failed",
-        );
+        throw new Error(getErrorMessage(result.error));
       }
       return result.data;
     },
@@ -100,15 +94,14 @@ export function CloneForm({ onCancel }: CloneFormProps) {
 
       // Auto-open the cloned repository
       try {
-        await openRepository(clonedPath);
-        await addRecentRepo(clonedPath);
+        await switchRepository(clonedPath);
       } catch (e) {
         console.error("Failed to open cloned repository:", e);
       }
     },
     onError: (error) => {
-      setError(String(error));
-      toast.error(`Clone failed: ${String(error)}`);
+      setError(error.message);
+      toast.error(`Clone failed: ${error.message}`);
     },
   });
 
@@ -121,8 +114,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
       });
 
       if (selected && typeof selected === "string") {
-        setDestination(selected);
-        setUserOverrodeDestination(true);
+        setPickedParent(selected);
       }
     } catch (e) {
       console.error("Failed to open folder picker:", e);
@@ -138,12 +130,8 @@ export function CloneForm({ onCancel }: CloneFormProps) {
     onCancel?.();
   };
 
-  const isValidUrl =
-    url.trim().length > 0 &&
-    (url.startsWith("http://") ||
-      url.startsWith("https://") ||
-      url.startsWith("git@"));
-  const canClone = isValidUrl && destination.trim().length > 0 && !isCloning;
+  const isValidUrl = REPO_ADDRESS.test(url);
+  const canClone = isValidUrl && !!repoName && !!parent && !isCloning;
 
   // Show progress view only while actively cloning (not after finished)
   if (isCloning) {
@@ -165,6 +153,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
           <button
             type="button"
             onClick={handleCancel}
+            aria-label="Close"
             className="p-1 hover:bg-ctp-surface0 rounded"
           >
             <X className="w-4 h-4 text-ctp-overlay1" />
@@ -180,7 +169,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
         <input
           id="clone-url"
           type="text"
-          value={url}
+          value={urlInput}
           onChange={(e) => setUrl(e.target.value)}
           placeholder="https://github.com/user/repo.git"
           className={cn(
@@ -208,7 +197,11 @@ export function CloneForm({ onCancel }: CloneFormProps) {
               "rounded focus:outline-none text-ctp-text placeholder:text-ctp-overlay0",
             )}
           />
-          <Button variant="outline" onClick={handleBrowse}>
+          <Button
+            variant="outline"
+            onClick={handleBrowse}
+            aria-label="Choose folder"
+          >
             <FolderOpen className="w-4 h-4" />
           </Button>
         </div>
@@ -231,7 +224,8 @@ export function CloneForm({ onCancel }: CloneFormProps) {
 
       {!isValidUrl && url.length > 0 && (
         <p className="text-xs text-ctp-yellow">
-          URL should start with https://, http://, or git@
+          Enter a URL (https://, ssh://), an SSH address (git@host:path) or a
+          local path
         </p>
       )}
     </div>

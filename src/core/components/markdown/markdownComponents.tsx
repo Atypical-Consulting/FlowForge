@@ -110,7 +110,8 @@ export function createMarkdownComponents(currentFilePath: string): Components {
       return (
         <div className="relative group my-3">
           <pre
-            className="bg-ctp-crust rounded-md p-4 overflow-x-auto text-sm"
+            // A fence without a language gets no hljs class: undo the inline style
+            className="bg-ctp-crust text-ctp-text rounded-md p-4 overflow-x-auto text-sm [&>code:not(.hljs)]:bg-transparent [&>code:not(.hljs)]:p-0 [&>code:not(.hljs)]:text-inherit [&>code:not(.hljs)]:text-sm"
             {...props}
           >
             {children}
@@ -215,6 +216,8 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     // Images — custom handler
     img: ({ src, alt, ...props }) => (
       <MarkdownImage
+        // Loading, error and opt-in state belong to one source
+        key={`${currentFilePath}:${src}`}
         src={src}
         alt={alt}
         currentFilePath={currentFilePath}

@@ -1,6 +1,6 @@
 # 3D Model Viewer
 
-Renders 3D model files (.obj, .stl, .gltf) using Three.js with orbit controls, ambient and directional lighting, and a grid helper. Registers as a content viewer blade that opens when 3D files are selected in the file tree.
+Renders 3D model files (.glb, .gltf) using Three.js with orbit controls and ambient and directional lighting. Registers as a content viewer blade that opens when 3D files are selected in the file tree.
 
 ## File Structure
 

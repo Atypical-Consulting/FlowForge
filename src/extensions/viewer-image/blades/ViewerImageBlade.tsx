@@ -76,6 +76,7 @@ export function ViewerImageBlade({ filePath, oid }: ViewerImageBladeProps) {
         <img
           src={src}
           alt={filePath.split("/").pop() || "Image"}
+          onError={() => setError("This file is not a valid image")}
           className="max-w-full max-h-full object-contain rounded shadow-lg"
         />
       </div>

@@ -17,12 +17,29 @@ import { TypeSelector } from "../../components/TypeSelector";
 import { ValidationErrors } from "../../components/ValidationErrors";
 import { useAmendPrefill } from "../../hooks/useAmendPrefill";
 import { useConventionalCommit } from "../../hooks/useConventionalCommit";
+import type { ConventionalMessageParts } from "../../lib/conventional-utils";
 import type { CommitTemplate } from "../../store";
 import { useConventionalStore } from "../../store";
 import { useBladeFormGuard } from "./hooks/useBladeFormGuard";
 
 const MAX_DESCRIPTION_LENGTH = 72;
 const BLADE_ID = "conventional-commit-blade";
+
+const pickFields = ({
+  commitType,
+  scope,
+  description,
+  body,
+  isBreaking,
+  breakingDescription,
+}: ConventionalMessageParts): ConventionalMessageParts => ({
+  commitType,
+  scope,
+  description,
+  body,
+  isBreaking,
+  breakingDescription,
+});
 
 interface ConventionalCommitBladeProps {
   amend?: boolean;
@@ -127,15 +144,36 @@ export function ConventionalCommitBlade({
 
   const isFormEmpty = !commitType && !description;
 
+  const replacedDraft = useRef<{
+    draft: ConventionalMessageParts;
+    prefilled: ConventionalMessageParts;
+  } | null>(null);
+
   const handleApplyTemplate = (template: CommitTemplate) => {
     store.getState().applyTemplate(template);
   };
 
-  const handleAmendToggle = (checked: boolean) => {
+  const handleAmendToggle = async (checked: boolean) => {
     store.getState().setIsAmend(checked);
     if (checked) {
-      prefillConventional(store.getState());
+      const draft = pickFields(store.getState());
+      await prefillConventional(store.getState());
+      replacedDraft.current = {
+        draft,
+        prefilled: pickFields(store.getState()),
+      };
+      return;
     }
+    // Give back the draft the last commit replaced, but never drop edits.
+    const replaced = replacedDraft.current;
+    const current = pickFields(store.getState());
+    if (
+      replaced &&
+      JSON.stringify(current) === JSON.stringify(replaced.prefilled)
+    ) {
+      store.setState(replaced.draft);
+    }
+    replacedDraft.current = null;
   };
 
   const handleCommit = async () => {

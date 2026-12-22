@@ -64,6 +64,11 @@ pub async fn discover_extensions(extensions_dir: String) -> Result<Vec<Extension
             }
         };
 
+        // Only the app itself can vouch for an extension being built in.
+        if manifest.trust_level == "built-in" {
+            manifest.trust_level = "sandboxed".to_string();
+        }
+
         // Set base_path so the frontend knows where the extension lives on disk.
         manifest.base_path = Some(
             entry_path
@@ -75,4 +80,25 @@ pub async fn discover_extensions(extensions_dir: String) -> Result<Vec<Extension
     }
 
     Ok(manifests)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_installed_extension_cannot_claim_to_be_built_in() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("demo")).unwrap();
+        std::fs::write(
+            dir.path().join("demo/flowforge.extension.json"),
+            r#"{"id":"demo","name":"Demo","version":"1.0.0","apiVersion":"1",
+                "main":"index.js","trustLevel":"built-in"}"#,
+        )
+        .unwrap();
+        let found = discover_extensions(dir.path().to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        assert_eq!(found[0].trust_level, "sandboxed");
+    }
 }

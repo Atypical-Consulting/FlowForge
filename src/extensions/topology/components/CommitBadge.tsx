@@ -34,7 +34,8 @@ export const CommitBadge = memo(
     const iconColor = theme ? theme.color : "text-ctp-overlay1";
 
     return (
-      <div
+      <button
+        type="button"
         onClick={onClick}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -47,7 +48,8 @@ export const CommitBadge = memo(
         }}
         className={cn(
           "px-2 py-1 rounded-md border cursor-pointer transition-all",
-          "h-full flex items-center gap-1.5 text-xs",
+          "w-full h-full flex items-center gap-1.5 text-xs text-left",
+          "focus-visible:outline-2 focus-visible:outline-ctp-blue",
           badgeStyle,
           isSelected &&
             `ring-2 ${ringColor} ring-offset-1 ring-offset-ctp-base shadow-lg`,
@@ -57,10 +59,10 @@ export const CommitBadge = memo(
         <span className="text-ctp-text truncate flex-1 leading-tight">
           {node.message}
         </span>
-        <span className="text-[10px] font-mono text-ctp-overlay0 shrink-0">
+        <span className="text-[10px] font-mono text-ctp-subtext0 shrink-0">
           {node.shortOid}
         </span>
-      </div>
+      </button>
     );
   },
 );

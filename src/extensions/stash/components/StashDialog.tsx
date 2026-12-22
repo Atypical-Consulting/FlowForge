@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/core/components/ui/button";
 import {
   Dialog,
@@ -19,9 +19,15 @@ export function StashDialog({ onClose }: StashDialogProps) {
     saveStash,
     stashIsLoading: isLoading,
     stashError: error,
+    clearStashError,
   } = useStashStore();
   const [message, setMessage] = useState("");
   const [includeUntracked, setIncludeUntracked] = useState(false);
+
+  // Do not show an error left by an earlier apply, pop or drop.
+  useEffect(() => {
+    clearStashError();
+  }, [clearStashError]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,7 +69,11 @@ export function StashDialog({ onClose }: StashDialogProps) {
             <span>Include untracked files</span>
           </label>
 
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="text-ctp-red text-sm">
+              {error}
+            </p>
+          )}
 
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>

@@ -36,7 +36,7 @@ export function ViewerPlaintextBlade({ filePath }: ViewerPlaintextBladeProps) {
   }
 
   return (
-    <pre className="flex-1 overflow-auto p-4 bg-ctp-base text-ctp-text text-sm font-mono whitespace-pre-wrap break-words leading-relaxed">
+    <pre className="h-full overflow-auto p-4 bg-ctp-base text-ctp-text text-sm font-mono whitespace-pre-wrap break-words leading-relaxed">
       {data.content}
     </pre>
   );

@@ -132,17 +132,11 @@ pub async fn create_commit(
     amend: bool,
     state: State<'_, RepositoryState>,
 ) -> Result<CommitInfo, GitError> {
-    let repo_path = state
-        .get_path()
+    state
+        .with_index(move |repo| {
+            create_commit_in_repo(repo, &message, amend)
+        })
         .await
-        .ok_or_else(|| GitError::NotFound("No repository open".to_string()))?;
-
-    tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        create_commit_in_repo(&repo, &message, amend)
-    })
-    .await
-    .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
 /// Which in-progress operation (if any) the next commit will complete.
@@ -221,6 +215,16 @@ fn finish_sequencer_step(repo: &git2::Repository, head_file: &str) -> Result<(),
     Ok(())
 }
 
+/// Files announced with `git add -N` whose content is not staged yet.
+pub(crate) fn intent_to_add_paths(index: &git2::Index) -> Vec<std::path::PathBuf> {
+    let flag = git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits();
+    index
+        .iter()
+        .filter(|entry| entry.flags_extended & flag != 0)
+        .map(|entry| String::from_utf8_lossy(&entry.path).to_string().into())
+        .collect()
+}
+
 /// Paths that still have conflict entries in the index.
 pub(crate) fn conflicted_paths(index: &git2::Index) -> Result<Vec<String>, GitError> {
     let mut paths = Vec::new();
@@ -246,6 +250,12 @@ pub(crate) fn create_commit_in_repo(
     if amend && matches!(pending, PendingOperation::Merge(_)) {
         return Err(GitError::AmendDuringMerge);
     }
+    if amend && pending != PendingOperation::None {
+        // Would fold the picked changes into the previous commit; git refuses.
+        return Err(GitError::OperationFailed(
+            "Cannot amend while a cherry-pick or revert is in progress; commit it first".to_string(),
+        ));
+    }
 
     // Get signature from git config
     let sig = repo.signature().map_err(|e| {
@@ -263,6 +273,11 @@ pub(crate) fn create_commit_in_repo(
             conflicted_paths(&index)?.join(", "),
         ));
     }
+    // `git add -N` only announces a file; its (empty) entry is never committed.
+    // The index file itself is left alone.
+    for path in intent_to_add_paths(&index) {
+        index.remove_path(&path)?;
+    }
     let tree_oid = index.write_tree()?;
     let tree = repo.find_tree(tree_oid)?;
 
@@ -276,11 +291,11 @@ pub(crate) fn create_commit_in_repo(
         match repo.head() {
             Ok(head) => {
                 let head_commit = head.peel_to_commit()?;
-                if head_commit.parent_count() > 0 {
+                if head_commit.parent_count() == 1 {
                     let parent = head_commit.parent(0)?;
                     tree_oid != parent.tree_id()
                 } else {
-                    // First commit being amended - always allow
+                    // First commit or merge commit being amended - always allow
                     true
                 }
             }
@@ -306,12 +321,9 @@ pub(crate) fn create_commit_in_repo(
     }
 
     let oid = if amend {
-        // Amend: reuse parent's parents
+        // Like git, amending changes the committer but keeps the author.
         let head = repo.head()?.peel_to_commit()?;
-        let parents: Vec<git2::Commit> = head.parents().collect();
-        let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
-
-        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parent_refs)?
+        head.amend(Some("HEAD"), None, Some(&sig), None, Some(message), Some(&tree))?
     } else {
         // Normal commit: HEAD is the first parent (if it exists), followed by
         // every MERGE_HEAD when completing a merge.
@@ -324,7 +336,15 @@ pub(crate) fn create_commit_in_repo(
                     }
                 }
                 let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
-                repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parent_refs)?
+                // A picked commit still belongs to whoever wrote it.
+                let picked = match pending {
+                    PendingOperation::CherryPick => {
+                        Some(repo.revparse_single("CHERRY_PICK_HEAD")?.peel_to_commit()?)
+                    }
+                    _ => None,
+                };
+                let author = picked.as_ref().map_or_else(|| sig.clone(), |c| c.author().to_owned());
+                repo.commit(Some("HEAD"), &author, &sig, message, &tree, &parent_refs)?
             }
             Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
                 // First commit - no parent
@@ -664,5 +684,98 @@ mod tests {
 
         std::fs::write(dir.join("todo"), "pick bbbbbbb two").unwrap();
         assert!(sequencer_finished(&repo));
+    }
+
+    #[test]
+    fn amend_replaces_the_last_commit_and_keeps_its_author() {
+        let (_dir, repo) = init_repo();
+        let parent = head_oid(&repo);
+        write_file(&repo, "a.txt", "one\n");
+        stage_file(&repo, "a.txt");
+        let bob = git2::Signature::new("Bob", "bob@x.y", &git2::Time::new(1_000_000, 60)).unwrap();
+        let tree = repo.index().unwrap().write_tree().unwrap();
+        let parent_commit = repo.find_commit(parent).unwrap();
+        let me = repo.signature().unwrap();
+        repo.commit(Some("HEAD"), &bob, &me, "old", &repo.find_tree(tree).unwrap(), &[&parent_commit])
+            .unwrap();
+        write_file(&repo, "b.txt", "two\n");
+        stage_file(&repo, "b.txt");
+
+        let info = create_commit_in_repo(&repo, "new", true).unwrap();
+
+        let commit = find_commit(&repo, &info);
+        assert_eq!(head_oid(&repo), commit.id());
+        assert_eq!(commit.parent_ids().collect::<Vec<_>>(), vec![parent]);
+        assert_eq!(commit.message().unwrap(), "new");
+        assert_eq!(commit.tree().unwrap().len(), 2);
+        assert_eq!(commit.author().name().unwrap(), "Bob");
+        assert_eq!(commit.author().when().seconds(), 1_000_000);
+        assert_eq!(commit.committer().name().unwrap(), "Test");
+    }
+
+    #[test]
+    fn amend_keeps_the_parents_of_a_merge_commit() {
+        let (_dir, repo) = init_repo();
+        start_conflicting_merge(&repo);
+        write_file(&repo, "shared.txt", "main\n");
+        stage_file(&repo, "shared.txt");
+        create_commit_in_repo(&repo, "merge", false).unwrap();
+
+        // Same tree as its first parent: still allowed for a merge.
+        let info = create_commit_in_repo(&repo, "better message", true).unwrap();
+        assert_eq!(find_commit(&repo, &info).parent_count(), 2);
+    }
+
+    #[test]
+    fn amend_during_cherry_pick_is_refused() {
+        let (_dir, repo) = init_repo();
+        let (first, _) = two_topic_commits(&repo);
+        let head_before = head_oid(&repo);
+        repo.cherrypick(&repo.find_commit(first).unwrap(), None).unwrap();
+
+        create_commit_in_repo(&repo, "oops", true).unwrap_err();
+        assert_eq!(head_oid(&repo), head_before);
+        assert_eq!(repo.state(), git2::RepositoryState::CherryPick);
+    }
+
+    #[test]
+    fn commit_during_cherry_pick_keeps_the_original_author() {
+        let (_dir, repo) = init_repo();
+        let (first, _) = two_topic_commits(&repo);
+        let bob = git2::Signature::new("Bob", "bob@x.y", &git2::Time::new(1_000_000, 60)).unwrap();
+        let theirs = repo
+            .find_commit(first)
+            .unwrap()
+            .amend(None, Some(&bob), None, None, None, None)
+            .unwrap();
+        repo.cherrypick(&repo.find_commit(theirs).unwrap(), None).unwrap();
+
+        let info = create_commit_in_repo(&repo, "first pick", false).unwrap();
+        let commit = find_commit(&repo, &info);
+        assert_eq!(commit.author().name().unwrap(), "Bob");
+        assert_eq!(commit.author().when().seconds(), 1_000_000);
+        assert_eq!(commit.committer().name().unwrap(), "Test");
+    }
+
+    #[test]
+    fn a_file_announced_with_intent_to_add_is_not_committed() {
+        let (_dir, repo) = init_repo();
+        write_file(&repo, "announced.txt", "later\n");
+        write_file(&repo, "staged.txt", "now\n");
+        stage_file(&repo, "staged.txt");
+        if real_git(&repo, &["add", "-N", "announced.txt"]).is_none() {
+            eprintln!("git not installed, skipping");
+            return;
+        }
+        let repo = git2::Repository::open(repo.path()).unwrap();
+
+        let status = crate::git::staging::staging_status(&repo).unwrap();
+        assert_eq!(status.staged.len(), 1, "{:?}", status.staged);
+        assert_eq!(status.unstaged.len(), 1);
+
+        let info = create_commit_in_repo(&repo, "one", false).unwrap();
+        let tree = find_commit(&repo, &info).tree().unwrap();
+        assert!(tree.get_name("staged.txt").is_some());
+        assert!(tree.get_name("announced.txt").is_none());
     }
 }

@@ -57,6 +57,10 @@ pub enum GitflowError {
     #[error("Branch already exists: {0}")]
     BranchExists(String),
 
+    /// The tag a finish would create already exists
+    #[error("Tag already exists: {0}")]
+    TagExists(String),
+
     /// Repository is not configured for Gitflow (missing main or develop)
     #[error("Not a Gitflow repository: missing main or develop branch")]
     NotGitflowRepo,

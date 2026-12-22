@@ -5,6 +5,7 @@ import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import { FileTreeBlade } from "../../../core/blades/_shared/FileTreeBlade";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
+import { getErrorMessage } from "../../../core/lib/errors";
 
 interface CommitDetailsBladeProps {
   oid: string;
@@ -33,9 +34,13 @@ export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
   }
 
   if (error || !result || result.status === "error") {
+    const reason =
+      result?.status === "error"
+        ? getErrorMessage(result.error)
+        : error?.message;
     return (
       <div className="flex items-center justify-center h-full text-ctp-red text-sm">
-        Failed to load commit details
+        Failed to load commit details{reason && `: ${reason}`}
       </div>
     );
   }

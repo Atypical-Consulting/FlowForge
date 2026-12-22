@@ -1,5 +1,6 @@
 import { Archive } from "lucide-react";
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { EmptyState } from "@/core/components/ui/EmptyState";
 import { useGitOpsStore as useStashStore } from "@/core/stores/domain/git-ops";
 import { confirm } from "@/framework/stores/confirm";
@@ -30,7 +31,7 @@ export function StashList({
     loadStashes();
   }, [loadStashes]);
 
-  const handleDrop = async (index: number) => {
+  const handleDrop = async (oid: string) => {
     const confirmed = await confirm({
       title: "Drop stash",
       description: "Drop this stash? This cannot be undone.",
@@ -38,7 +39,7 @@ export function StashList({
       danger: true,
     });
     if (confirmed) {
-      await dropStash(index);
+      await dropStash(oid);
     }
   };
 
@@ -65,16 +66,21 @@ export function StashList({
             <StashItem
               key={stash.oid}
               stash={stash}
-              onApply={() => applyStash(stash.index)}
-              onPop={() => popStash(stash.index)}
-              onDrop={() => handleDrop(stash.index)}
+              onApply={() => applyStash(stash.oid)}
+              onPop={() => popStash(stash.oid)}
+              onDrop={() => handleDrop(stash.oid)}
               disabled={isLoading}
             />
           ))
         )}
       </div>
 
-      {showSaveDialog && <StashDialog onClose={onCloseSaveDialog} />}
+      {/* Portalled: a closed sidebar section hides everything inside it. */}
+      {showSaveDialog &&
+        createPortal(
+          <StashDialog onClose={onCloseSaveDialog} />,
+          document.body,
+        )}
     </div>
   );
 }

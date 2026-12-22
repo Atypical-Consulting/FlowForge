@@ -5,7 +5,7 @@ import {
 } from "../stores/domain/git-ops";
 
 export function useCommitGraph() {
-  const repoStatus = useRepositoryStore((s) => s.repoStatus);
+  const repoPath = useRepositoryStore((s) => s.repoStatus?.repoPath);
   const {
     nodes,
     edges,
@@ -19,13 +19,14 @@ export function useCommitGraph() {
     resetTopology: reset,
   } = useTopologyStore();
 
-  // Load graph when repo is open
+  // Load the graph once per repository. The status object itself is replaced on
+  // every refresh, which must not blank the graph or drop the selection.
   useEffect(() => {
-    if (repoStatus) {
+    if (repoPath) {
       loadGraph();
     }
     return () => reset();
-  }, [repoStatus, loadGraph, reset]);
+  }, [repoPath, loadGraph, reset]);
 
   const handleLoadMore = () => {
     if (hasMore && !isLoading) {

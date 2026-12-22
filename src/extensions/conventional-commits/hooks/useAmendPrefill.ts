@@ -97,12 +97,12 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
           store.setIsBreaking(parsed.isBreaking);
           store.setBreakingDescription(parsed.breakingDescription);
         } else {
-          // Non-CC commit: put entire subject as description
-          const subject = fetchedMessage.fullMessage.split("\n")[0] || "";
+          // Non-CC commit: subject as description, the rest as body
+          const [subject, ...rest] = fetchedMessage.fullMessage.split("\n");
           store.setCommitType("");
           store.setScope("");
           store.setDescription(subject);
-          store.setBody("");
+          store.setBody(rest.join("\n").trim());
           store.setIsBreaking(false);
           store.setBreakingDescription("");
         }

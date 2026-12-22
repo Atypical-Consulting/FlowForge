@@ -95,7 +95,9 @@ export function SettingsBlade() {
         return;
       }
 
-      setCategory(settingsTabs[nextIndex].id);
+      const { id } = settingsTabs[nextIndex];
+      setCategory(id);
+      document.getElementById(`settings-tab-${id}`)?.focus();
     },
     [activeCategory, setCategory],
   );

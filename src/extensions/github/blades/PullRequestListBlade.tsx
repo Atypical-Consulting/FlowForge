@@ -7,7 +7,7 @@
  * open/closed/all views with stale-while-revalidate caching.
  */
 
-import { GitPullRequest, Loader2 } from "lucide-react";
+import { GitPullRequest } from "lucide-react";
 import { useState } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { BladeContentEmpty } from "../../../core/blades/_shared/BladeContentEmpty";
@@ -15,6 +15,7 @@ import { BladeContentError } from "../../../core/blades/_shared/BladeContentErro
 import { BladeContentLoading } from "../../../core/blades/_shared/BladeContentLoading";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { LabelPill } from "../components/LabelPill";
+import { ListFooter } from "../components/ListFooter";
 import { StatusBadge } from "../components/StatusBadge";
 import { TimeAgo } from "../components/TimeAgo";
 import { useGitHubStore } from "../githubStore";
@@ -50,6 +51,7 @@ export function PullRequestListBlade() {
       {detectedRemotes.length > 1 && (
         <div className="px-3 pt-2">
           <select
+            aria-label="Repository"
             value={selectedRemoteIndex}
             onChange={(e) =>
               useGitHubStore
@@ -59,7 +61,7 @@ export function PullRequestListBlade() {
             className="w-full text-xs bg-ctp-surface0 text-ctp-text border border-ctp-surface1 rounded px-2 py-1"
           >
             {detectedRemotes.map((r, i) => (
-              <option key={r.url} value={i}>
+              <option key={r.remoteName} value={i}>
                 {r.owner}/{r.repo}
               </option>
             ))}
@@ -130,7 +132,7 @@ function PullRequestList({
 
   if (query.isLoading) return <BladeContentLoading />;
 
-  if (query.error) {
+  if (query.error && prs.length === 0) {
     return (
       <BladeContentError
         message="Failed to load pull requests"
@@ -155,7 +157,11 @@ function PullRequestList({
     <Virtuoso
       data={prs}
       endReached={() => {
-        if (query.hasNextPage && !query.isFetchingNextPage) {
+        if (
+          query.hasNextPage &&
+          !query.isFetchingNextPage &&
+          !query.isFetchNextPageError
+        ) {
           query.fetchNextPage();
         }
       }}
@@ -192,12 +198,7 @@ function PullRequestList({
         </button>
       )}
       components={{
-        Footer: () =>
-          query.isFetchingNextPage ? (
-            <div className="flex justify-center py-3">
-              <Loader2 className="w-4 h-4 animate-spin text-ctp-overlay1" />
-            </div>
-          ) : null,
+        Footer: () => <ListFooter query={query} />,
       }}
     />
   );

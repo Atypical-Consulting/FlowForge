@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use tauri::State;
 
 use crate::git::error::GitError;
+use crate::git::history::decode;
 use crate::git::repository::RepositoryState;
 
 /// Branch type classification for Gitflow-based coloring.
@@ -205,8 +206,8 @@ async fn get_commit_graph_impl(
                     nodes.push(GraphNode {
                         oid: oid.to_string(),
                         short_oid: oid.to_string()[..7].to_string(),
-                        message: commit.summary().ok().flatten().unwrap_or("").to_string(),
-                        author: author.name().unwrap_or("Unknown").to_string(),
+                        message: decode(commit.summary_bytes().unwrap_or_default()),
+                        author: decode(author.name_bytes()),
                         timestamp_ms: (commit.time().seconds() as f64) * 1000.0,
                         parents: parent_oids,
                         branch_type: BranchType::Other, // Will be set by ideological assignment
@@ -251,6 +252,11 @@ async fn get_commit_graph_impl(
         }
 
         let mut stamped: HashSet<String> = HashSet::new();
+        // Invisible OIDs never enter `stamped`. Remembering them across refs is
+        // safe, since the ref that got there first also stamped everything
+        // below, and it keeps the work linear instead of walking the whole
+        // history again for every branch.
+        let mut visited: HashSet<String> = HashSet::new();
 
         for (ref_name, ref_type) in &sorted_refs {
             // Find the tip commit for this ref in our node set
@@ -266,10 +272,8 @@ async fn get_commit_graph_impl(
                 // outside the visible page window when offset > 0. In that case the
                 // OID is absent from `oid_to_index`, but we must still walk through
                 // those invisible ancestors so we can reach and stamp the visible
-                // commits that genuinely belong to this branch. `visited` bounds the
-                // walk over invisible OIDs (which never enter `stamped`).
+                // commits that genuinely belong to this branch.
                 let mut stack = vec![tip];
-                let mut visited: HashSet<String> = HashSet::new();
                 while let Some(current) = stack.pop() {
                     if stamped.contains(&current) || !visited.insert(current.clone()) {
                         continue;
@@ -364,5 +368,25 @@ mod tests {
         assert_eq!(classify_branch("bugfix/something"), BranchType::Other);
         assert_eq!(classify_branch("experiment"), BranchType::Other);
         assert_eq!(classify_branch("feat-login"), BranchType::Other);
+    }
+
+    #[tokio::test]
+    async fn later_page_still_belongs_to_the_highest_priority_branch() {
+        use crate::gitflow::test_support::{commit_file, create_and_checkout, init_repo};
+        let (dir, repo) = init_repo();
+        for i in 0..4 {
+            commit_file(&repo, "a.txt", &i.to_string(), &format!("main {i}"));
+        }
+        for branch in ["feature/a", "zzz"] {
+            create_and_checkout(&repo, branch);
+            commit_file(&repo, "b.txt", branch, branch);
+        }
+
+        let page = get_commit_graph_impl(dir.path().to_path_buf(), Some(10), Some(3))
+            .await
+            .unwrap();
+
+        assert_eq!(page.nodes.len(), 4);
+        assert!(page.nodes.iter().all(|n| n.ideological_branch == "main"));
     }
 }

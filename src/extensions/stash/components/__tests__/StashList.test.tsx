@@ -6,6 +6,7 @@ import { createStashEntry, ok } from "@/core/test-utils/mocks/tauri-commands";
 vi.mock("../../../../bindings", () => ({
   commands: {
     listStashes: vi.fn(),
+    stashSave: vi.fn(),
     stashApply: vi.fn(),
     stashPop: vi.fn(),
     stashDrop: vi.fn(),
@@ -79,4 +80,34 @@ describe("StashList drop confirmation", () => {
     );
     expect(commands.stashDrop).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["Drop (discard)", "stashDrop"],
+    ["Pop (apply and remove)", "stashPop"],
+    ["Apply (keep stash)", "stashApply"],
+  ] as const)(
+    "%s acts on the clicked stash after the list shifted",
+    async (title, command) => {
+      vi.mocked(commands.stashPop).mockResolvedValue(ok(null));
+      vi.mocked(commands.stashApply).mockResolvedValue(ok(null));
+      const wanted = createStashEntry({ index: 0, oid: "aaa", message: "old" });
+      vi.mocked(commands.listStashes).mockResolvedValue(ok([wanted]));
+      renderStashList();
+      const button = await screen.findByTitle(title);
+
+      // `git stash` in a terminal: the wanted stash is now stash@{1}.
+      vi.mocked(commands.listStashes).mockResolvedValue(
+        ok([
+          createStashEntry({ index: 0, oid: "bbb", message: "new" }),
+          { ...wanted, index: 1 },
+        ]),
+      );
+      fireEvent.click(button);
+      if (command === "stashDrop") {
+        fireEvent.click(await screen.findByRole("button", { name: "Drop" }));
+      }
+
+      await waitFor(() => expect(commands[command]).toHaveBeenCalledWith(1));
+    },
+  );
 });

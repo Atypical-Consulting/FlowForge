@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
 // ---------------------------------------------------------------------------
@@ -6,6 +6,26 @@ use specta::Type;
 // These map directly to GitHub's JSON schema (snake_case).
 // They are NOT exposed via IPC -- no Type derive, no Serialize.
 // ---------------------------------------------------------------------------
+
+/// Read a field GitHub documents as nullable, `null` becoming the default.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// The account GitHub shows in place of a deleted one, for which the API
+/// returns `null`.
+impl Default for GitHubUserRef {
+    fn default() -> Self {
+        Self {
+            login: "ghost".to_string(),
+            avatar_url: "https://avatars.githubusercontent.com/u/10137?v=4".to_string(),
+        }
+    }
+}
 
 /// Minimal user reference from GitHub API.
 #[derive(Debug, Deserialize)]
@@ -47,6 +67,7 @@ pub struct GitHubPullRequest {
     pub title: String,
     pub state: String,
     pub draft: Option<bool>,
+    #[serde(default, deserialize_with = "null_as_default")]
     pub user: GitHubUserRef,
     pub head: GitHubBranchRef,
     pub base: GitHubBranchRef,
@@ -71,6 +92,7 @@ pub struct GitHubIssue {
     pub number: u32,
     pub title: String,
     pub state: String,
+    #[serde(default, deserialize_with = "null_as_default")]
     pub user: GitHubUserRef,
     pub labels: Vec<GitHubLabel>,
     pub assignees: Vec<GitHubUserRef>,
@@ -88,7 +110,9 @@ pub struct GitHubIssue {
 #[derive(Debug, Deserialize)]
 pub struct GitHubComment {
     pub id: u64,
+    #[serde(default, deserialize_with = "null_as_default")]
     pub user: GitHubUserRef,
+    #[serde(default, deserialize_with = "null_as_default")]
     pub body: String,
     pub created_at: String,
     pub updated_at: String,
@@ -368,4 +392,19 @@ pub struct GitHubRemoteInfo {
     pub owner: String,
     pub repo: String,
     pub url: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_items_from_deleted_accounts() {
+        let comment: GitHubComment = serde_json::from_str(
+            r#"{"id":1,"user":null,"body":null,"created_at":"","updated_at":"","html_url":""}"#,
+        )
+        .unwrap();
+        assert_eq!(comment.user.login, "ghost");
+        assert_eq!(comment.body, "");
+    }
 }

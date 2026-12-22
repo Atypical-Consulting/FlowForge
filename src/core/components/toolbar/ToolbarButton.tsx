@@ -5,6 +5,7 @@ import {
 } from "@/framework/extension-system/toolbarRegistry";
 import { Button } from "../ui/button";
 import { ShortcutTooltip } from "../ui/ShortcutTooltip";
+import { useToolbarActionState } from "./useToolbarActionState";
 
 interface ToolbarButtonProps {
   action: ToolbarAction;
@@ -20,7 +21,7 @@ export const ToolbarButton = memo(function ToolbarButton({
   action,
   tabIndex = 0,
 }: ToolbarButtonProps) {
-  const loading = action.isLoading?.() ?? false;
+  const { loading, run } = useToolbarActionState(action);
   const Icon = action.icon;
   const shortcut = useToolbarActionShortcut(action);
 
@@ -33,7 +34,7 @@ export const ToolbarButton = memo(function ToolbarButton({
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => action.execute()}
+          onClick={run}
           disabled={loading}
           aria-label={action.label}
           data-toolbar-item

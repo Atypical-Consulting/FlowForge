@@ -34,7 +34,11 @@ export function BladePanel({
           "h-10 px-3 flex items-center gap-2 border-b border-ctp-surface0 shrink-0",
           isFocusMode ? "bg-ctp-blue/10" : "bg-ctp-crust",
         )}
-        onDoubleClick={onToggleFocusMode}
+        onDoubleClick={(e) => {
+          // Two quick clicks on a control of the bar are just that
+          if ((e.target as Element).closest("button, a, input, select")) return;
+          onToggleFocusMode?.();
+        }}
         title="Double-click to toggle focus mode"
       >
         {showBack && (

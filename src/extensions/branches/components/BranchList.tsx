@@ -1,11 +1,13 @@
 import { Pin, Shield } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
 import { useBranchScopes } from "../../../core/hooks/useBranchScopes";
 import { useBulkSelect } from "../../../core/hooks/useBulkSelect";
 import { useMergeWorkflow } from "../../../core/hooks/useMergeWorkflow";
+import type { EnrichedBranch } from "../../../core/lib/branchClassifier";
 import {
   bulkDeleteBranches,
   getProtectedBranches,
@@ -45,6 +47,7 @@ export function BranchList({
 
   const {
     checkoutBranch,
+    checkoutRemoteBranch,
     deleteBranch,
     reloadBranchLists,
     clearBranchError: clearError,
@@ -56,9 +59,16 @@ export function BranchList({
     startMerge,
   } = useMergeWorkflow();
   const [mergingBranch, setMergingBranch] = useState<string | null>(null);
+  // The merge actor is a singleton that keeps its last result. Unless that
+  // merge is still conflicted, a result that was already there when the dialog
+  // opened belongs to an earlier merge and must not replace the confirmation.
+  const [resultAtOpen, setResultAtOpen] = useState(lastMergeResult);
+  const currentMergeResult =
+    mergeSourceBranch === mergingBranch &&
+    (mergeState === "conflicted" || lastMergeResult !== resultAtOpen)
+      ? lastMergeResult
+      : null;
 
-  // Bulk delete state
-  const bulkSelect = useBulkSelect(branches.map((b) => b.name));
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -68,6 +78,13 @@ export function BranchList({
     () => getProtectedBranches(gitflowStatus),
     [gitflowStatus],
   );
+
+  // Bulk delete state. The backend only deletes local branches, never HEAD.
+  const deletableBranches = branches.filter(
+    (b) => !b.isRemote && !b.isHead && !protectedBranches.has(b.name),
+  );
+  const deletableNames = new Set(deletableBranches.map((b) => b.name));
+  const bulkSelect = useBulkSelect([...deletableNames]);
 
   useEffect(() => {
     reloadBranchLists();
@@ -114,8 +131,12 @@ export function BranchList({
     };
   }, [reloadBranchLists]);
 
-  const handleCheckout = async (branchName: string) => {
-    const success = await checkoutBranch(branchName);
+  const handleCheckout = async ({ name, isRemote }: EnrichedBranch) => {
+    const success = isRemote
+      ? await checkoutRemoteBranch(name)
+      : await checkoutBranch(name);
+    // Switching to `origin/x` checks out the local branch `x`.
+    const branchName = isRemote ? name.replace(/^[^/]+\//, "") : name;
     if (success) {
       if (repoPath) {
         await useBranchMetadataStore
@@ -129,8 +150,8 @@ export function BranchList({
     const message = useBranchStore.getState().branchError;
     toast.error(
       message
-        ? `Could not switch to ${branchName}: ${message}`
-        : `Could not switch to ${branchName}`,
+        ? `Could not switch to ${name}: ${message}`
+        : `Could not switch to ${name}`,
     );
   };
 
@@ -141,6 +162,14 @@ export function BranchList({
       await store.unpinBranch(repoPath, branchName);
     } else {
       await store.pinBranch(repoPath, branchName);
+      // The store caps the number of pins and drops the extra one.
+      if (
+        !useBranchMetadataStore.getState().isBranchPinned(repoPath, branchName)
+      ) {
+        toast.warning(
+          `Could not pin ${branchName}: the pin limit is reached. Unpin another branch first.`,
+        );
+      }
     }
   };
 
@@ -148,7 +177,10 @@ export function BranchList({
     if (!isMerged) {
       const confirmed = await confirm({
         title: "Force delete branch",
-        description: `Branch "${name}" has unmerged commits. Force delete?`,
+        description:
+          isMerged === false
+            ? `Branch "${name}" has unmerged commits. Force delete?`
+            : `Could not tell whether branch "${name}" is merged. Commits that exist only on it will be lost. Force delete?`,
         confirmLabel: "Force delete",
         danger: true,
       });
@@ -160,6 +192,7 @@ export function BranchList({
   };
 
   const handleMerge = (branchName: string) => {
+    setResultAtOpen(lastMergeResult);
     setMergingBranch(branchName);
   };
 
@@ -185,12 +218,8 @@ export function BranchList({
   const handleBulkDelete = async () => {
     setIsDeleting(true);
     try {
-      // Never delete protected branches (main/master/develop, Gitflow refs)
-      // even if a shift-range selection swept them into `selected`.
       const result = await bulkDeleteBranches({
-        branchNames: Array.from(bulkSelect.selected).filter(
-          (n) => !protectedBranches.has(n),
-        ),
+        branchNames: [...bulkSelect.selected],
         force: false,
       });
       if (result.totalDeleted > 0) {
@@ -200,7 +229,7 @@ export function BranchList({
       }
       if (result.totalFailed > 0) {
         toast.warning(
-          `Failed to delete ${result.totalFailed} branch${result.totalFailed !== 1 ? "es" : ""}`,
+          `Kept ${result.totalFailed} branch${result.totalFailed !== 1 ? "es" : ""}: ${result.failed.map((f) => f.error).join("; ")}`,
         );
       }
       // bulkDeleteBranches bypasses the store, so refresh both lists here.
@@ -233,21 +262,21 @@ export function BranchList({
         onChange={setScope}
       />
 
-      <BranchBulkActions
-        selectionMode={bulkSelect.selectionMode}
-        selectedCount={bulkSelect.selectedCount}
-        onEnterSelectionMode={bulkSelect.enterSelectionMode}
-        onExitSelectionMode={bulkSelect.exitSelectionMode}
-        onSelectAllMerged={() => {
-          const merged = branches
-            .filter(
-              (b) => b.isMerged && !b.isHead && !protectedBranches.has(b.name),
-            )
-            .map((b) => b.name);
-          bulkSelect.selectAllMerged(merged);
-        }}
-        onDeleteSelected={() => setShowDeleteDialog(true)}
-      />
+      {/* Remote branches cannot be deleted from here. */}
+      {activeScopeId !== "remote" && (
+        <BranchBulkActions
+          selectionMode={bulkSelect.selectionMode}
+          selectedCount={bulkSelect.selectedCount}
+          onEnterSelectionMode={bulkSelect.enterSelectionMode}
+          onExitSelectionMode={bulkSelect.exitSelectionMode}
+          onSelectAllMerged={() => {
+            bulkSelect.selectAllMerged(
+              deletableBranches.filter((b) => b.isMerged).map((b) => b.name),
+            );
+          }}
+          onDeleteSelected={() => setShowDeleteDialog(true)}
+        />
+      )}
 
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {pinnedBranches.length > 0 && (
@@ -261,7 +290,7 @@ export function BranchList({
                 <BranchItem
                   key={`pin-${branch.name}`}
                   branch={branch}
-                  onCheckout={() => handleCheckout(branch.name)}
+                  onCheckout={() => handleCheckout(branch)}
                   onDelete={() => handleDelete(branch.name, branch.isMerged)}
                   onMerge={() => handleMerge(branch.name)}
                   onTogglePin={() => handleTogglePin(branch.name)}
@@ -274,30 +303,30 @@ export function BranchList({
 
         {branches.map((branch) => (
           <div key={branch.name} className="flex items-center gap-1">
-            {bulkSelect.selectionMode &&
-              (protectedBranches.has(branch.name) ? (
-                <span title="Protected branch" className="shrink-0 ml-1">
-                  <Shield className="w-3.5 h-3.5 text-ctp-blue" />
-                </span>
-              ) : (
-                <input
-                  type="checkbox"
-                  checked={bulkSelect.isSelected(branch.name)}
-                  onChange={(e) => {
-                    const shiftKey =
-                      e.nativeEvent instanceof MouseEvent
-                        ? (e.nativeEvent as MouseEvent).shiftKey
-                        : false;
-                    bulkSelect.toggleSelect(branch.name, shiftKey);
-                  }}
-                  className="accent-ctp-blue shrink-0 ml-1"
-                  aria-label={`Select ${branch.name}`}
-                />
-              ))}
+            {bulkSelect.selectionMode && protectedBranches.has(branch.name) && (
+              <span title="Protected branch" className="shrink-0 ml-1">
+                <Shield className="w-3.5 h-3.5 text-ctp-blue" />
+              </span>
+            )}
+            {bulkSelect.selectionMode && deletableNames.has(branch.name) && (
+              <input
+                type="checkbox"
+                checked={bulkSelect.isSelected(branch.name)}
+                onChange={(e) => {
+                  const shiftKey =
+                    e.nativeEvent instanceof MouseEvent
+                      ? (e.nativeEvent as MouseEvent).shiftKey
+                      : false;
+                  bulkSelect.toggleSelect(branch.name, shiftKey);
+                }}
+                className="accent-ctp-blue shrink-0 ml-1"
+                aria-label={`Select ${branch.name}`}
+              />
+            )}
             <div className="flex-1 min-w-0">
               <BranchItem
                 branch={branch}
-                onCheckout={() => handleCheckout(branch.name)}
+                onCheckout={() => handleCheckout(branch)}
                 onDelete={() => handleDelete(branch.name, branch.isMerged)}
                 onMerge={() => handleMerge(branch.name)}
                 onTogglePin={() => handleTogglePin(branch.name)}
@@ -308,17 +337,17 @@ export function BranchList({
         ))}
       </div>
 
-      {showCreateDialog && <CreateBranchDialog onClose={onCloseCreateDialog} />}
+      {/* Portalled: a closed sidebar section hides everything inside it. */}
+      {showCreateDialog &&
+        createPortal(
+          <CreateBranchDialog onClose={onCloseCreateDialog} />,
+          document.body,
+        )}
 
       {mergingBranch && (
         <MergeDialog
           sourceBranch={mergingBranch}
-          // Only surface a merge result that belongs to the branch currently
-          // open in the dialog. A stale conflicted result left over from a
-          // previously-closed merge (the singleton actor is not reset on
-          // "Close") must not short-circuit the confirmation view for a
-          // different branch.
-          result={mergeSourceBranch === mergingBranch ? lastMergeResult : null}
+          result={currentMergeResult}
           onConfirm={confirmMerge}
           onClose={closeMergeDialog}
         />
@@ -326,9 +355,8 @@ export function BranchList({
 
       {showDeleteDialog && (
         <BulkDeleteDialog
-          branches={branches.filter(
-            (b) =>
-              bulkSelect.selected.has(b.name) && !protectedBranches.has(b.name),
+          branches={deletableBranches.filter((b) =>
+            bulkSelect.isSelected(b.name),
           )}
           protectedBranches={Array.from(protectedBranches)}
           isDeleting={isDeleting}

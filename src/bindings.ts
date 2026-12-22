@@ -345,12 +345,12 @@ export const commands = {
 	createWorktree: (options: CreateWorktreeOptions, _options?: InvokeOptions) => typedError<WorktreeInfo, GitError>(__TAURI_INVOKE("create_worktree", { options }, _options)),
 	/** Delete a worktree. */
 	deleteWorktree: (name: string, force: boolean, deleteBranch: boolean, options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("delete_worktree", { name, force, deleteBranch }, options)),
-	/**
-	 * Get information about what can be undone.
-	 * Looks at HEAD reflog to find the previous state.
-	 */
+	/** Get information about what can be undone, from the HEAD reflog. */
 	getUndoInfo: (options?: InvokeOptions) => typedError<UndoInfo, GitError>(__TAURI_INVOKE("get_undo_info", undefined, options)),
-	/** Undo the last operation by resetting HEAD to the previous reflog entry. */
+	/**
+	 * Undo the last operation: switch back after a checkout, otherwise put the
+	 * current branch back where it was.
+	 */
 	undoLastOperation: (options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("undo_last_operation", undefined, options)),
 	/**
 	 * Clone a Git repository with progress tracking.
@@ -397,7 +397,11 @@ export const commands = {
 	 * Returns all detected project types with recommended .gitignore templates.
 	 */
 	detectProjectType: (path: string, options?: InvokeOptions) => typedError<ProjectDetection, GitError>(__TAURI_INVOKE("detect_project_type", { path }, options)),
-	/** Write initialization files (.gitignore, README.md, etc.) to a directory. */
+	/**
+	 * Write initialization files (.gitignore, README.md, etc.) to a directory.
+	 * 
+	 * Existing files are never overwritten, see [`write_init_file`].
+	 */
 	writeInitFiles: (path: string, files: InitFile[], options?: InvokeOptions) => typedError<null, GitError>(__TAURI_INVOKE("write_init_files", { path, files }, options)),
 	/**
 	 * Fetch NuGet package information by package ID.
@@ -495,7 +499,9 @@ export const commands = {
 	/**
 	 * Check if the user is authenticated and return their info.
 	 * Validates the stored token against the GitHub API.
-	 * If the token is invalid, auto-deletes it from the keychain.
+	 * If GitHub rejects the token, auto-deletes it from the keychain. Any other
+	 * failure (offline, outage, rate limit) says nothing about the token: it is
+	 * kept and the error returned.
 	 */
 	githubGetAuthStatus: (options?: InvokeOptions) => typedError<AuthResult, GitHubError>(__TAURI_INVOKE("github_get_auth_status", undefined, options)),
 	/** Sign out by deleting the token from the OS keychain. */
@@ -928,7 +934,7 @@ export type CreateWorktreeOptions = {
 	name: string,
 	/**  Path where the worktree will be created */
 	path: string,
-	/**  Branch to checkout (None for detached HEAD at current commit) */
+	/**  Branch to checkout (None creates one at HEAD named after the worktree) */
 	branch?: string | null,
 	/**  If true and branch is Some, create a new branch with that name */
 	createBranch: boolean,
@@ -1190,6 +1196,11 @@ export type GitflowContext = {
 	hasDevelop: boolean,
 	/**  Whether the repository has Gitflow initialized (config in .git/config) */
 	isInitialized: boolean,
+	/**
+	 *  Branch names and prefixes in effect: the stored configuration, or the
+	 *  defaults matching the branches that exist
+	 */
+	config?: GitflowConfig | null,
 };
 
 /**  Gitflow operation errors that serialize across the IPC boundary. */
@@ -1224,6 +1235,8 @@ export type GitflowError =
 { type: "BranchNotFound"; data: string } | 
 /**  Branch already exists */
 { type: "BranchExists"; data: string } | 
+/**  The tag a finish would create already exists */
+{ type: "TagExists"; data: string } | 
 /**  Repository is not configured for Gitflow (missing main or develop) */
 { type: "NotGitflowRepo" } | 
 /**  Invalid branch name for Gitflow */
@@ -1240,6 +1253,8 @@ export type GitflowInitResult = {
 	 *  checked out, in which case the working tree was not touched)
 	 */
 	switchedToDevelop: boolean,
+	/**  Why pushing develop to origin failed, if it was requested and did */
+	pushError?: string | null,
 };
 
 /**  The current state of the Gitflow workflow. */
@@ -1609,7 +1624,7 @@ export type RepoInsights = {
 	activeBranches: number,
 	/**  Number of unique contributors */
 	contributorCount: number,
-	/**  Timestamp of the earliest commit seen (milliseconds) */
+	/**  Timestamp of the first commit of the repository (milliseconds) */
 	firstCommitMs: number,
 	/**  Daily commit counts sorted by date ascending */
 	dailyCommits: DailyCommitCount[],

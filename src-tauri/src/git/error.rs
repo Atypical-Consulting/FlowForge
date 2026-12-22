@@ -136,8 +136,22 @@ impl From<git2::Error> for GitError {
     fn from(err: git2::Error) -> Self {
         match err.code() {
             git2::ErrorCode::NotFound => GitError::NotFound(err.message().to_string()),
-            git2::ErrorCode::InvalidSpec => GitError::NotARepository(err.message().to_string()),
             _ => GitError::OperationFailed(err.message().to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_invalid_name_is_not_reported_as_a_missing_repository() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let err = repo.find_reference("refs/tags/bad name").err().unwrap();
+        assert_eq!(err.code(), git2::ErrorCode::InvalidSpec);
+        let err = GitError::from(err);
+        assert!(matches!(err, GitError::OperationFailed(_)), "got {err:?}");
     }
 }

@@ -125,6 +125,14 @@ pub async fn github_poll_auth(
         .await
         .map_err(|e| GitHubError::NetworkError(e.to_string()))?;
 
+    if resp.status().is_server_error() {
+        // An outage page, not an answer: worth another try, like no network
+        return Err(GitHubError::NetworkError(format!(
+            "GitHub answered {}",
+            resp.status()
+        )));
+    }
+
     let data: GitHubTokenResponse = resp
         .json()
         .await
@@ -143,19 +151,12 @@ pub async fn github_poll_auth(
 
     // Success -- store token in keychain (NEVER return it to frontend)
     if let Some(access_token) = &data.access_token {
+        // Fetch user info to return username/avatar. Before storing the token:
+        // a failure is reported as a failed sign-in and must not leave one behind.
+        let (user, _) = token::fetch_github_user(&client, access_token).await?;
         token::store_token(access_token).await?;
 
-        // Fetch user info to return username/avatar
-        let user = token::fetch_github_user(&client, access_token).await?;
-
-        // GitHub returns scopes as comma-separated, not space-separated
-        let scopes = data
-            .scope
-            .unwrap_or_default()
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
+        let scopes = token::parse_scopes(&data.scope.unwrap_or_default());
 
         return Ok(AuthResult {
             authenticated: true,

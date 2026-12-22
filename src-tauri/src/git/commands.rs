@@ -42,11 +42,26 @@ pub async fn open_repository<R: tauri::Runtime>(
     let status = state.open(path_buf.clone()).await?;
 
     // Start watching after successful open
-    if let Ok(mut watcher) = watcher_state.lock() {
-        let _ = start_watching(&mut watcher, path_buf, app_handle);
-    }
+    follow_current(&state, &watcher_state, &path_buf, |watcher| {
+        let _ = start_watching(watcher, path_buf.clone(), app_handle);
+    });
 
     Ok(status)
+}
+
+/// Run `start` unless another repository was opened (or this one closed) in the
+/// meantime: the slower of two calls must not leave the watcher on its folder.
+fn follow_current(
+    state: &RepositoryState,
+    watcher: &Mutex<WatcherState>,
+    path: &std::path::Path,
+    start: impl FnOnce(&mut WatcherState),
+) {
+    if let Ok(mut watcher) = watcher.lock()
+        && state.is_current(path)
+    {
+        start(&mut watcher);
+    }
 }
 
 /// Get the current repository status.
@@ -105,12 +120,11 @@ pub async fn close_repository(
     state: State<'_, RepositoryState>,
     watcher_state: State<'_, Mutex<WatcherState>>,
 ) -> Result<(), GitError> {
-    // Stop watcher first
+    // Path first, so that an open still in flight does not start watching again
+    state.close().await;
     if let Ok(mut watcher) = watcher_state.lock() {
         stop_watching(&mut watcher);
     }
-
-    state.close().await;
     Ok(())
 }
 
@@ -237,15 +251,23 @@ pub async fn open_in_terminal(path: String, terminal: String) -> Result<(), GitE
                 "hyper" => "Hyper",
                 other => other,
             };
-            std::process::Command::new("open")
+            // `open` returns at once and is what knows whether the app exists.
+            let output = std::process::Command::new("open")
                 .args(["-a", app_name, &path_str])
-                .spawn()
+                .output()
                 .map_err(|e| {
                     GitError::OperationFailed(format!(
                         "Failed to open terminal '{}': {}",
                         app_name, e
                     ))
                 })?;
+            if !output.status.success() {
+                return Err(GitError::OperationFailed(format!(
+                    "Failed to open terminal '{}': {}",
+                    app_name,
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )));
+            }
         }
 
         #[cfg(target_os = "windows")]
@@ -378,5 +400,36 @@ mod tests {
             .await
             .unwrap();
         assert!(!result, "a nonexistent path is not a repository");
+    }
+
+    #[tokio::test]
+    async fn the_watcher_follows_the_repository_opened_last() {
+        let (first, second) = (
+            tempfile::TempDir::new().unwrap(),
+            tempfile::TempDir::new().unwrap(),
+        );
+        let state = RepositoryState::new();
+        for dir in [&first, &second] {
+            git2::Repository::init(dir.path()).unwrap();
+            state.open(dir.path().to_path_buf()).await.unwrap();
+        }
+        // The first call only gets to its watcher now.
+        let watcher = Mutex::new(WatcherState::new());
+        let mut started = Vec::new();
+        for dir in [&second, &first] {
+            follow_current(&state, &watcher, dir.path(), |_| started.push(dir.path()));
+        }
+        assert_eq!(started, [second.path()]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_terminal_that_is_not_installed_is_an_error() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().display().to_string();
+        let err = open_in_terminal(path, "FlowForge No Such Terminal".to_string())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("No Such Terminal"), "{err}");
     }
 }

@@ -1,5 +1,11 @@
 import { useGitOpsStore } from "@/core/stores/domain/git-ops";
-import { act, createRepoStatus, render, screen } from "@/core/test-utils";
+import {
+  act,
+  createRepoStatus,
+  fireEvent,
+  render,
+  screen,
+} from "@/core/test-utils";
 import { registerCommand } from "../commandRegistry";
 import { CommandPalette } from "../components/CommandPalette";
 import { usePaletteStore } from "../paletteStore";
@@ -90,5 +96,41 @@ describe("CommandPalette enablement", () => {
 
     act(() => useGitOpsStore.setState({ repoStatus: null }));
     expect(item("ext:sync:push")).not.toBeInTheDocument();
+  });
+
+  it("runs the command that is shown, whatever the registration order", () => {
+    const ran: string[] = [];
+    // "Settings" is registered first but listed last.
+    for (const [id, category] of [
+      ["zz-settings", "Settings"],
+      ["aa-navigation", "Navigation"],
+    ]) {
+      registerCommand({
+        id,
+        title: id,
+        category,
+        action: () => {
+          ran.push(id);
+        },
+      });
+    }
+    render(<CommandPalette />);
+
+    open();
+    fireEvent.click(screen.getByText("aa-navigation"));
+    open();
+    fireEvent.click(screen.getByText("zz-settings"));
+    expect(ran).toEqual(["aa-navigation", "zz-settings"]);
+
+    open();
+    const input = screen.getByRole("combobox");
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    const active = input.getAttribute("aria-activedescendant");
+    expect(document.getElementById(active ?? "")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(`cmd-${ran[2]}`).toBe(active);
   });
 });

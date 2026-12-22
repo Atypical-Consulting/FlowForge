@@ -11,18 +11,24 @@ export const REPOSITORY_QUERY_KEYS: readonly (readonly string[])[] = [
   ["repositoryStatus"],
   ["stagingStatus"],
   ["commitHistory"],
+  ["commitSearch"],
   // Conflicted-file list of the conflict-resolution blade: changes with the
   // index (merge, abort, `git add` of a resolved file from a terminal).
   ["conflictFiles"],
 ];
 
-/** Invalidate every repository-dependent TanStack query. */
+/**
+ * Invalidate every repository-dependent TanStack query, and reload the
+ * repository status, which lives in the store (its dirty flag drives the
+ * header dot and the "stash before switching" question).
+ */
 export function invalidateRepositoryQueries(
   queryClient: QueryClient = sharedQueryClient,
-): void {
+): Promise<void> {
   for (const queryKey of REPOSITORY_QUERY_KEYS) {
     queryClient.invalidateQueries({ queryKey: [...queryKey] });
   }
+  return useGitOpsStore.getState().refreshRepoStatus();
 }
 
 /**
@@ -44,11 +50,9 @@ export function invalidateRepositoryQueries(
 export async function refreshRepositoryState(
   queryClient: QueryClient = sharedQueryClient,
 ): Promise<void> {
-  invalidateRepositoryQueries(queryClient);
-
   const store = useGitOpsStore.getState();
   const tasks: Promise<void>[] = [
-    store.refreshRepoStatus(),
+    invalidateRepositoryQueries(queryClient),
     store.reloadBranchLists(),
     store.refreshGitflow(),
     store.loadUndoInfo(),
@@ -58,7 +62,12 @@ export async function refreshRepositoryState(
     // its error in the store), so the sidebar row/badge follow HEAD for free.
     store.loadWorktrees(),
   ];
-  if (store.nodes.length > 0) {
+  // An empty or failed graph counts as opened: the first commit must appear.
+  if (
+    store.nodes.length > 0 ||
+    store.topologyLastRefresh > 0 ||
+    store.topologyError
+  ) {
     tasks.push(store.loadGraph());
   }
 

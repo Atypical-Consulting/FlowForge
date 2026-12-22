@@ -1,5 +1,7 @@
 //! Branch name parsing and validation for Gitflow.
 
+use crate::gitflow::init::GitflowConfig;
+
 /// Branch type classification for Gitflow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchType {
@@ -17,99 +19,75 @@ pub enum BranchType {
     Other(String),
 }
 
-/// Parse a branch name into its Gitflow type.
-pub fn parse_branch_type(name: &str) -> BranchType {
-    // Check for main branch
-    if is_main_branch(name) {
+/// Parse a branch name into its Gitflow type, following the repository's
+/// configured branch names and prefixes.
+pub fn parse_branch_type(name: &str, config: &GitflowConfig) -> BranchType {
+    if name == config.main_branch {
         return BranchType::Main;
     }
-
-    // Check for develop branch
-    if is_develop_branch(name) {
+    if name == config.develop_branch {
         return BranchType::Develop;
     }
 
-    // Check for feature branch
-    if let Some(feature_name) = name.strip_prefix("feature/") {
-        return BranchType::Feature(feature_name.to_string());
+    let after = |prefix: &str| {
+        name.strip_prefix(prefix)
+            .filter(|_| !prefix.is_empty())
+            .map(str::to_string)
+    };
+    if let Some(feature_name) = after(&config.feature_prefix) {
+        return BranchType::Feature(feature_name);
+    }
+    if let Some(version) = after(&config.release_prefix) {
+        return BranchType::Release(version);
+    }
+    if let Some(hotfix_name) = after(&config.hotfix_prefix) {
+        return BranchType::Hotfix(hotfix_name);
     }
 
-    // Check for release branch
-    if let Some(version) = name.strip_prefix("release/") {
-        return BranchType::Release(version.to_string());
-    }
-
-    // Check for hotfix branch
-    if let Some(hotfix_name) = name.strip_prefix("hotfix/") {
-        return BranchType::Hotfix(hotfix_name.to_string());
-    }
-
-    // Default to Other
     BranchType::Other(name.to_string())
 }
 
-/// Check if a feature name is valid.
+/// Check if a feature or hotfix name is valid.
 ///
-/// Valid feature names:
-/// - Are not empty
-/// - Contain only alphanumeric characters, hyphens, and underscores
-/// - Do not contain slashes (path separators)
+/// Valid names are a single path component of letters, digits, `-`, `_` and
+/// `.` (hotfixes are usually named after a version) that git accepts in a
+/// branch name.
 pub fn is_valid_feature_name(name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-
-    // No slashes allowed
-    if name.contains('/') {
-        return false;
-    }
-
-    // Only alphanumeric, hyphen, underscore
-    name.chars()
-        .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && git2::Branch::name_is_valid(&format!("x/{name}")).unwrap_or(false)
 }
 
-/// Check if a version string is valid (semver-ish).
-///
-/// Valid versions contain only digits and dots.
+/// Check if a version string is valid (semver-ish): digits and dots, with an
+/// optional pre-release suffix such as `-rc.1`.
 pub fn is_valid_version(version: &str) -> bool {
-    if version.is_empty() {
-        return false;
-    }
-
-    // Must contain at least one digit
-    if !version.chars().any(|c| c.is_ascii_digit()) {
-        return false;
-    }
-
-    // Only digits and dots allowed
-    version.chars().all(|c| c.is_ascii_digit() || c == '.')
-}
-
-/// Check if a branch name is the main branch.
-pub fn is_main_branch(name: &str) -> bool {
-    name == "main" || name == "master"
-}
-
-/// Check if a branch name is the develop branch.
-pub fn is_develop_branch(name: &str) -> bool {
-    name == "develop" || name == "development"
+    let (core, pre_release) = match version.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (version, None),
+    };
+    core.split('.')
+        .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        && pre_release.is_none_or(|pre| !pre.is_empty() && is_valid_feature_name(version))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn parse_branch_type(name: &str) -> BranchType {
+        super::parse_branch_type(name, &GitflowConfig::default())
+    }
+
     #[test]
     fn test_parse_main_branch() {
         assert_eq!(parse_branch_type("main"), BranchType::Main);
-        assert_eq!(parse_branch_type("master"), BranchType::Main);
     }
 
     #[test]
     fn test_parse_develop_branch() {
         assert_eq!(parse_branch_type("develop"), BranchType::Develop);
-        assert_eq!(parse_branch_type("development"), BranchType::Develop);
     }
 
     #[test]
@@ -154,6 +132,7 @@ mod tests {
         assert!(is_valid_feature_name("user-auth"));
         assert!(is_valid_feature_name("feature_123"));
         assert!(is_valid_feature_name("ABC123"));
+        assert!(is_valid_feature_name("1.0.1"));
     }
 
     #[test]
@@ -161,6 +140,9 @@ mod tests {
         assert!(!is_valid_feature_name(""));
         assert!(!is_valid_feature_name("path/to/feature"));
         assert!(!is_valid_feature_name("feature@name"));
+        assert!(!is_valid_feature_name(".hidden"));
+        assert!(!is_valid_feature_name("a..b"));
+        assert!(!is_valid_feature_name("x.lock"));
     }
 
     #[test]
@@ -168,6 +150,7 @@ mod tests {
         assert!(is_valid_version("1.0.0"));
         assert!(is_valid_version("2.1"));
         assert!(is_valid_version("10.20.30"));
+        assert!(is_valid_version("2.0.0-rc.1"));
     }
 
     #[test]
@@ -175,5 +158,8 @@ mod tests {
         assert!(!is_valid_version(""));
         assert!(!is_valid_version("v1.0.0")); // v prefix not allowed
         assert!(!is_valid_version("abc"));
+        assert!(!is_valid_version("1..0"));
+        assert!(!is_valid_version("1.0."));
+        assert!(!is_valid_version("1.0-"));
     }
 }

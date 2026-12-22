@@ -43,6 +43,15 @@ export function BladeRenderer({
         <p className="text-sm text-ctp-subtext0 text-center">
           This content requires an extension that is currently disabled.
         </p>
+        {blade.id !== "root" && (
+          <button
+            type="button"
+            onClick={goBack}
+            className="text-xs text-ctp-blue hover:underline cursor-pointer"
+          >
+            Go back
+          </button>
+        )}
         <button
           type="button"
           onClick={() => openBlade("extension-manager", {})}
@@ -68,7 +77,13 @@ export function BladeRenderer({
   }
 
   content = (
-    <BladeErrorBoundary bladeTitle={title} onBack={goBack}>
+    <BladeErrorBoundary
+      // Every root blade has the same id: without the type, the error of one
+      // workflow would stay on screen in the next.
+      key={`${blade.id}:${blade.type}`}
+      bladeTitle={title}
+      onBack={goBack}
+    >
       {content}
     </BladeErrorBoundary>
   );

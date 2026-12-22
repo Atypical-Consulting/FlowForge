@@ -44,14 +44,22 @@ export function AppearanceSettings() {
 
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-ctp-subtext1 mb-2">
+            <p
+              id="theme-label"
+              className="block text-sm font-medium text-ctp-subtext1 mb-2"
+            >
               Theme
-            </label>
-            <div className="flex gap-2">
+            </p>
+            <div
+              role="group"
+              aria-labelledby="theme-label"
+              className="flex gap-2"
+            >
               {themeOptions.map((option) => (
                 <button
                   key={option.value}
                   type="button"
+                  aria-pressed={theme === option.value}
                   onClick={() => setTheme(option.value)}
                   className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm transition-colors ${
                     theme === option.value
