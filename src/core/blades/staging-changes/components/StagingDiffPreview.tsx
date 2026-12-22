@@ -32,7 +32,7 @@ export function StagingDiffPreview({
 
   if (!file) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
+      <div className="h-full flex items-center justify-center bg-ctp-mantle">
         <p className="text-ctp-overlay0 text-sm">
           Select a file to preview diff
         </p>

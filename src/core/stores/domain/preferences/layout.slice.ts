@@ -80,11 +80,8 @@ export const createLayoutSlice: StateCreator<
         sidebarSections: get().layoutState.sidebarSections,
       };
 
-      const store = await getStore();
-      await store.set("layout", newState);
-      await store.save();
-
       set({ layoutState: newState }, false, "preferences:layout/setPreset");
+      await persistLayoutState(newState);
     } catch (e) {
       console.error("Failed to set active preset:", e);
     }
@@ -178,15 +175,12 @@ export const createLayoutSlice: StateCreator<
 
   resetLayout: async () => {
     try {
-      const store = await getStore();
-      await store.set("layout", defaultLayoutState);
-      await store.save();
-
       set(
         { layoutState: { ...defaultLayoutState } },
         false,
         "preferences:layout/reset",
       );
+      await persistLayoutState(defaultLayoutState);
     } catch (e) {
       console.error("Failed to reset layout:", e);
     }

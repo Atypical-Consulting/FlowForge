@@ -62,6 +62,23 @@ describe("getProtectedBranches", () => {
     expect(result.has("feature/my-work")).toBe(true);
   });
 
+  it("protects the configured main and develop branches", () => {
+    const result = getProtectedBranches(
+      makeStatus({
+        isInitialized: true,
+        config: {
+          mainBranch: "trunk",
+          developBranch: "integration",
+          featurePrefix: "feature/",
+          releasePrefix: "release/",
+          hotfixPrefix: "hotfix/",
+        },
+      }),
+    );
+    expect(result.has("trunk")).toBe(true);
+    expect(result.has("integration")).toBe(true);
+  });
+
   it("protects a custom current integration branch name", () => {
     // Repo configured (e.g. via git-flow CLI) with a non-standard
     // integration branch. When the user is on it, it must be protected.

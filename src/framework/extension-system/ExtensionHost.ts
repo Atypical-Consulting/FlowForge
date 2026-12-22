@@ -1,4 +1,3 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
 import { getStore } from "../stores/persistence/tauri";
@@ -46,6 +45,13 @@ function getHostDeps(): ExtensionHostDeps {
 
 /** Current extension API version. Extensions must declare this value. */
 export const CURRENT_API_VERSION = "1";
+
+/**
+ * The content security policy only lets the app run its own scripts, so the
+ * code of an extension found in a repository is never loaded.
+ */
+const NOT_RUN =
+  "FlowForge only runs its built-in extensions: this one is installed but does nothing";
 
 // ---------------------------------------------------------------------------
 // Module-level Maps (NOT in the Zustand store -- hold JS references)
@@ -187,7 +193,11 @@ export const useExtensionHost = create<ExtensionHostState>()(
           }
 
           for (const manifest of manifests) {
-            if (manifest.apiVersion !== CURRENT_API_VERSION) {
+            if (next.get(manifest.id)?.builtIn) {
+              toast.warning(
+                `Extension "${manifest.name}" is ignored: "${manifest.id}" is the id of a built-in extension`,
+              );
+            } else if (manifest.apiVersion !== CURRENT_API_VERSION) {
               // Incompatible API version -- reject immediately
               next.set(manifest.id, {
                 id: manifest.id,
@@ -206,7 +216,8 @@ export const useExtensionHost = create<ExtensionHostState>()(
                 id: manifest.id,
                 name: manifest.name,
                 version: manifest.version,
-                status: "discovered",
+                status: "error",
+                error: NOT_RUN,
                 manifest,
                 trustLevel: (manifest as any).trustLevel ?? "sandboxed",
               });
@@ -238,84 +249,27 @@ export const useExtensionHost = create<ExtensionHostState>()(
         )
           return;
 
-        // Built-in extensions use their stored config instead of filesystem import
-        const builtInConfig = builtInConfigs.get(id);
-        if (ext.builtIn && builtInConfig) {
-          updateExtension(get, set, id, { status: "activating" });
-          const api = new ExtensionAPI(id);
-          try {
-            await builtInConfig.activate(api);
-            extensionApis.set(id, api);
-            extensionModules.set(id, {
-              onDeactivate: builtInConfig.deactivate,
-            });
-            updateExtension(get, set, id, {
-              status: "active",
-              error: undefined,
-            });
-            await persistDisabled(id, false);
-          } catch (e) {
-            api.cleanup();
-            const errorMessage = e instanceof Error ? e.message : String(e);
-            console.error(`Failed to activate built-in extension "${id}":`, e);
-            updateExtension(get, set, id, {
-              status: "error",
-              error: errorMessage,
-            });
-            toast.error(
-              `Extension "${ext.name}" failed to activate: ${errorMessage}`,
-            );
-          }
-          return;
-        }
-
+        const config = builtInConfigs.get(id);
+        if (!config) return;
         updateExtension(get, set, id, { status: "activating" });
-
         const api = new ExtensionAPI(id);
-
         try {
-          // Build entry point URL from basePath + main using Tauri asset protocol
-          const basePath = ext.manifest.basePath ?? "";
-          const mainFile = ext.manifest.main;
-          const filePath = `${basePath}/${mainFile}`;
-
-          // convertFileSrc converts an absolute filesystem path to a URL
-          // that the Tauri webview can load (asset:// protocol on desktop)
-          const entryUrl = convertFileSrc(filePath);
-
-          const module = await import(/* @vite-ignore */ entryUrl);
-
-          if (typeof module.onActivate !== "function") {
-            throw new Error(
-              `Extension "${ext.name}" does not export an onActivate function`,
-            );
-          }
-
-          await module.onActivate(api);
-
-          // Store references for deactivation
+          await config.activate(api);
           extensionApis.set(id, api);
-          extensionModules.set(id, module);
-
+          extensionModules.set(id, { onDeactivate: config.deactivate });
           updateExtension(get, set, id, {
             status: "active",
             error: undefined,
           });
-
-          // Persist re-enabled state
           await persistDisabled(id, false);
         } catch (e) {
-          // Clean up any partial registrations made before the error
           api.cleanup();
-
           const errorMessage = e instanceof Error ? e.message : String(e);
           console.error(`Failed to activate extension "${id}":`, e);
-
           updateExtension(get, set, id, {
             status: "error",
             error: errorMessage,
           });
-
           toast.error(
             `Extension "${ext.name}" failed to activate: ${errorMessage}`,
           );

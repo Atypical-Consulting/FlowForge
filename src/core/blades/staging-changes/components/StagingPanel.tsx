@@ -1,15 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileCheck, FolderTree, List } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { FileChange } from "../../../../bindings";
+import { useEffect, useMemo, useRef } from "react";
 import { commands } from "../../../../bindings";
 import { Button } from "../../../components/ui/button";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Skeleton } from "../../../components/ui/Skeleton";
+import { getErrorMessage } from "../../../lib/errors";
 import { cn } from "../../../lib/utils";
 import { useUIStore as useStagingStore } from "../../../stores/domain/ui-state";
 import { useStagingActions } from "../hooks/useStagingActions";
-import { getSectionPaths } from "../utils/sectionPaths";
+import { isConflicted, listedFiles } from "../utils/listedFiles";
 import { FileList } from "./FileList";
 import { FileTreeSearch } from "./FileTreeSearch";
 import { FileTreeView } from "./FileTreeView";
@@ -24,9 +24,11 @@ export function StagingPanel() {
     selectFile,
     stagingFileListScrollTop: fileListScrollTop,
     setStagingFileListScrollTop: setFileListScrollTop,
+    stagingFilter: searchFilter,
+    setStagingFilter: setSearchFilter,
+    stagingConflictsOnly: showConflictsOnly,
+    setStagingConflictsOnly: setShowConflictsOnly,
   } = useStagingStore();
-  const [searchFilter, setSearchFilter] = useState("");
-  const [showConflictsOnly, setShowConflictsOnly] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -40,20 +42,10 @@ export function StagingPanel() {
   });
 
   // Section-level and folder-level actions always stage/unstage an explicit
-  // path list so a section's "Stage All" never touches files outside that
+  // file list so a section's "Stage All" never touches files outside that
   // section (e.g. staging "Changes" must not sweep in untracked files). The
   // global stage-everything action lives in the toolbar/shortcut, not here.
   const { stageFiles, unstageFiles } = useStagingActions();
-
-  const stageSection = (files: FileChange[]) => {
-    const paths = getSectionPaths(files);
-    if (paths.length > 0) stageFiles(paths);
-  };
-
-  const unstageSection = (files: FileChange[]) => {
-    const paths = getSectionPaths(files);
-    if (paths.length > 0) unstageFiles(paths);
-  };
 
   // Auto-select first file when data loads and no selection exists
   useEffect(() => {
@@ -135,26 +127,9 @@ export function StagingPanel() {
 
   const rawStatus = result?.status === "ok" ? result.data : null;
 
-  // Count conflicted files across all sections
-  const conflictCount = useMemo(() => {
-    if (!rawStatus) return 0;
-    return (
-      rawStatus.staged.filter((f) => f.status === "conflicted").length +
-      rawStatus.unstaged.filter((f) => f.status === "conflicted").length
-    );
-  }, [rawStatus]);
-
-  // Apply conflicts filter
-  const filteredStatus = useMemo(() => {
-    if (!rawStatus) return null;
-    // The toggle disappears with the last conflict, so its filter must too.
-    if (!showConflictsOnly || conflictCount === 0) return rawStatus;
-    return {
-      staged: rawStatus.staged.filter((f) => f.status === "conflicted"),
-      unstaged: rawStatus.unstaged.filter((f) => f.status === "conflicted"),
-      untracked: [] as FileChange[],
-    };
-  }, [rawStatus, showConflictsOnly, conflictCount]);
+  const conflictCount = rawStatus
+    ? [...rawStatus.staged, ...rawStatus.unstaged].filter(isConflicted).length
+    : 0;
 
   // Compute set of partially staged file paths (appear in both staged and unstaged)
   const partiallyStagedPaths = useMemo(() => {
@@ -188,19 +163,18 @@ export function StagingPanel() {
     );
   }
 
-  if (!rawStatus || !filteredStatus) {
+  if (!rawStatus) {
     return (
       <div className="p-4 text-ctp-red text-sm">
-        {result?.status === "error" ? String(result.error) : "No data"}
+        {result?.status === "error" ? getErrorMessage(result.error) : "No data"}
       </div>
     );
   }
 
-  const status = filteredStatus;
-  const matching = (files: FileChange[]) =>
-    files.filter((f) =>
-      f.path.toLowerCase().includes(searchFilter.toLowerCase()),
-    );
+  // Every action below works on what is listed, nothing else.
+  const status = listedFiles(rawStatus, searchFilter, showConflictsOnly);
+  const hasListedFiles =
+    status.staged.length + status.unstaged.length + status.untracked.length > 0;
 
   const hasChanges =
     rawStatus.staged.length > 0 ||
@@ -269,6 +243,11 @@ export function StagingPanel() {
 
       {/* File lists */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
+        {!hasListedFiles && (
+          <div className="px-4 py-2 text-sm text-ctp-overlay0">
+            No files matching "{searchFilter}"
+          </div>
+        )}
         {viewMode === "tree" ? (
           <>
             {status.staged.length > 0 && (
@@ -282,7 +261,7 @@ export function StagingPanel() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => unstageSection(status.staged)}
+                    onClick={() => unstageFiles(status.staged)}
                     className="text-xs text-ctp-subtext0 hover:text-ctp-text"
                     title="Unstage all staged files"
                   >
@@ -292,7 +271,6 @@ export function StagingPanel() {
                 <FileTreeView
                   files={status.staged}
                   section="staged"
-                  filter={searchFilter}
                   onStageFolder={unstageFiles}
                   partiallyStagedPaths={partiallyStagedPaths}
                 />
@@ -309,7 +287,7 @@ export function StagingPanel() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => stageSection(status.unstaged)}
+                    onClick={() => stageFiles(status.unstaged)}
                     className="text-xs text-ctp-subtext0 hover:text-ctp-text"
                     title="Stage all changed files"
                   >
@@ -319,7 +297,6 @@ export function StagingPanel() {
                 <FileTreeView
                   files={status.unstaged}
                   section="unstaged"
-                  filter={searchFilter}
                   onStageFolder={stageFiles}
                   partiallyStagedPaths={partiallyStagedPaths}
                 />
@@ -336,7 +313,7 @@ export function StagingPanel() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => stageSection(status.untracked)}
+                    onClick={() => stageFiles(status.untracked)}
                     className="text-xs text-ctp-subtext0 hover:text-ctp-text"
                     title="Stage all untracked files"
                   >
@@ -346,7 +323,6 @@ export function StagingPanel() {
                 <FileTreeView
                   files={status.untracked}
                   section="untracked"
-                  filter={searchFilter}
                   onStageFolder={stageFiles}
                   partiallyStagedPaths={partiallyStagedPaths}
                 />
@@ -357,25 +333,25 @@ export function StagingPanel() {
           <>
             <FileList
               title="Staged Changes"
-              files={matching(status.staged)}
+              files={status.staged}
               section="staged"
-              onUnstageAll={() => unstageSection(status.staged)}
+              onUnstageAll={() => unstageFiles(status.staged)}
               onBulkUnstage={unstageFiles}
               partiallyStagedPaths={partiallyStagedPaths}
             />
             <FileList
               title="Changes"
-              files={matching(status.unstaged)}
+              files={status.unstaged}
               section="unstaged"
-              onStageAll={() => stageSection(status.unstaged)}
+              onStageAll={() => stageFiles(status.unstaged)}
               onBulkStage={stageFiles}
               partiallyStagedPaths={partiallyStagedPaths}
             />
             <FileList
               title="Untracked Files"
-              files={matching(status.untracked)}
+              files={status.untracked}
               section="untracked"
-              onStageAll={() => stageSection(status.untracked)}
+              onStageAll={() => stageFiles(status.untracked)}
               onBulkStage={stageFiles}
               partiallyStagedPaths={partiallyStagedPaths}
             />

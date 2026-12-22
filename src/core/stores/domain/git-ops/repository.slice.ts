@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { confirm } from "@/framework/stores/confirm";
 import { resetAllStores } from "@/framework/stores/registry";
 import { toast } from "@/framework/stores/toast";
 import type { RepoStatus } from "../../../../bindings";
@@ -16,9 +17,10 @@ export interface RepositorySlice {
 
   /**
    * Rejects when the repository cannot be opened. The one already open stays
-   * open then, in the backend as well as here.
+   * open then, in the backend as well as here. Resolves to false when the user
+   * chose to stay on it because of unsaved input.
    */
-  openRepository: (path: string) => Promise<void>;
+  openRepository: (path: string) => Promise<boolean>;
   /**
    * Adopt a repository the backend already has open (e.g. after a webview
    * reload) so the frontend shows it instead of the welcome screen. No-op
@@ -28,6 +30,27 @@ export interface RepositorySlice {
   refreshRepoStatus: () => Promise<void>;
   closeRepository: () => Promise<void>;
   clearRepoError: () => void;
+}
+
+/** Unsaved input does not survive leaving the repository: ask first. */
+async function mayLeaveRepository(): Promise<boolean> {
+  const { dirtyBladeIds } = getNavigationActor().getSnapshot().context;
+  if (Object.keys(dirtyBladeIds).length === 0) return true;
+  return confirm({
+    title: "Unsaved changes",
+    description:
+      "You have unsaved input that will be lost if you leave this repository.",
+    confirmLabel: "Discard and leave",
+    cancelLabel: "Stay",
+    danger: true,
+  });
+}
+
+/** Back to the root blade; the user has already agreed to lose the others. */
+function resetNavigation() {
+  const navigation = getNavigationActor();
+  navigation.send({ type: "RESET_STACK" });
+  navigation.send({ type: "CONFIRM_DISCARD" });
 }
 
 export const createRepositorySlice: StateCreator<
@@ -41,6 +64,10 @@ export const createRepositorySlice: StateCreator<
   repoError: null,
 
   openRepository: async (path: string) => {
+    const openPath = get().repoStatus?.repoPath;
+    if (openPath && openPath !== path && !(await mayLeaveRepository())) {
+      return false;
+    }
     set(
       { repoIsLoading: true, repoError: null },
       undefined,
@@ -64,7 +91,7 @@ export const createRepositorySlice: StateCreator<
           void queryClient.resetQueries();
         }
         if (isSwitch) {
-          getNavigationActor().send({ type: "RESET_STACK" });
+          resetNavigation();
           // The panels stay mounted, so nobody else reloads their lists.
           void Promise.allSettled([
             get().reloadBranchLists(),
@@ -75,15 +102,15 @@ export const createRepositorySlice: StateCreator<
             get().refreshGitflow(),
           ]);
         }
-      } else {
-        const errorMsg = getErrorMessage(result.error);
-        set(
-          { repoError: errorMsg, repoIsLoading: false },
-          undefined,
-          "gitOps:repo/openFail",
-        );
-        throw new Error(errorMsg);
+        return true;
       }
+      const errorMsg = getErrorMessage(result.error);
+      set(
+        { repoError: errorMsg, repoIsLoading: false },
+        undefined,
+        "gitOps:repo/openFail",
+      );
+      throw new Error(errorMsg);
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : String(e);
       if (!get().repoError) {
@@ -135,6 +162,7 @@ export const createRepositorySlice: StateCreator<
   },
 
   closeRepository: async () => {
+    if (!(await mayLeaveRepository())) return;
     try {
       await commands.closeRepository();
     } catch (e) {
@@ -143,8 +171,7 @@ export const createRepositorySlice: StateCreator<
     }
     // Atomically reset all registered stores (gitOps, uiState, blade stores)
     resetAllStores();
-    // Reset XState navigation FSM
-    getNavigationActor().send({ type: "RESET_STACK" });
+    resetNavigation();
   },
 
   clearRepoError: () =>

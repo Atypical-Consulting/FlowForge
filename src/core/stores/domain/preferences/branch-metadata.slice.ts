@@ -51,6 +51,7 @@ export const createBranchMetadataSlice: StateCreator<
       ...metaPinnedBranches,
       [repoPath]: [...existing, branchName],
     };
+    set({ metaPinnedBranches: updated }, false, "preferences:meta/pinBranch");
     try {
       const store = await getStore();
       await store.set("branch-pinned", updated);
@@ -58,7 +59,6 @@ export const createBranchMetadataSlice: StateCreator<
     } catch (e) {
       console.error("Failed to persist pinned branches:", e);
     }
-    set({ metaPinnedBranches: updated }, false, "preferences:meta/pinBranch");
   },
 
   unpinBranch: async (repoPath: string, branchName: string) => {
@@ -68,6 +68,7 @@ export const createBranchMetadataSlice: StateCreator<
       ...metaPinnedBranches,
       [repoPath]: existing.filter((b) => b !== branchName),
     };
+    set({ metaPinnedBranches: updated }, false, "preferences:meta/unpinBranch");
     try {
       const store = await getStore();
       await store.set("branch-pinned", updated);
@@ -75,7 +76,6 @@ export const createBranchMetadataSlice: StateCreator<
     } catch (e) {
       console.error("Failed to persist pinned branches:", e);
     }
-    set({ metaPinnedBranches: updated }, false, "preferences:meta/unpinBranch");
   },
 
   isBranchPinned: (repoPath: string, branchName: string) => {
@@ -95,6 +95,7 @@ export const createBranchMetadataSlice: StateCreator<
       ...metaRecentBranches,
       [repoPath]: [entry, ...filtered].slice(0, MAX_RECENT),
     };
+    set({ metaRecentBranches: updated }, false, "preferences:meta/recordVisit");
     try {
       const store = await getStore();
       await store.set("branch-recent", updated);
@@ -102,7 +103,6 @@ export const createBranchMetadataSlice: StateCreator<
     } catch (e) {
       console.error("Failed to persist recent branches:", e);
     }
-    set({ metaRecentBranches: updated }, false, "preferences:meta/recordVisit");
   },
 
   getMetaRecentBranches: (repoPath: string) => {
@@ -112,6 +112,11 @@ export const createBranchMetadataSlice: StateCreator<
   setMetaScopePreference: async (repoPath: string, scopeId: string) => {
     const { metaScopePreference } = get();
     const updated = { ...metaScopePreference, [repoPath]: scopeId };
+    set(
+      { metaScopePreference: updated },
+      false,
+      "preferences:meta/setScopePreference",
+    );
     try {
       const store = await getStore();
       await store.set("branch-scope", updated);
@@ -119,11 +124,6 @@ export const createBranchMetadataSlice: StateCreator<
     } catch (e) {
       console.error("Failed to persist scope preference:", e);
     }
-    set(
-      { metaScopePreference: updated },
-      false,
-      "preferences:meta/setScopePreference",
-    );
   },
 
   getMetaScopePreference: (repoPath: string) => {

@@ -5,7 +5,8 @@ import { Button } from "@/core/components/ui/button";
 interface BladeErrorBoundaryProps {
   children: ReactNode;
   bladeTitle: string;
-  onBack: () => void;
+  /** Absent on the root blade, which has nothing beneath it. */
+  onBack?: () => void;
 }
 
 interface BladeErrorBoundaryState {
@@ -48,10 +49,12 @@ export class BladeErrorBoundary extends Component<
             </p>
           </div>
           <div className="flex gap-2">
-            <Button variant="ghost" size="sm" onClick={this.props.onBack}>
-              <ArrowLeft className="w-4 h-4 mr-1" />
-              Go back
-            </Button>
+            {this.props.onBack && (
+              <Button variant="ghost" size="sm" onClick={this.props.onBack}>
+                <ArrowLeft className="w-4 h-4 mr-1" />
+                Go back
+              </Button>
+            )}
             <Button variant="ghost" size="sm" onClick={this.handleRetry}>
               <RotateCcw className="w-4 h-4 mr-1" />
               Retry

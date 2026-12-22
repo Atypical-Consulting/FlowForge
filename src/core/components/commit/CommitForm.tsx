@@ -49,9 +49,13 @@ export function stripCommentLines(text: string): string {
     .trim();
 }
 
+/** Unfinished messages by repository, for when the user comes back to one. */
+export const drafts = new Map<string, string>();
+
 export function CommitForm() {
   const [useConventional, setUseConventional] = useState(false);
-  const [message, setMessage] = useState("");
+  const repoPath = useGitOpsStore((s) => s.repoStatus?.repoPath ?? "");
+  const [message, setMessage] = useState(() => drafts.get(repoPath) ?? "");
   const { bladeStack, openBlade } = useBladeNavigation();
   const repoStatus = useGitOpsStore((s) => s.repoStatus) as
     | (RepoStatus & MergeStateFields)
@@ -102,9 +106,14 @@ export function CommitForm() {
       hasContent: message.trim().length > 0,
     });
 
-  // On another branch "the last commit" is not the one that was loaded.
+  // Once HEAD moved, by a checkout here or a commit in a terminal, "the last
+  // commit" is not the one that was loaded.
+  const headOid = useGitOpsStore(
+    (s) => s.branchList.find((b) => b.isHead)?.lastCommitOid,
+  );
   const headKey =
-    repoStatus && `${repoStatus.repoPath}\n${repoStatus.branchName}`;
+    repoStatus &&
+    `${repoStatus.repoPath}\n${repoStatus.branchName}\n${headOid}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: headKey is the trigger
   useEffect(() => {
     if (amendPrefill.amend) toggleAmend(false);
@@ -155,6 +164,18 @@ export function CommitForm() {
     }
   }, [operationInProgress, mergeMessage, message]);
 
+  // Only the user's own words: not a message prepared by git or by amend.
+  const isPrepared =
+    prefilledMergeMessage.current !== null &&
+    message === stripCommentLines(prefilledMergeMessage.current);
+  const draft =
+    amendPrefill.amend && message === replacedDraft.current.prefilled
+      ? replacedDraft.current.draft
+      : message;
+  useEffect(() => {
+    drafts.set(repoPath, isPrepared ? "" : draft);
+  }, [repoPath, isPrepared, draft]);
+
   const { data: result } = useQuery({
     queryKey: ["stagingStatus"],
     queryFn: () => commands.getStagingStatus(),
@@ -188,7 +209,7 @@ export function CommitForm() {
   return (
     <div className="border-t border-ctp-surface0 p-3 bg-ctp-crust">
       {/* Mode toggle */}
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex items-center justify-between gap-2 mb-3">
         <span className="text-sm font-medium text-ctp-subtext1">Commit</span>
         {isCCActive && (
           <div className="flex items-center gap-2">
@@ -292,7 +313,7 @@ export function CommitForm() {
           />
 
           {/* Character count and guidance */}
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
               <ShortcutTooltip
                 shortcut={amendShortcut}

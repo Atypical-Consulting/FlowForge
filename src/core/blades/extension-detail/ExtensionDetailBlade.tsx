@@ -217,9 +217,7 @@ export function ExtensionDetailBlade({
           <div className="flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 text-ctp-red shrink-0 mt-0.5" />
             <div>
-              <p className="text-sm font-medium text-ctp-red">
-                Activation Error
-              </p>
+              <p className="text-sm font-medium text-ctp-red">Not running</p>
               <p className="text-xs text-ctp-red/80 mt-1">{extension.error}</p>
             </div>
           </div>

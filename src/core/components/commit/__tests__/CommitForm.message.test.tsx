@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -29,17 +30,28 @@ vi.mock(
 
 import { useConfirmStore } from "@/framework/stores/confirm";
 import { useGitOpsStore } from "../../../stores/domain/git-ops";
-import { createRepoStatus } from "../../../test-utils/mocks/tauri-commands";
-import { CommitForm } from "../CommitForm";
+import {
+  createBranchInfo,
+  createRepoStatus,
+} from "../../../test-utils/mocks/tauri-commands";
+import { CommitForm, drafts } from "../CommitForm";
 
 const box = () => screen.getByPlaceholderText("Commit message...");
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const amendBox = () =>
   screen.getByRole("checkbox", { name: "Amend last commit" });
 
+const renderForm = () =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CommitForm />
+    </QueryClientProvider>,
+  );
+
 /** What the user typed is only ever cleared by the commit that used it. */
 describe("CommitForm message", () => {
   beforeEach(() => {
+    drafts.clear();
     vi.clearAllMocks();
     mocks.getStagingStatus.mockResolvedValue({
       status: "ok",
@@ -50,11 +62,7 @@ describe("CommitForm message", () => {
       data: { fullMessage: "last commit" },
     });
     useGitOpsStore.setState({ repoStatus: createRepoStatus() });
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CommitForm />
-      </QueryClientProvider>,
-    );
+    renderForm();
   });
 
   it("keeps text typed while the commit was still running", async () => {
@@ -132,5 +140,39 @@ describe("CommitForm message", () => {
     );
     expect(amendBox()).not.toBeChecked();
     expect(box()).toHaveValue("my draft");
+  });
+  it("leaves amend when a commit arrives from outside", async () => {
+    const headAt = (lastCommitOid: string) =>
+      act(() =>
+        useGitOpsStore.setState({
+          branchList: [createBranchInfo({ isHead: true, lastCommitOid })],
+        }),
+      );
+    headAt("aaa");
+    fireEvent.click(amendBox());
+    await waitFor(() => expect(box()).toHaveValue("last commit"));
+    expect(amendBox()).toBeChecked();
+
+    headAt("bbb"); // `git commit` in a terminal
+    expect(amendBox()).not.toBeChecked();
+    expect(box()).toHaveValue("");
+  });
+
+  it("finds the draft of a repository back after visiting another", async () => {
+    const visit = (repoPath: string) => {
+      cleanup(); // the repository view is remounted for each repository
+      useGitOpsStore.setState({ repoStatus: createRepoStatus({ repoPath }) });
+      renderForm();
+    };
+    visit("/a");
+    type("half-written");
+    visit("/b");
+    expect(box()).toHaveValue("");
+    fireEvent.click(amendBox());
+    await waitFor(() => expect(box()).toHaveValue("last commit"));
+    visit("/a");
+    expect(box()).toHaveValue("half-written");
+    visit("/b"); // the amend text is not a draft
+    expect(box()).toHaveValue("");
   });
 });

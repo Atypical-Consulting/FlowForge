@@ -55,11 +55,11 @@ export function Header() {
   const handleRepoSwitch = useCallback(
     async (path: string) => {
       try {
-        await openRepository(path);
+        if (!(await openRepository(path))) return;
         await addRecentRepo(path);
 
-        const repoName = path.split(/[/\\]/).filter(Boolean).pop() || path;
-        toast.success(`Switched to ${repoName}`);
+        const { repoStatus } = useRepositoryStore.getState();
+        toast.success(`Switched to ${repoStatus?.repoName ?? path}`);
       } catch (e) {
         toast.error(
           `Failed to switch repository: ${e instanceof Error ? e.message : String(e)}`,
@@ -116,7 +116,7 @@ export function Header() {
 
   // Perform the actual branch switch (local or remote)
   const performBranchSwitch = useCallback(
-    async (branchName: string, isRemote: boolean) => {
+    async (branchName: string, isRemote: boolean): Promise<boolean> => {
       try {
         const success = isRemote
           ? await checkoutRemoteBranch(branchName)
@@ -134,6 +134,7 @@ export function Header() {
           }
           await refreshStatus();
           toast.info(`Switched to ${localName}`);
+          return true;
         } else {
           // The store returns false and records the reason (e.g. local
           // changes that the checkout would overwrite); surface it.
@@ -149,6 +150,7 @@ export function Header() {
           `Failed to switch branch: ${e instanceof Error ? e.message : String(e)}`,
         );
       }
+      return false;
     },
     [
       checkoutBranch,
@@ -181,10 +183,17 @@ export function Header() {
       `Auto-stash before switching to ${branchName}`,
       true,
     );
-    if (stashed) {
-      await performBranchSwitch(branchName, isRemote);
-    } else {
-      toast.error("Failed to stash changes");
+    if (!stashed) {
+      const reason = useBranchStore.getState().stashError;
+      toast.error(
+        reason
+          ? `Could not stash your changes: ${reason}`
+          : "Could not stash your changes",
+      );
+      return;
+    }
+    if (!(await performBranchSwitch(branchName, isRemote))) {
+      toast.warning("Your changes are kept in the latest stash");
     }
   }, [stashConfirmTarget, saveStash, performBranchSwitch]);
 

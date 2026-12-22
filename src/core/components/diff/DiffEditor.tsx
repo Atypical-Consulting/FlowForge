@@ -12,6 +12,10 @@ import { useEffect, useMemo, useRef } from "react";
  * them, which Monaco reports as an uncaught "TextModel got disposed before
  * DiffEditorWidget model got reset". React runs a parent's cleanup before its
  * children's, so detaching the models here comes first.
+ *
+ * `keepCurrent*Model` stops the library from disposing them at all: it calls
+ * `onMount` one render after creating the editor, and an unmount in between
+ * leaves nothing here to detach.
  */
 export function DiffEditor({ onMount, options, ...props }: DiffEditorProps) {
   const editorRef = useRef<Parameters<DiffOnMount>[0] | null>(null);
@@ -36,6 +40,8 @@ export function DiffEditor({ onMount, options, ...props }: DiffEditorProps) {
   return (
     <MonacoDiffEditor
       {...props}
+      keepCurrentOriginalModel
+      keepCurrentModifiedModel
       options={allOptions}
       onMount={(editor, monaco) => {
         editorRef.current = editor;

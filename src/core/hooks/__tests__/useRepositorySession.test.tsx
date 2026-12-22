@@ -30,6 +30,13 @@ function setup() {
 const navigation = () => getNavigationActor().getSnapshot();
 
 describe("useRepositorySession", () => {
+  it("knows what can be undone as soon as a repository is opened", () => {
+    const loadUndoInfo = vi.fn(async () => {});
+    useGitOpsStore.setState({ loadUndoInfo, repoStatus: null });
+    setup();
+    expect(loadUndoInfo).toHaveBeenCalledOnce();
+  });
+
   it("forgets the previous repository when another one is opened", () => {
     const queryClient = setup();
     queryClient.setQueryData(["stagingStatus"], { unstaged: ["README.md"] });

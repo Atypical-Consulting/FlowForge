@@ -6,7 +6,7 @@ import { Loader2 } from "lucide-react";
  */
 export function BladeContentLoading() {
   return (
-    <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
+    <div className="flex-1 h-full flex items-center justify-center bg-ctp-mantle">
       <Loader2 className="w-5 h-5 animate-spin text-ctp-overlay1" />
     </div>
   );

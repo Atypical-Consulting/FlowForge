@@ -15,6 +15,11 @@ export const REPOSITORY_QUERY_KEYS: readonly (readonly string[])[] = [
   // Conflicted-file list of the conflict-resolution blade: changes with the
   // index (merge, abort, `git add` of a resolved file from a terminal).
   ["conflictFiles"],
+  // Contents of what is open: a file of HEAD, the repository browser, a diff.
+  ["repoFile"],
+  ["repoFiles"],
+  ["fileDiff"],
+  ["fileDiffHunks"],
 ];
 
 /**

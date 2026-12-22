@@ -9,6 +9,9 @@ export interface StagingSlice {
   stagingSelectedFile: FileChange | null;
   stagingSelectedSection: "staged" | "unstaged" | "untracked" | null;
   stagingViewMode: ViewMode;
+  /** Text the paths of the listed files must contain. */
+  stagingFilter: string;
+  stagingConflictsOnly: boolean;
   stagingScrollPositions: Record<string, number>;
   stagingFileListScrollTop: number;
   selectFile: (
@@ -16,6 +19,8 @@ export interface StagingSlice {
     section?: "staged" | "unstaged" | "untracked",
   ) => void;
   setStagingViewMode: (mode: ViewMode) => void;
+  setStagingFilter: (filter: string) => void;
+  setStagingConflictsOnly: (conflictsOnly: boolean) => void;
   saveStagingScrollPosition: (filePath: string, scrollTop: number) => void;
   setStagingFileListScrollTop: (top: number) => void;
   clearStagingScrollPositions: () => void;
@@ -31,6 +36,8 @@ export const createStagingSlice: StateCreator<
   stagingSelectedFile: null,
   stagingSelectedSection: null,
   stagingViewMode: "tree",
+  stagingFilter: "",
+  stagingConflictsOnly: false,
   stagingScrollPositions: {},
   stagingFileListScrollTop: 0,
   selectFile: (file, section) =>
@@ -41,6 +48,14 @@ export const createStagingSlice: StateCreator<
     ),
   setStagingViewMode: (mode) =>
     set({ stagingViewMode: mode }, false, "uiState:staging/setViewMode"),
+  setStagingFilter: (filter) =>
+    set({ stagingFilter: filter }, false, "uiState:staging/setFilter"),
+  setStagingConflictsOnly: (conflictsOnly) =>
+    set(
+      { stagingConflictsOnly: conflictsOnly },
+      false,
+      "uiState:staging/setConflictsOnly",
+    ),
   saveStagingScrollPosition: (filePath, scrollTop) =>
     set(
       (state) => ({

@@ -81,3 +81,17 @@ it("keeps the address to correct after a failure", async () => {
     "https://example.com/demo",
   );
 });
+
+it("explains a manifest it cannot read, and removes the download", async () => {
+  vi.spyOn(commands, "extensionFetchManifest").mockResolvedValue({
+    status: "ok",
+    data: { manifestJson: "{ not json", tempPath: "/tmp/broken" },
+  });
+  const cancel = vi
+    .spyOn(commands, "extensionCancelInstall")
+    .mockResolvedValue({ status: "ok", data: null });
+  render(<Harness />);
+  fetchManifest();
+  expect(await screen.findByText(/cannot be read/)).toBeInTheDocument();
+  expect(cancel).toHaveBeenCalledWith("/tmp/broken");
+});

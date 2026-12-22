@@ -19,23 +19,24 @@ export interface BulkOperationResult {
  * Always protects the common integration branch names
  * (main/master/develop, plus development/dev when Gitflow is initialized).
  *
- * When available, also protects the actual current branch so the branch
- * the user is on can never be bulk-deleted. Note: the `GitflowContext`
- * binding does not (yet) expose the repository's configured Gitflow
- * main/develop branch names, so repositories using non-standard names
- * (e.g. develop="integration", main="trunk") are NOT protected here by
- * those custom names. The backend `batch_delete_branches` command remains
- * the authoritative guard (it refuses the current HEAD branch and, when
- * `force` is false, unmerged branches).
+ * When available, also protects the main and develop branches of the
+ * repository's own Gitflow configuration, and the current branch. The backend
+ * refuses the current HEAD and, unless `force` is set, unmerged branches; it
+ * knows nothing of the others.
  */
 export function getProtectedBranches(
   gitflowStatus: GitflowStatus | null,
 ): Set<string> {
   const protected_ = new Set(["main", "master", "develop"]);
 
-  if (gitflowStatus?.context?.isInitialized) {
+  const { isInitialized, config } = gitflowStatus?.context ?? {};
+  if (isInitialized) {
     protected_.add("development");
     protected_.add("dev");
+    if (config) {
+      protected_.add(config.mainBranch);
+      protected_.add(config.developBranch);
+    }
   }
 
   // Defensively protect the current branch when known. The backend also

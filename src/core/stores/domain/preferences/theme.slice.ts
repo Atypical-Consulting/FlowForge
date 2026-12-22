@@ -80,21 +80,19 @@ export const createThemeSlice: StateCreator<
   },
 
   setTheme: async (theme) => {
+    const resolved = resolveTheme(theme);
+    applyTheme(resolved);
+    set(
+      { themePreference: theme, themeResolved: resolved },
+      false,
+      "preferences:theme/set",
+    );
     try {
       const store = await getStore();
       await store.set("theme", theme);
       await store.save();
-
-      const resolved = resolveTheme(theme);
-      applyTheme(resolved);
-
-      set(
-        { themePreference: theme, themeResolved: resolved },
-        false,
-        "preferences:theme/set",
-      );
     } catch (e) {
-      console.error("Failed to set theme:", e);
+      console.error("Failed to save the theme:", e);
     }
   },
 });

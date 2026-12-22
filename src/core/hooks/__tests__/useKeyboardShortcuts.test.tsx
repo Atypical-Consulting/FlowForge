@@ -122,8 +122,14 @@ describe("while a field has focus", () => {
 });
 
 describe("git operations", () => {
+  beforeEach(() => {
+    useToastStore.getState().clearAll();
+    vi.spyOn(commands, "getRemotes").mockResolvedValue({
+      status: "ok",
+      data: [{ name: "origin", url: "" }],
+    });
+  });
   const toasts = () => useToastStore.getState().toasts;
-  beforeEach(() => useToastStore.getState().clearAll());
 
   it("reports a refused stage-all instead of announcing success", async () => {
     vi.spyOn(commands, "stageAll").mockResolvedValue({
@@ -138,9 +144,12 @@ describe("git operations", () => {
   });
 
   it("does not start a second push while one is running", async () => {
-    const push = vi
-      .spyOn(commands, "pushToRemote")
-      .mockReturnValue(new Promise(() => {}));
+    let stop = () => {};
+    const push = vi.spyOn(commands, "pushToRemote").mockReturnValue(
+      new Promise((_, reject) => {
+        stop = () => reject(new Error("stopped"));
+      }),
+    );
     render(<Harness />);
     const init = { ctrlKey: true, shiftKey: true };
     press("u", "KeyU", init);
@@ -149,6 +158,7 @@ describe("git operations", () => {
     press("u", "KeyU", init);
     await act(async () => {});
     expect(push).toHaveBeenCalledOnce();
+    await act(async () => stop());
   });
 });
 
@@ -180,6 +190,13 @@ it("syncs with the default remote chosen in the settings", async () => {
     .spyOn(commands, "pushToRemote")
     .mockReturnValue(new Promise(() => {}));
   const { settingsData } = usePreferencesStore.getState();
+  vi.spyOn(commands, "getRemotes").mockResolvedValue({
+    status: "ok",
+    data: [
+      { name: "origin", url: "" },
+      { name: "upstream", url: "" },
+    ],
+  });
   usePreferencesStore.setState({
     settingsData: {
       ...settingsData,
