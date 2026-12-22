@@ -611,4 +611,26 @@ describe("useGitOpsStore", () => {
       ]);
     });
   });
+
+  describe("Undo slice", () => {
+    it("says why an undo failed", async () => {
+      useGitOpsStore.setState({
+        undoInfo: {
+          canUndo: true,
+          description: "Undo commit",
+          reflogMessage: null,
+          targetOid: null,
+        },
+      });
+      mockCommands.undoLastOperation.mockResolvedValueOnce(
+        err({ type: "DirtyWorkingDirectory" }),
+      );
+
+      expect(await useGitOpsStore.getState().performUndo()).toBe(false);
+
+      expect(useToastStore.getState().toasts.at(-1)?.message).toBe(
+        "Undo failed: You have uncommitted changes; commit or stash them first",
+      );
+    });
+  });
 });
