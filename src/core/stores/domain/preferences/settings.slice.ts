@@ -169,7 +169,8 @@ export const createSettingsSlice: StateCreator<
   setWindowDecorations: async (mode) => {
     await get().updateSetting("window", "decorations", mode);
     try {
-      await applyWindowDecorations(mode);
+      // In turn too: "auto" asks the backend first and could land last.
+      await enqueue(() => applyWindowDecorations(mode));
     } catch (e) {
       console.error("Failed to apply window decorations:", e);
     }
