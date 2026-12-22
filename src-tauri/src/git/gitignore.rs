@@ -268,7 +268,8 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
         ];
 
         for (marker, project_type, templates) in markers {
-            if dir.join(marker).exists() {
+            let known = types.iter().any(|t: &DetectedProject| t.project_type == project_type);
+            if !known && dir.join(marker).exists() {
                 types.push(DetectedProject {
                     project_type: project_type.to_string(),
                     marker_file: marker.to_string(),
@@ -315,22 +316,27 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
                 let name = entry.file_name();
                 let name_str = name.to_string_lossy();
 
-                if name_str.ends_with(".csproj") || name_str.ends_with(".sln") {
+                let known = |kind: &str| types.iter().any(|t| t.project_type == kind);
+
+                if (name_str.ends_with(".csproj") || name_str.ends_with(".sln"))
+                    && !known("C# / .NET")
+                {
                     types.push(DetectedProject {
                         project_type: "C# / .NET".to_string(),
                         marker_file: name_str.to_string(),
                         recommended_templates: vec!["VisualStudio".to_string()],
                     });
-                    break;
                 }
 
-                if name_str.ends_with(".xcodeproj") || name_str == "Package.swift" {
+                let known = |kind: &str| types.iter().any(|t| t.project_type == kind);
+                if (name_str.ends_with(".xcodeproj") || name_str == "Package.swift")
+                    && !known("Swift / Xcode")
+                {
                     types.push(DetectedProject {
                         project_type: "Swift / Xcode".to_string(),
                         marker_file: name_str.to_string(),
                         recommended_templates: vec!["Swift".to_string()],
                     });
-                    break;
                 }
             }
         }
@@ -448,5 +454,19 @@ mod tests {
         for name in detected.detected_types.iter().flat_map(|d| &d.recommended_templates) {
             assert!(bundled.iter().any(|t| &t.name == name), "no template {name}");
         }
+    }
+
+    #[tokio::test]
+    async fn each_project_type_is_detected_once() {
+        let dir = tempfile::TempDir::new().unwrap();
+        for marker in ["requirements.txt", "setup.py", "A.sln", "B.csproj", "Package.swift"] {
+            std::fs::write(dir.path().join(marker), "").unwrap();
+        }
+
+        let detected = detect_project_type(dir.path().display().to_string()).await.unwrap();
+
+        let mut types: Vec<_> = detected.detected_types.into_iter().map(|d| d.project_type).collect();
+        types.sort();
+        assert_eq!(types, ["C# / .NET", "Python", "Swift / Xcode"]);
     }
 }
