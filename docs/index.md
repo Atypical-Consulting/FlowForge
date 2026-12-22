@@ -28,5 +28,5 @@ features:
   - title: Conventional Commits
     details: Write structured commit messages with a guided editor, live preview, scope autocomplete, and reusable templates. Ships as a toggleable built-in extension.
   - title: Extensible Platform
-    details: Most of FlowForge is made of built-in extensions you can turn on and off — such as GitHub, Gitflow, Conventional Commits, Worktrees, and the file viewers — plus sandbox infrastructure for future third-party extensions.
+    details: Most of FlowForge is made of built-in extensions you can turn on and off — such as GitHub, Gitflow, Conventional Commits, Worktrees, and the file viewers. Only built-in extensions run for now.
 ---
