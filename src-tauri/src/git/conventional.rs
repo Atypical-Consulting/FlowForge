@@ -555,8 +555,10 @@ pub fn extract_scopes_from_history(
         })
         .collect();
 
-    // Sort by frequency descending
-    suggestions.sort_by_key(|b| std::cmp::Reverse(b.usage_count));
+    // Sort by frequency descending, then by name so that the order is stable
+    suggestions.sort_by(|a, b| {
+        b.usage_count.cmp(&a.usage_count).then_with(|| a.scope.cmp(&b.scope))
+    });
 
     // Limit results
     suggestions.truncate(limit);
@@ -960,5 +962,24 @@ mod tests {
         };
         let files = [file("src/caf\u{e9}/a.ts"), file("src/caf\u{e9}/b.ts")];
         assert_eq!(infer_scope_from_files(&files).as_deref(), Some("caf\u{e9}"));
+    }
+
+    #[test]
+    fn equally_used_scopes_keep_a_stable_order() {
+        let commits: Vec<CommitSummary> = (0..40)
+            .map(|i| CommitSummary {
+                oid: String::new(),
+                short_oid: String::new(),
+                message_subject: format!("fix(s{:02}): x", i % 20),
+                author_name: String::new(),
+                author_email: String::new(),
+                timestamp_ms: 0.0,
+            })
+            .collect();
+        let scopes: Vec<String> = extract_scopes_from_history(&commits, 3)
+            .into_iter()
+            .map(|s| s.scope)
+            .collect();
+        assert_eq!(scopes, ["s00", "s01", "s02"]);
     }
 }
