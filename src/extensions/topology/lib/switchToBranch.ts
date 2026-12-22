@@ -1,5 +1,8 @@
 import { toast } from "@/framework/stores/toast";
-import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
+import {
+  selectCurrentBranchName,
+  useGitOpsStore,
+} from "../../../core/stores/domain/git-ops";
 import { usePreferencesStore } from "../../../core/stores/domain/preferences";
 
 /** Check out a branch; for `origin/x`, the local branch `x` that tracks it. */
@@ -18,10 +21,9 @@ export async function switchToBranch(
   }
   const repoPath = store.repoStatus?.repoPath;
   if (repoPath)
-    await usePreferencesStore
-      .getState()
-      .recordBranchVisit(
-        repoPath,
-        isRemote ? name.replace(/^[^/]+\//, "") : name,
-      );
+    await usePreferencesStore.getState().recordBranchVisit(
+      repoPath,
+      // The name of a remote may contain slashes too: ask where HEAD is.
+      selectCurrentBranchName(useGitOpsStore.getState()),
+    );
 }
