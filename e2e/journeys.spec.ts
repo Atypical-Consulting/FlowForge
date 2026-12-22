@@ -1,4 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { type App, expect, type Repo, test } from "./fixtures";
@@ -629,4 +631,52 @@ test("conflict: a file renamed differently by both sides", async ({
   await page.getByLabel("Mark file as resolved and stage it").click();
   await expect(page.getByText("No merge conflicts detected")).toBeVisible();
   expect(repo.git("ls-files", "*.txt")).toBe("ours.txt");
+});
+
+test("recent repositories list the repository, not the folder picked in it", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await app.launch();
+  app.dialogAnswers.push(join(repo.path, "src"));
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Open Repository" })
+    .click();
+  await expect(page.getByLabel("Branch: main")).toBeVisible();
+  const recent = () =>
+    (
+      app.settings["recent-repositories"] as { name: string }[] | undefined
+    )?.map((r) => r.name);
+  await expect
+    .poll(recent)
+    .toEqual([repo.git("rev-parse", "--show-toplevel").split("/").pop()]);
+});
+
+test("an extension is fetched with the saved credentials", async ({
+  app,
+  repo,
+}) => {
+  const seen: (string | undefined)[] = [];
+  const server = createServer((request, response) => {
+    seen.push(request.headers.authorization);
+    response.writeHead(request.headers.authorization ? 404 : 401, {
+      "WWW-Authenticate": 'Basic realm="git"',
+    });
+    response.end();
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  repo.git("config", "--global", "credential.helper", "store");
+  await app.launch();
+  writeFileSync(
+    join(app.home, ".git-credentials"),
+    `http://me:secret@${host}\n`,
+  );
+  await app.backend.call("extension_fetch_manifest", {
+    gitUrl: `http://${host}/me/private.git`,
+  });
+  server.close();
+  expect(seen).toContain(`Basic ${btoa("me:secret")}`);
 });
