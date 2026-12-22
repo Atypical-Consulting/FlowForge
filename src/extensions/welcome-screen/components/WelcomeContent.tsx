@@ -1,5 +1,4 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
 import { AlertCircle, FolderOpen, GitFork } from "lucide-react";
 import { motion } from "motion/react";
 import { Suspense, useCallback, useEffect, useState } from "react";
@@ -13,6 +12,7 @@ import { commands } from "../../../bindings";
 import logo from "../../../core/assets/logo.png";
 import { Button } from "../../../core/components/ui/button";
 import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
+import { pickFolder } from "../../../core/lib/pickFolder";
 import { modKeyLabel } from "../../../core/lib/platform";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
 import { CloneForm } from "../../../extensions/repository/components/CloneForm";
@@ -76,13 +76,9 @@ export function WelcomeContent() {
     try {
       clearError();
       setPendingInitPath(null);
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: "Open Git Repository",
-      });
+      const selected = await pickFolder("Open Git Repository");
 
-      if (selected && typeof selected === "string") {
+      if (selected) {
         await openOrOfferInit(selected);
       }
     } catch (e) {

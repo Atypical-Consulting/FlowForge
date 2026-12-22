@@ -6,18 +6,11 @@ import { commands } from "../../../bindings";
 import { useBladeNavigation } from "../../hooks/useBladeNavigation";
 import { bladeTypeForFile } from "../../lib/fileDispatch";
 import { resolveRelativePath } from "../../lib/resolveRelativePath";
+import { scrollToHeading } from "./scrollToHeading";
 
 interface MarkdownLinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
   /** Current file path for resolving relative links */
   currentFilePath: string;
-}
-
-function decodeFragment(fragment: string): string {
-  try {
-    return decodeURIComponent(fragment);
-  } catch {
-    return fragment;
-  }
 }
 
 export function MarkdownLink({
@@ -35,12 +28,11 @@ export function MarkdownLink({
 
     // Anchor links (same page)
     if (href.startsWith("#")) {
-      const name = decodeFragment(href.slice(1)).replace(/^user-content-/, "");
       // Several documents can be on screen (issue comments): stay in this one
-      e.currentTarget
-        .closest("[data-markdown-root]")
-        ?.querySelector(`[id=${JSON.stringify(`user-content-${name}`)}]`)
-        ?.scrollIntoView();
+      scrollToHeading(
+        e.currentTarget.closest("[data-markdown-root]"),
+        href.slice(1),
+      );
       return;
     }
 
@@ -63,7 +55,7 @@ export function MarkdownLink({
       replaceBlade({
         type: "viewer-markdown",
         title: resolvedPath.split("/").pop() || "Markdown",
-        props: { filePath: resolvedPath },
+        props: { filePath: resolvedPath, anchor: href.split("#")[1] },
       });
       return;
     }

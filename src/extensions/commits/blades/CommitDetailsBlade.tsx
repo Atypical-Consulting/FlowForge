@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, Clock, Copy, GitCommit, Loader2, User } from "lucide-react";
 import { useState } from "react";
+import { copyText } from "@/core/lib/copyText";
 import { useBlade } from "@/framework/layout/bladeContext";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
@@ -59,7 +60,7 @@ export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
   const body = bodyLines.join("\n").trim();
 
   const handleCopySha = async () => {
-    await navigator.clipboard.writeText(details.oid);
+    if (!(await copyText(details.oid))) return;
     setCopied(true);
     toast.success("SHA copied to clipboard");
     setTimeout(() => setCopied(false), 2000);

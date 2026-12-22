@@ -11,7 +11,8 @@ import { useInsightsStore } from "../insightsStore";
 import { countActiveBranches } from "../lib/branchStats";
 
 export function InsightsDashboardBlade() {
-  const { insights, branchHealth, isLoading, error } = useInsightsData();
+  const { insights, branchHealth, branchHealthError, isLoading, error } =
+    useInsightsData();
   const timeRange = useInsightsStore((s) => s.timeRange);
   const setTimeRange = useInsightsStore((s) => s.setTimeRange);
 
@@ -84,7 +85,13 @@ export function InsightsDashboardBlade() {
                 icon={GitBranch}
                 isLoading={isLoading}
               >
-                <BranchHealthOverview branches={branchHealth} />
+                {branchHealthError && branchHealth.length === 0 ? (
+                  <p role="alert" className="text-xs text-ctp-red">
+                    Could not read the branches: {branchHealthError}
+                  </p>
+                ) : (
+                  <BranchHealthOverview branches={branchHealth} />
+                )}
               </DashboardCard>
             </div>
           </motion.div>

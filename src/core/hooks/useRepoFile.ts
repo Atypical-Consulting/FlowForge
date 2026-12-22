@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { commands } from "../../bindings";
+import { orThrow } from "../lib/orThrow";
 import { useGitOpsStore } from "../stores/domain/git-ops";
 
 /**
@@ -12,17 +13,7 @@ export function useRepoFile(filePath: string) {
   const repoPath = useGitOpsStore((s) => s.repoStatus?.repoPath);
   return useQuery({
     queryKey: ["repoFile", repoPath, filePath],
-    queryFn: async () => {
-      const result = await commands.readRepoFile(filePath);
-      if (result.status === "ok") {
-        return result.data;
-      }
-      throw new Error(
-        result.error.type === "EmptyRepository"
-          ? "Repository has no commits"
-          : `Failed to read file: ${filePath}`,
-      );
-    },
+    queryFn: () => orThrow(commands.readRepoFile(filePath)),
     // HEAD moves with every commit and checkout: always re-read on mount
     staleTime: 0,
     retry: 1,

@@ -107,10 +107,12 @@ export function BladeContainer({
       )}
 
       {/* One flat keyed list: a blade keeps its state (scroll, search, focus)
-          when another opens beside it. Without room, the parent only hides. */}
-      {bladeStack.slice(firstPane).flatMap((blade, i) => {
-        const index = firstPane + i;
+          when another opens beside it. Without room, the parent only hides, and
+          so does an older blade while it holds unsaved input. */}
+      {bladeStack.flatMap((blade, index) => {
+        if (index < firstPane && !dirtyBladeIds[blade.id]) return [];
         const isParent = index < last;
+        const isVisible = !isParent || (index === firstPane && isParentVisible);
         const key = `${blade.id}:${blade.type}`;
         const pane = (
           <motion.section
@@ -118,7 +120,7 @@ export function BladeContainer({
             data-blade={blade.id}
             tabIndex={-1}
             aria-label={blade.title}
-            hidden={isParent && !isParentVisible}
+            hidden={!isVisible}
             initial={
               lastAction === "push"
                 ? { opacity: 0, x: 24 }
@@ -149,11 +151,11 @@ export function BladeContainer({
             </BladeContext.Provider>
           </motion.section>
         );
-        if (!isParent || !isParentVisible) return [pane];
+        if (!isParent || !isVisible) return [pane];
         return [
           pane,
           <BladeResizer
-            key="resizer"
+            key={`resizer:${blade.id}`}
             title={blade.title}
             width={parentWidth}
             min={MIN_PARENT_WIDTH}

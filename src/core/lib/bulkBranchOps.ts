@@ -1,5 +1,6 @@
-import type { BatchDeleteResult, GitflowStatus } from "../../bindings";
+import type { GitflowStatus } from "../../bindings";
 import { commands } from "../../bindings";
+import { orThrow } from "./orThrow";
 
 export interface BulkDeleteOptions {
   branchNames: string[];
@@ -56,31 +57,15 @@ export function getProtectedBranches(
 export async function bulkDeleteBranches(
   options: BulkDeleteOptions,
 ): Promise<BulkOperationResult> {
-  try {
-    const result = await commands.batchDeleteBranches(
-      options.branchNames,
-      options.force,
-    );
-
-    if (result.status === "ok") {
-      const data: BatchDeleteResult = result.data;
-      return {
-        succeeded: data.results.filter((r) => r.deleted).map((r) => r.name),
-        failed: data.results
-          .filter((r) => !r.deleted)
-          .map((r) => ({ name: r.name, error: r.error ?? "Unknown error" })),
-        totalDeleted: data.totalDeleted,
-        totalFailed: data.totalFailed,
-      };
-    }
-
-    // Command-level error
-    throw new Error(
-      typeof result.error === "string"
-        ? result.error
-        : JSON.stringify(result.error),
-    );
-  } catch (e) {
-    throw e instanceof Error ? e : new Error(String(e));
-  }
+  const data = await orThrow(
+    commands.batchDeleteBranches(options.branchNames, options.force),
+  );
+  return {
+    succeeded: data.results.filter((r) => r.deleted).map((r) => r.name),
+    failed: data.results
+      .filter((r) => !r.deleted)
+      .map((r) => ({ name: r.name, error: r.error ?? "Unknown error" })),
+    totalDeleted: data.totalDeleted,
+    totalFailed: data.totalFailed,
+  };
 }

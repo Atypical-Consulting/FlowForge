@@ -2,12 +2,14 @@ import type { StateCreator } from "zustand";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
 import { confirm } from "@/framework/stores/confirm";
 import { resetAllStores } from "@/framework/stores/registry";
-import { toast } from "@/framework/stores/toast";
+import { toast, useToastStore } from "@/framework/stores/toast";
 import type { RepoStatus } from "../../../../bindings";
 import { commands } from "../../../../bindings";
+import { useConventionalStore } from "../../../../extensions/conventional-commits/store";
 import { getErrorMessage } from "../../../lib/errors";
 import { queryClient } from "../../../lib/queryClient";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface RepositorySlice {
@@ -35,7 +37,10 @@ export interface RepositorySlice {
 /** Unsaved input does not survive leaving the repository: ask first. */
 async function mayLeaveRepository(): Promise<boolean> {
   const { dirtyBladeIds } = getNavigationActor().getSnapshot().context;
-  if (Object.keys(dirtyBladeIds).length === 0) return true;
+  // Kept while its form is closed, so no blade can speak for it.
+  const { description, body } = useConventionalStore.getState();
+  if (!description && !body && Object.keys(dirtyBladeIds).length === 0)
+    return true;
   return confirm({
     title: "Unsaved changes",
     description:
@@ -44,6 +49,17 @@ async function mayLeaveRepository(): Promise<boolean> {
     cancelLabel: "Stay",
     danger: true,
   });
+}
+
+/**
+ * Nothing of the repository being left may survive: selections, lists, open
+ * blades, or a "Push now" that would push the next repository.
+ */
+function forgetRepository() {
+  resetAllStores();
+  useToastStore.setState(({ toasts }) => ({
+    toasts: toasts.filter((t) => !t.action),
+  }));
 }
 
 /** Back to the root blade; the user has already agreed to lose the others. */
@@ -100,9 +116,7 @@ export const createRepositorySlice: StateCreator<
           const previousPath = get().repoStatus?.repoPath;
           const isSwitch =
             !!previousPath && previousPath !== result.data.repoPath;
-          // Nothing of the previous repository may survive: selections, lists,
-          // open blades, cached history.
-          if (isSwitch) resetAllStores();
+          if (isSwitch) forgetRepository();
           set(
             { repoStatus: result.data, repoIsLoading: false },
             undefined,
@@ -166,9 +180,10 @@ export const createRepositorySlice: StateCreator<
     const { repoStatus } = get();
     if (!repoStatus) return;
 
+    const isCurrent = trackRepository(get, "status");
     try {
       const result = await commands.getRepositoryStatus();
-      if (get().repoStatus?.repoPath !== repoStatus.repoPath) return;
+      if (!isCurrent()) return;
       // Refreshed on every file change: keep the object when nothing moved, so
       // its many subscribers do not re-run for nothing.
       if (
@@ -191,8 +206,7 @@ export const createRepositorySlice: StateCreator<
         console.error("Failed to close repository:", e);
         toast.error("Failed to close repository");
       }
-      // Atomically reset all registered stores (gitOps, uiState, blade stores)
-      resetAllStores();
+      forgetRepository();
       resetNavigation();
     }),
 

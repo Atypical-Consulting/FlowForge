@@ -25,6 +25,7 @@ vi.mock("@/core/lib/repositoryRefresh", () => ({
   invalidateRepositoryQueries: mockInvalidateRepositoryQueries,
 }));
 
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
 import { useConflictStore } from "../store";
 
 const README_CONFLICT: ConflictContent = {
@@ -380,6 +381,58 @@ describe("conflict store", () => {
         "README.md",
         "1\n",
       );
+    });
+  });
+
+  describe("while something else happens", () => {
+    const open = (repoPath: string) =>
+      useGitOpsStore.setState({ repoStatus: { repoPath } as never });
+
+    beforeEach(async () => {
+      useConflictStore.setState(useConflictStore.getInitialState(), true);
+      open("/a");
+      await useConflictStore.getState().loadConflictFiles();
+    });
+
+    it("never writes the resolution into another repository", async () => {
+      await useConflictStore.getState().openConflictFile("README.md");
+      mockCommands.getFileDiff.mockImplementation(async () => {
+        open("/b");
+        return err({ type: "NotFound", message: "" });
+      });
+      await useConflictStore.getState().markFileResolved("README.md");
+      expect(mockCommands.resolveConflictFile).not.toHaveBeenCalled();
+    });
+
+    it("drops the content and the list of the repository left meanwhile", async () => {
+      const leave = (reply: unknown) => async () => {
+        open("/b");
+        useConflictStore.setState(useConflictStore.getInitialState(), true);
+        return reply;
+      };
+      mockCommands.getConflictContent.mockImplementation(
+        leave(ok(README_CONFLICT)),
+      );
+      await useConflictStore.getState().openConflictFile("README.md");
+      expect(useConflictStore.getState().files.size).toBe(0);
+
+      open("/a");
+      mockCommands.listConflictFiles.mockImplementation(
+        leave(ok(["README.md"])),
+      );
+      await useConflictStore.getState().loadConflictFiles();
+      expect(useConflictStore.getState().files.size).toBe(0);
+    });
+
+    it("resolves a file once when clicked twice", async () => {
+      await useConflictStore.getState().openConflictFile("README.md");
+      const { markFileResolved } = useConflictStore.getState();
+      await Promise.all([
+        markFileResolved("README.md"),
+        markFileResolved("README.md"),
+      ]);
+      expect(mockCommands.resolveConflictFile).toHaveBeenCalledTimes(1);
+      expect(mockToast.error).not.toHaveBeenCalled();
     });
   });
 });

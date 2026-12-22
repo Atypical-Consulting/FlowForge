@@ -8,10 +8,9 @@ interface TagItemProps {
   /** Open the tagged commit. */
   onSelect: () => void;
   onDelete: () => Promise<void> | void;
-  disabled?: boolean;
 }
 
-export function TagItem({ tag, onSelect, onDelete, disabled }: TagItemProps) {
+export function TagItem({ tag, onSelect, onDelete }: TagItemProps) {
   const [isDeleting, setIsDeleting] = useState(false);
 
   const handleDelete = async () => {
@@ -63,7 +62,7 @@ export function TagItem({ tag, onSelect, onDelete, disabled }: TagItemProps) {
         <button
           type="button"
           onClick={handleDelete}
-          disabled={disabled || isDeleting}
+          disabled={isDeleting}
           className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-red"
           title="Delete tag"
           aria-label={`Delete tag ${tag.name}`}

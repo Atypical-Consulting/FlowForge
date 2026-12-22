@@ -1,9 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { confirm } from "@/framework/stores/confirm";
-import type { CommitType } from "../../../bindings";
+import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
-import { parseConventionalMessage } from "../lib/conventional-utils";
+import { getErrorMessage } from "../../../core/lib/errors";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
+import {
+  type ConventionalMessageParts,
+  parseConventionalMessage,
+} from "../lib/conventional-utils";
 
 interface UseAmendPrefillOptions {
   mode: "simple" | "conventional";
@@ -28,6 +33,16 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
 
   const originalMessage = lastMessage?.fullMessage ?? null;
 
+  /** The last commit message; null, and a toast saying why, on failure. */
+  const readLastMessage = useCallback(async () => {
+    const { data, error } = await refetchLastMessage();
+    if (!error && data?.status === "ok") return data.data;
+    const reason =
+      data?.status === "error" ? getErrorMessage(data.error) : String(error);
+    toast.error(`Cannot amend the last commit: ${reason}`);
+    return null;
+  }, [refetchLastMessage]);
+
   const toggleAmend = useCallback(
     async (
       checked: boolean,
@@ -38,10 +53,7 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
       },
     ) => {
       if (checked) {
-        const result = await refetchLastMessage();
-        const fetchedMessage =
-          result.data?.status === "ok" ? result.data.data : null;
-
+        const fetchedMessage = await readLastMessage();
         if (fetchedMessage) {
           if (!callbacks.hasContent) {
             callbacks.onPrefill?.(fetchedMessage.fullMessage);
@@ -59,65 +71,57 @@ export function useAmendPrefill({ mode: _mode }: UseAmendPrefillOptions) {
             }
             setAmend(true);
           }
-        } else {
-          setAmend(true);
         }
       } else {
         setAmend(false);
         callbacks.onClear?.();
       }
     },
-    [refetchLastMessage],
+    [readLastMessage],
   );
 
   /**
-   * Pre-fill conventional commit form fields from the last commit.
-   * Parses the last commit message into CC parts if possible.
+   * The last commit message as conventional commit fields; null when it could
+   * not be read.
    */
-  const prefillConventional = useCallback(
-    async (store: {
-      setCommitType: (type: CommitType | "") => void;
-      setScope: (scope: string) => void;
-      setDescription: (desc: string) => void;
-      setBody: (body: string) => void;
-      setIsBreaking: (breaking: boolean) => void;
-      setBreakingDescription: (desc: string) => void;
-    }) => {
-      const result = await refetchLastMessage();
-      const fetchedMessage =
-        result.data?.status === "ok" ? result.data.data : null;
-
-      if (fetchedMessage) {
-        const parsed = parseConventionalMessage(fetchedMessage.fullMessage);
-        if (parsed) {
-          store.setCommitType(parsed.commitType as CommitType);
-          store.setScope(parsed.scope);
-          store.setDescription(parsed.description);
-          store.setBody(parsed.body);
-          store.setIsBreaking(parsed.isBreaking);
-          store.setBreakingDescription(parsed.breakingDescription);
-        } else {
-          // Non-CC commit: subject as description, the rest as body
-          const [subject, ...rest] = fetchedMessage.fullMessage.split("\n");
-          store.setCommitType("");
-          store.setScope("");
-          store.setDescription(subject);
-          store.setBody(rest.join("\n").trim());
-          store.setIsBreaking(false);
-          store.setBreakingDescription("");
-        }
-      }
-    },
-    [refetchLastMessage],
-  );
+  const loadLastCommitParts =
+    useCallback(async (): Promise<ConventionalMessageParts | null> => {
+      const lastMessage = await readLastMessage();
+      if (!lastMessage) return null;
+      const { fullMessage } = lastMessage;
+      const parsed = parseConventionalMessage(fullMessage);
+      if (parsed) return parsed;
+      // Non-CC commit: subject as description, the rest as body
+      const [subject, ...rest] = fullMessage.split("\n");
+      return {
+        commitType: "",
+        scope: "",
+        description: subject,
+        body: rest.join("\n").trim(),
+        isBreaking: false,
+        breakingDescription: "",
+      };
+    }, [readLastMessage]);
 
   return {
     amend,
     setAmend,
     toggleAmend,
-    prefillConventional,
+    loadLastCommitParts,
     lastMessage,
     originalMessage,
     refetchLastMessage,
   };
+}
+
+/**
+ * Changes once HEAD moved, by a checkout here or a commit in a terminal: "the
+ * last commit" is then not the one that was loaded.
+ */
+export function useHeadKey(): string | null {
+  return useGitOpsStore(
+    ({ repoStatus, branchList }) =>
+      repoStatus &&
+      `${repoStatus.repoPath}\n${repoStatus.branchName}\n${branchList.find((b) => b.isHead)?.lastCommitOid}`,
+  );
 }

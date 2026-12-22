@@ -56,7 +56,6 @@ interface BranchItemProps {
   onDelete: () => Promise<unknown> | void;
   onMerge: () => Promise<unknown> | void;
   onTogglePin?: () => void;
-  disabled?: boolean;
 }
 
 export function BranchItem({
@@ -65,7 +64,6 @@ export function BranchItem({
   onDelete,
   onMerge,
   onTogglePin,
-  disabled,
 }: BranchItemProps) {
   const [loadingAction, setLoadingAction] = useState<
     "checkout" | "merge" | "delete" | null
@@ -93,7 +91,6 @@ export function BranchItem({
         branch.isHead
           ? "bg-ctp-blue/20 border border-ctp-blue/50"
           : "hover:bg-ctp-surface0",
-        disabled && "opacity-50",
       )}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -171,7 +168,7 @@ export function BranchItem({
             <button
               type="button"
               onClick={() => handleAction("checkout", onCheckout)}
-              disabled={disabled || isAnyLoading}
+              disabled={isAnyLoading}
               className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-text"
               title="Switch to branch"
             >
@@ -184,7 +181,7 @@ export function BranchItem({
             <button
               type="button"
               onClick={() => handleAction("merge", onMerge)}
-              disabled={disabled || isAnyLoading}
+              disabled={isAnyLoading}
               className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-text"
               title="Merge into current branch"
             >
@@ -198,7 +195,7 @@ export function BranchItem({
               <button
                 type="button"
                 onClick={() => handleAction("delete", onDelete)}
-                disabled={disabled || isAnyLoading}
+                disabled={isAnyLoading}
                 className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-red"
                 title="Delete branch"
               >

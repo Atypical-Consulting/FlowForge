@@ -28,7 +28,7 @@ export const createUndoSlice: StateCreator<
 
   loadUndoInfo: async () => {
     set({ undoIsLoading: true }, undefined, "gitOps:undo/load");
-    const isSameRepository = trackRepository(get);
+    const isSameRepository = trackRepository(get, "undo");
     try {
       const result = await commands.getUndoInfo();
       if (!isSameRepository()) return;

@@ -1,4 +1,5 @@
 import { ConfirmDialogHost } from "../../../../core/components/ui/ConfirmDialogHost";
+import { bulkDeleteBranches } from "../../../../core/lib/bulkBranchOps";
 import { useGitOpsStore } from "../../../../core/stores/domain/git-ops";
 import { usePreferencesStore } from "../../../../core/stores/domain/preferences";
 import {
@@ -103,6 +104,36 @@ describe("BranchList actions", () => {
     expect(dialog).toHaveTextContent(/could not tell whether/i);
   });
 
+  it("knows of a merge made since the list was read", async () => {
+    const topic = createBranchInfo({
+      name: "topic",
+      isHead: false,
+      isMerged: false,
+    });
+    await renderWith([main, topic]);
+    const merged = [main, { ...topic, isMerged: true }];
+    mockCommands.listBranches.mockResolvedValue({ status: "ok", data: merged });
+    mockCommands.listAllBranches.mockResolvedValue({
+      status: "ok",
+      data: merged,
+    });
+
+    await click(screen.getByTitle("Delete branch"));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mockCommands.deleteBranch).toHaveBeenCalledWith("topic", false);
+  });
+
+  it("says in words why a clean-up failed", async () => {
+    mockCommands.batchDeleteBranches.mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "disk gone" },
+    });
+    await expect(
+      bulkDeleteBranches({ branchNames: ["topic"], force: false }),
+    ).rejects.toThrow(/^disk gone$/);
+  });
+
   it("offers no delete for remote branches, alone or in clean-up mode", async () => {
     await renderWith([main, originTopic]);
     await showScope("Remote");
@@ -113,24 +144,31 @@ describe("BranchList actions", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("switches to a remote branch through a local tracking branch", async () => {
-    mockCommands.checkoutRemoteBranch.mockResolvedValue({
-      status: "ok",
-      data: null,
-    });
-    await renderWith([main, originTopic]);
-    await showScope("Remote");
+  it.each(["origin", "team/fork"])(
+    "switches to a branch of the remote %s through a local one",
+    async (remote) => {
+      const remoteBranch = `${remote}/topic`;
+      await renderWith([main, { ...originTopic, name: remoteBranch }]);
+      mockCommands.checkoutRemoteBranch.mockImplementation(async () => {
+        mockCommands.listBranches.mockResolvedValue({
+          status: "ok",
+          data: [createBranchInfo({ name: "topic", isHead: true })],
+        });
+        return { status: "ok", data: null };
+      });
+      await showScope("Remote");
 
-    await click(screen.getByTitle("Switch to branch"));
+      await click(screen.getByTitle("Switch to branch"));
 
-    expect(mockCommands.checkoutRemoteBranch).toHaveBeenCalledWith(
-      "origin/topic",
-    );
-    // The visit is remembered under the branch that is now checked out.
-    expect(
-      usePreferencesStore.getState().metaRecentBranches["/repo"]?.[0].name,
-    ).toBe("topic");
-  });
+      expect(mockCommands.checkoutRemoteBranch).toHaveBeenCalledWith(
+        remoteBranch,
+      );
+      // The visit is remembered under the branch that is now checked out.
+      expect(
+        usePreferencesStore.getState().metaRecentBranches["/repo"]?.[0].name,
+      ).toBe("topic");
+    },
+  );
 
   it("says unmerged branches are kept by a clean-up, and why", async () => {
     const reason = "Branch 'topic' is not fully merged";

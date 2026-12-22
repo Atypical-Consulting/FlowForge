@@ -2,16 +2,24 @@ import { fromPromise } from "xstate";
 import { commands, type GitflowError } from "../../../bindings";
 import { refreshRepositoryState } from "../../../core/lib/repositoryRefresh";
 import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
+import { trackFailure } from "../../../core/stores/domain/git-ops/trackRepository";
 import { describeGitflowError } from "./messages";
 import type { GitflowOp, GitflowPhase } from "./types";
 
-const toError = (error: GitflowError) =>
-  new Error(
-    describeGitflowError(
-      error,
-      useGitOpsStore.getState().gitflowStatus?.context.config,
-    ),
-  );
+/** Must be called before the operation, to know which repository it was for. */
+const failureOf = () => {
+  const belongsElsewhere = trackFailure(useGitOpsStore.getState);
+  return (error: GitflowError) => {
+    // The machine has moved on with the repository: nobody else would say it.
+    belongsElsewhere(error);
+    return new Error(
+      describeGitflowError(
+        error,
+        useGitOpsStore.getState().gitflowStatus?.context.config,
+      ),
+    );
+  };
+};
 
 export interface ExecuteGitflowInput {
   operation: GitflowOp;
@@ -23,6 +31,7 @@ export interface ExecuteGitflowInput {
 export const executeGitflowOp = fromPromise<string | null, ExecuteGitflowInput>(
   async ({ input }) => {
     const { operation, phase, name, tagMessage } = input;
+    const toError = failureOf();
 
     if (phase === "start") {
       const fn =
@@ -57,6 +66,7 @@ export const executeGitflowOp = fromPromise<string | null, ExecuteGitflowInput>(
 );
 
 export const abortGitflowOp = fromPromise<void, void>(async () => {
+  const toError = failureOf();
   const result = await commands.abortGitflow();
   if (result.status === "error") {
     throw toError(result.error);

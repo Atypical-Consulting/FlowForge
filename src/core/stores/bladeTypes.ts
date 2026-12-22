@@ -21,7 +21,7 @@ declare module "@/framework/layout/bladeTypes" {
     diff: { source: DiffSource };
     "viewer-nupkg": { filePath: string };
     "viewer-image": { filePath: string; oid?: string };
-    "viewer-markdown": { filePath: string };
+    "viewer-markdown": { filePath: string; anchor?: string };
     "viewer-3d": { filePath: string };
     "viewer-code": { filePath: string };
     "viewer-plaintext": { filePath: string };

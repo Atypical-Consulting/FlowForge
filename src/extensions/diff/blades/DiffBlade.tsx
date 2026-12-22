@@ -1,5 +1,7 @@
 import { Loader2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
+import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
+import { getErrorMessage } from "../../../core/lib/errors";
 import { DiffContent } from "./components/DiffContent";
 import { DiffMarkdownPreview } from "./components/DiffMarkdownPreview";
 import { DiffToolbar } from "./components/DiffToolbar";
@@ -28,12 +30,13 @@ export function DiffBlade({ source }: DiffBladeProps) {
     source.filePath.toLowerCase().endsWith(".md") ||
     source.filePath.toLowerCase().endsWith(".mdx");
 
-  const { data: result, isLoading, error } = useDiffQuery(source);
+  const { data: result, isLoading, error, refetch } = useDiffQuery(source);
 
   const isStagingMode = source.mode === "staging";
 
   const {
     hunks,
+    hunksError,
     toggleHunk,
     stageHunks,
     unstageHunks,
@@ -81,9 +84,15 @@ export function DiffBlade({ source }: DiffBladeProps) {
 
   if (error || !result || result.status === "error") {
     return (
-      <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
-        <p className="text-ctp-red text-sm">Failed to load diff</p>
-      </div>
+      <BladeContentError
+        message="Failed to load diff"
+        detail={
+          result?.status === "error"
+            ? getErrorMessage(result.error)
+            : error?.message
+        }
+        onRetry={() => refetch()}
+      />
     );
   }
 
@@ -129,6 +138,14 @@ export function DiffBlade({ source }: DiffBladeProps) {
             : undefined
         }
       />
+      {hunksError && (
+        <p
+          role="alert"
+          className="px-3 py-1.5 text-xs text-ctp-red bg-ctp-red/10"
+        >
+          Hunks and lines cannot be staged: {hunksError}
+        </p>
+      )}
       {showPreview && isMarkdown ? (
         <DiffMarkdownPreview
           content={diff.newContent}

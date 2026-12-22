@@ -37,6 +37,7 @@ const mockAmendState = vi.hoisted(() => ({ amend: false }));
 vi.mock(
   "../../../../extensions/conventional-commits/hooks/useAmendPrefill",
   () => ({
+    useHeadKey: () => null,
     useAmendPrefill: () => ({
       get amend() {
         return mockAmendState.amend;

@@ -21,7 +21,6 @@ export function TagList({
 }: TagListProps) {
   const {
     tagList: tags,
-    tagIsLoading: isLoading,
     tagError: error,
     loadTags,
     deleteTag,
@@ -46,7 +45,7 @@ export function TagList({
   return (
     <div className="flex flex-col">
       {error && (
-        <div className="p-3 bg-ctp-red/20 text-ctp-red text-sm">
+        <div role="alert" className="p-3 bg-ctp-red/20 text-ctp-red text-sm">
           {error}
           <button type="button" onClick={clearError} className="ml-2 underline">
             dismiss
@@ -81,7 +80,6 @@ export function TagList({
                 openBlade("commit-details", { oid: tag.targetOid })
               }
               onDelete={() => handleDelete(tag.name)}
-              disabled={isLoading}
             />
           ))
         )}
