@@ -10,7 +10,7 @@ Grab the latest release for your platform from the [Download page](/download). P
 
 ### Prerequisites
 
-- **Node.js** 22 or later
+- **Node.js** 22.12 or later
 - **Rust** (stable toolchain)
 - **Git** installed and available on your `PATH`
 - A platform supported by Tauri (macOS, Windows, or Linux)
@@ -43,7 +43,7 @@ Create a release build:
 npm run tauri build
 ```
 
-The output binary is placed in `src-tauri/target/release/`.
+The binary is placed in `target/release/`, and the installers in `target/release/bundle/`.
 
 ## Opening Your First Repository
 
