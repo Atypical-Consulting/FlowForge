@@ -70,4 +70,12 @@ describe("ConventionalCommitBlade", () => {
       body: "my body",
     });
   });
+
+  it("does not bring back a scope removed from a message in progress", async () => {
+    mocks.inferScopeFromStaged.mockResolvedValue(ok("api"));
+    useConventionalStore.setState({ commitType: "feat", description: "x" });
+    renderBlade();
+    await screen.findByText("Inferred from files:", { exact: false });
+    expect(useConventionalStore.getState().scope).toBe("");
+  });
 });
