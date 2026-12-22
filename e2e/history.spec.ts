@@ -410,3 +410,10 @@ test("a detached HEAD, and a repository without commits", async ({
   await page.getByRole("button", { name: "Go to Changes" }).click();
   await expect(page.getByRole("region", { name: "Changes" })).toBeVisible();
 });
+
+test("the history is loaded before it is asked for", async ({ app, repo }) => {
+  await app.open(repo);
+  await expect
+    .poll(() => app.calls.some((c) => c.cmd === "get_commit_graph"))
+    .toBe(true);
+});
