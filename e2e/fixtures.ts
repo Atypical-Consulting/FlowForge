@@ -293,6 +293,44 @@ export const test = base.extend<Fixtures>({
     );
     await page.addInitScript(() => {
       const w = window as unknown as Record<string, unknown>;
+
+      // Controls that a screen reader cannot reach or name, on any screen the
+      // test goes through.
+      const unreachable = new Set<string>();
+      const control = "button, a[href], input, select, textarea, [role=button]";
+      const look = () => {
+        const tag = (el: Element) =>
+          (el.cloneNode() as Element).outerHTML.slice(0, 300);
+        for (const button of document.querySelectorAll(
+          "button, [role=button]",
+        )) {
+          if (button.closest(".monaco-editor")) continue;
+          const inner = button.querySelector(control);
+          if (inner) unreachable.add(`inside a button: ${tag(inner)}`);
+          if (
+            !button.textContent?.trim() &&
+            !button.getAttribute("aria-label") &&
+            !button.getAttribute("aria-labelledby") &&
+            !button.getAttribute("title") &&
+            !(button as HTMLButtonElement).labels?.length &&
+            !button.querySelector("img[alt], [aria-label], title")
+          )
+            unreachable.add(`without a name: ${tag(button)}`);
+        }
+      };
+      w.__unreachable = () => {
+        look();
+        return [...unreachable];
+      };
+      let planned = false;
+      new MutationObserver(() => {
+        if (planned) return;
+        planned = true;
+        setTimeout(() => {
+          planned = false;
+          look();
+        }, 50);
+      }).observe(document, { childList: true, subtree: true });
       const callbacks = new Map<number, (data: unknown) => void>();
       const listeners = new Map<number, { event: string; handler: number }>();
       let next = 1;
@@ -361,7 +399,16 @@ export const test = base.extend<Fixtures>({
     };
 
     await use(app);
+    const unreachable = await page
+      .evaluate(
+        () =>
+          (
+            window as unknown as { __unreachable?: () => string[] }
+          ).__unreachable?.() ?? [],
+      )
+      .catch(() => []); // the page is closed
     backend.stop();
+    expect(unreachable, "controls a screen reader misses").toEqual([]);
     // Set `app.problems = []` in a test that provokes errors on purpose.
     expect(app.problems, "errors logged by the UI").toEqual([]);
   },
