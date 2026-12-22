@@ -108,6 +108,17 @@ pub async fn list_tags(state: State<'_, RepositoryState>) -> Result<Vec<TagInfo>
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+fn validate_tag_name(name: &str) -> Result<(), GitError> {
+    if git2::Tag::is_valid_name(name) {
+        Ok(())
+    } else {
+        Err(GitError::OperationFailed(format!(
+            "'{}' is not a valid tag name",
+            name
+        )))
+    }
+}
+
 /// Create a new tag.
 #[tauri::command]
 pub async fn create_tag(
@@ -123,6 +134,8 @@ pub async fn create_tag(
 
     tokio::task::spawn_blocking(move || {
         let repo = git2::Repository::open(&repo_path)?;
+
+        validate_tag_name(&name)?;
 
         // Check if tag already exists
         let ref_name = format!("refs/tags/{}", name);
@@ -227,5 +240,12 @@ mod tests {
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].name, "v1");
         assert_eq!(tags[0].target_oid, head.id().to_string());
+    }
+
+    #[test]
+    fn invalid_tag_name_is_explained() {
+        assert!(validate_tag_name("v1.0").is_ok());
+        let err = validate_tag_name("my tag").unwrap_err();
+        assert!(err.to_string().contains("not a valid tag name"), "{err}");
     }
 }
