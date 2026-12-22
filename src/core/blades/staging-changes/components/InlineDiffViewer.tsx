@@ -136,7 +136,7 @@ export function InlineDiffViewer({
     editor.setScrollTop(scrollTop);
   }, [debouncedFilePath, diff]);
 
-  if (error) {
+  if (error || result?.status === "error") {
     return (
       <div className="flex-1 flex items-center justify-center bg-ctp-mantle">
         <p className="text-ctp-red text-sm">Failed to load diff</p>

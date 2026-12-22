@@ -171,4 +171,13 @@ describe("InlineDiffViewer", () => {
       });
     });
   });
+
+  it("says so when the diff cannot be loaded", async () => {
+    mockCommands.getFileDiff.mockResolvedValueOnce({
+      status: "error",
+      error: { type: "OperationFailed", message: "unreadable" },
+    });
+    render(<InlineDiffViewer filePath="broken.txt" staged={false} />);
+    expect(await screen.findByText("Failed to load diff")).toBeInTheDocument();
+  });
 });
