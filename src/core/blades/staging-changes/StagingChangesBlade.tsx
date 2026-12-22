@@ -11,7 +11,7 @@ import { useStagingKeyboard } from "./hooks/useStagingKeyboard";
 
 export function StagingChangesBlade() {
   const { openStagingDiff } = useBladeNavigation();
-  const { stageFile, unstageFile } = useStagingActions();
+  const { stageFiles, unstageFiles } = useStagingActions();
   const {
     stagingSelectedFile: selectedFile,
     stagingSelectedSection: selectedSection,
@@ -67,8 +67,8 @@ export function StagingChangesBlade() {
 
   const handleToggleStage = () => {
     if (!selectedFile) return;
-    if (selectedSection === "staged") unstageFile(selectedFile.path);
-    else stageFile(selectedFile.path);
+    if (selectedSection === "staged") unstageFiles([selectedFile]);
+    else stageFiles([selectedFile]);
   };
 
   const handleNavigateFile = useCallback(

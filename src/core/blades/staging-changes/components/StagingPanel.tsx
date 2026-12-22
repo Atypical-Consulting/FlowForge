@@ -9,7 +9,6 @@ import { Skeleton } from "../../../components/ui/Skeleton";
 import { cn } from "../../../lib/utils";
 import { useUIStore as useStagingStore } from "../../../stores/domain/ui-state";
 import { useStagingActions } from "../hooks/useStagingActions";
-import { getSectionPaths } from "../utils/sectionPaths";
 import { FileList } from "./FileList";
 import { FileTreeSearch } from "./FileTreeSearch";
 import { FileTreeView } from "./FileTreeView";
@@ -40,20 +39,10 @@ export function StagingPanel() {
   });
 
   // Section-level and folder-level actions always stage/unstage an explicit
-  // path list so a section's "Stage All" never touches files outside that
+  // file list so a section's "Stage All" never touches files outside that
   // section (e.g. staging "Changes" must not sweep in untracked files). The
   // global stage-everything action lives in the toolbar/shortcut, not here.
   const { stageFiles, unstageFiles } = useStagingActions();
-
-  const stageSection = (files: FileChange[]) => {
-    const paths = getSectionPaths(files);
-    if (paths.length > 0) stageFiles(paths);
-  };
-
-  const unstageSection = (files: FileChange[]) => {
-    const paths = getSectionPaths(files);
-    if (paths.length > 0) unstageFiles(paths);
-  };
 
   // Auto-select first file when data loads and no selection exists
   useEffect(() => {
@@ -282,7 +271,7 @@ export function StagingPanel() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => unstageSection(status.staged)}
+                    onClick={() => unstageFiles(status.staged)}
                     className="text-xs text-ctp-subtext0 hover:text-ctp-text"
                     title="Unstage all staged files"
                   >
@@ -309,7 +298,7 @@ export function StagingPanel() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => stageSection(status.unstaged)}
+                    onClick={() => stageFiles(status.unstaged)}
                     className="text-xs text-ctp-subtext0 hover:text-ctp-text"
                     title="Stage all changed files"
                   >
@@ -336,7 +325,7 @@ export function StagingPanel() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => stageSection(status.untracked)}
+                    onClick={() => stageFiles(status.untracked)}
                     className="text-xs text-ctp-subtext0 hover:text-ctp-text"
                     title="Stage all untracked files"
                   >
@@ -359,7 +348,7 @@ export function StagingPanel() {
               title="Staged Changes"
               files={matching(status.staged)}
               section="staged"
-              onUnstageAll={() => unstageSection(status.staged)}
+              onUnstageAll={() => unstageFiles(status.staged)}
               onBulkUnstage={unstageFiles}
               partiallyStagedPaths={partiallyStagedPaths}
             />
@@ -367,7 +356,7 @@ export function StagingPanel() {
               title="Changes"
               files={matching(status.unstaged)}
               section="unstaged"
-              onStageAll={() => stageSection(status.unstaged)}
+              onStageAll={() => stageFiles(status.unstaged)}
               onBulkStage={stageFiles}
               partiallyStagedPaths={partiallyStagedPaths}
             />
@@ -375,7 +364,7 @@ export function StagingPanel() {
               title="Untracked Files"
               files={matching(status.untracked)}
               section="untracked"
-              onStageAll={() => stageSection(status.untracked)}
+              onStageAll={() => stageFiles(status.untracked)}
               onBulkStage={stageFiles}
               partiallyStagedPaths={partiallyStagedPaths}
             />

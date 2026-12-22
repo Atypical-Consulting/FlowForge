@@ -173,6 +173,24 @@ describe("StagingPanel lists", () => {
     expect(await screen.findByText("src/index.ts")).toBeInTheDocument();
   });
 
+  it("unstages both sides of a rename, from its row and its folder", async () => {
+    show(createStagingStatus({ staged: [renamedFile] }));
+    renderPanel("tree");
+    for (const name of [
+      "Unstage src/new-name.ts",
+      "Unstage all files in src",
+    ]) {
+      mockCommands.unstageFiles.mockClear();
+      fireEvent.click(await screen.findByLabelText(name));
+      await waitFor(() =>
+        expect(mockCommands.unstageFiles).toHaveBeenCalledWith([
+          "src/new-name.ts",
+          "src/old-name.ts",
+        ]),
+      );
+    }
+  });
+
   it("shows a file replaced by a folder of the same name", async () => {
     show(
       createStagingStatus({

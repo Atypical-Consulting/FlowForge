@@ -40,7 +40,7 @@ export function FileItem({
   onCheckChange,
   isPartiallyStaged = false,
 }: FileItemProps) {
-  const { stageFile, unstageFile } = useStagingActions();
+  const { stageFiles, unstageFiles } = useStagingActions();
   const { stagingSelectedFile, stagingSelectedSection, selectFile } =
     useStagingStore();
   const isSelected =
@@ -63,9 +63,9 @@ export function FileItem({
   const handleAction = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (section === "staged") {
-      unstageFile(file.path);
+      unstageFiles([file]);
     } else {
-      stageFile(file.path);
+      stageFiles([file]);
     }
   };
 
