@@ -8,15 +8,15 @@ The Changes panel lists all modified, added, and deleted files in your working d
 
 ## Staging Files
 
-- **Stage a single file** by clicking the **+** button next to it.
-- **Stage all files** with the toolbar button or the **Cmd/Ctrl+Shift+A** shortcut.
-- **Unstage a file** by clicking the **-** button on a staged file.
+- **Stage a single file** with the **Stage** button that appears when you hover it, or select it and press **Space**.
+- **Stage all files** with **Stage All** or the **Cmd/Ctrl+Shift+A** shortcut.
+- **Unstage a file** with the **Unstage** button on a staged file.
 
 Staged files appear in the upper section of the Changes panel, while unstaged files remain below.
 
 ## Writing Commits
 
-Enter your commit message in the text area at the top of the Changes panel. The first line is treated as the commit summary. Press **Commit** or use the keyboard shortcut to create the commit.
+Enter your commit message in the text area at the bottom of the sidebar. The first line is treated as the commit summary. Press **Commit** to create the commit.
 
 ### Amend Mode
 
@@ -26,10 +26,10 @@ Toggle amend mode with **Cmd/Ctrl+Shift+M** to modify the most recent commit. Th
 
 The built-in diff viewer highlights added and removed lines with Catppuccin-themed colors. It supports:
 
-- **Unified diff** layout for a compact view.
+- **Inline and side-by-side** layouts.
 - **Syntax highlighting** for common file types.
 - **Large file handling** with virtualized scrolling.
 
 ## Undo Last Commit
 
-If you need to revert the last commit, use the **Undo** action in the toolbar. This performs a soft reset, preserving your changes in the working directory so you can re-commit after corrections.
+The **Undo** action in the toolbar takes the current branch back to where it was before the last operation. After a commit, its changes stay in your working directory, unstaged, so you can correct them and commit again.

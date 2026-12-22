@@ -39,7 +39,7 @@ The blade offers three commit actions:
 
 ## Templates
 
-Save frequently used type/scope combinations as templates for quick reuse. Templates are stored per-repository and appear as selectable presets at the top of the blade.
+Start from a built-in template, such as *New Feature*, *Bug Fix*, or *Dependency Update*. Templates appear as selectable presets and fill in the matching fields.
 
 ## Learn More
 
