@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mock bladeOpener
@@ -17,6 +19,7 @@ vi.mock("../init-repo/store", () => ({
 import { getCommandById } from "@/framework/command-palette/commandRegistry";
 import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { getBladeRegistration } from "@/framework/layout/bladeRegistry";
+import { useToastStore } from "@/framework/stores/toast";
 import { onActivate, onDeactivate } from "../init-repo";
 
 describe("init-repo extension", () => {
@@ -101,5 +104,17 @@ describe("init-repo extension", () => {
 
   it("onDeactivate is a no-op (cleanup handled by ExtensionAPI)", () => {
     expect(() => onDeactivate()).not.toThrow();
+  });
+
+  it("init-repository command says so when the folder is already a repository", async () => {
+    vi.mocked(open).mockResolvedValue("/tmp/existing");
+    vi.mocked(invoke).mockResolvedValue(true);
+    await onActivate(api);
+    await getCommandById("ext:init-repo:init-repository")?.action();
+
+    expect(useToastStore.getState().toasts[0]?.message).toBe(
+      "This folder is already a Git repository",
+    );
+    api.cleanup();
   });
 });
