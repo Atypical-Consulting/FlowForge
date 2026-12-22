@@ -9,6 +9,8 @@ import type { GitOpsMiddleware } from "./types";
 export interface StashSlice {
   stashList: StashEntry[];
   stashIsLoading: boolean;
+  /** False until the stashes are known: an empty list means nothing before. */
+  stashesLoaded: boolean;
   stashError: string | null;
 
   loadStashes: () => Promise<void>;
@@ -44,6 +46,7 @@ export const createStashSlice: StateCreator<
   return {
     stashList: [],
     stashIsLoading: false,
+    stashesLoaded: false,
     stashError: null,
 
     loadStashes: async () => {
@@ -57,7 +60,11 @@ export const createStashSlice: StateCreator<
       if (!isSameRepository()) return;
       if (result.status === "ok") {
         set(
-          { stashList: result.data, stashIsLoading: false },
+          {
+            stashList: result.data,
+            stashIsLoading: false,
+            stashesLoaded: true,
+          },
           undefined,
           "gitOps:stash/loadOk",
         );

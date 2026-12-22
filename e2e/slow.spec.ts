@@ -14,6 +14,66 @@ function hold(app: App, ...commands: string[]) {
   return release;
 }
 
+test("does not call the lists of the sidebar empty before they are read", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.git("tag", "v1");
+  const release = hold(
+    app,
+    "list_tags",
+    "list_stashes",
+    "list_all_branches",
+    "list_worktrees",
+  );
+  await app.open(repo);
+  await expect(page.getByText("Loading branches...")).toBeVisible();
+  const tags = page.locator('[data-section-id="tags"]');
+  await tags.getByText("Tags", { exact: true }).click();
+  await expect(tags.getByText("Loading tags...")).toBeVisible();
+  await expect(page.getByText("No tags yet")).toHaveCount(0);
+  await expect(page.getByText("Nothing stashed!")).toHaveCount(0);
+  await expect(page.getByTestId("sidebar-section-count")).toHaveCount(0);
+
+  release();
+  await expect(tags.getByText("v1")).toBeVisible();
+  await expect(page.getByTestId("sidebar-section-count")).toHaveText([
+    "1",
+    "0",
+    "1",
+    "1",
+  ]);
+  await expect(page.getByText("Loading")).toHaveCount(0);
+});
+
+test("reads a list of the sidebar again after a failure", async ({
+  app,
+  page,
+  repo,
+}) => {
+  for (const cmd of ["list_tags", "list_worktrees"])
+    app.stubs.set(cmd, () => ({
+      err: { type: "OperationFailed", message: "disk not ready" },
+    }));
+  await app.open(repo);
+  for (const [id, title, row] of [
+    ["tags", "Tags", "v1"],
+    ["worktree-panel", "Worktrees", "main"],
+  ]) {
+    const section = page.locator(`[data-section-id$="${id}"]`);
+    await section.getByText(title, { exact: true }).click();
+    await expect(section.getByRole("alert")).toContainText("disk not ready");
+    await expect(section.getByText(/^No /)).toHaveCount(0);
+    if (id === "tags") repo.git("tag", "v1");
+    await expect(section.getByRole("alert")).toBeVisible();
+    app.stubs.clear();
+    await section.getByRole("button", { name: "Retry" }).click();
+    await expect(section.getByText(row).first()).toBeVisible();
+    await expect(section.getByRole("alert")).toHaveCount(0);
+  }
+});
+
 test("can stash while the list of stashes is refreshed", async ({
   app,
   page,

@@ -1,6 +1,7 @@
 import { Plus, Tag } from "lucide-react";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
+import { SidebarListStatus } from "@/core/components/sidebar/SidebarListStatus";
 import { EmptyState } from "@/core/components/ui/EmptyState";
 import { useGitOpsStore as useTagStore } from "@/core/stores/domain/git-ops";
 import { openBlade } from "@/framework/layout/bladeOpener";
@@ -21,6 +22,8 @@ export function TagList({
 }: TagListProps) {
   const {
     tagList: tags,
+    tagIsLoading: isLoading,
+    tagsLoaded: isLoaded,
     tagError: error,
     loadTags,
     deleteTag,
@@ -44,17 +47,17 @@ export function TagList({
 
   return (
     <div className="flex flex-col">
-      {error && (
-        <div role="alert" className="p-3 bg-ctp-red/20 text-ctp-red text-sm">
-          {error}
-          <button type="button" onClick={clearError} className="ml-2 underline">
-            dismiss
-          </button>
-        </div>
-      )}
+      <SidebarListStatus
+        name="tags"
+        error={error}
+        isLoading={isLoading}
+        isLoaded={isLoaded}
+        onRetry={loadTags}
+        onDismiss={clearError}
+      />
 
       <div className="p-2 space-y-1">
-        {tags.length === 0 ? (
+        {tags.length === 0 && isLoaded ? (
           <EmptyState
             icon={<Tag className="w-full h-full" />}
             title="No tags yet"
