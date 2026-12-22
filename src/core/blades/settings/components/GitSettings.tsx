@@ -7,6 +7,12 @@ import { SettingsField } from "./SettingsField";
 
 const GIT_CONFIG_DEBOUNCE_MS = 500;
 
+/**
+ * One write at a time: git locks its configuration file, and a slow write
+ * could put back what the next one replaced.
+ */
+let lastWrite: Promise<unknown> = Promise.resolve();
+
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 const inputClassName =
@@ -97,7 +103,11 @@ export function GitSettings() {
     const save = async () => {
       pending.delete(key);
       setSaveStatus("saving");
-      const result = await commands.setGitGlobalConfig(key, value);
+      const write = lastWrite.then(() =>
+        commands.setGitGlobalConfig(key, value),
+      );
+      lastWrite = write.catch(() => {});
+      const result = await write;
       if (result.status === "ok") {
         setSaveStatus("saved");
       } else {

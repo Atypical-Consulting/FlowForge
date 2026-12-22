@@ -28,9 +28,11 @@ describe("GitSettings", () => {
     await waitFor(() => expect(name).toHaveValue("Jane"));
     fireEvent.change(name, { target: { value: "Jane Doe" } });
     unmount();
-    expect(commands.setGitGlobalConfig).toHaveBeenCalledExactlyOnceWith(
-      "user.name",
-      "Jane Doe",
+    await waitFor(() =>
+      expect(commands.setGitGlobalConfig).toHaveBeenCalledExactlyOnceWith(
+        "user.name",
+        "Jane Doe",
+      ),
     );
   });
 
@@ -41,6 +43,34 @@ describe("GitSettings", () => {
     });
     render(<GitSettings />);
     expect(await screen.findByText(/bad line 3/)).toBeInTheDocument();
+  });
+
+  it("writes one value at a time", async () => {
+    vi.mocked(commands.setGitGlobalConfig).mockClear();
+    let written = () => {};
+    vi.mocked(commands.setGitGlobalConfig).mockReturnValueOnce(
+      new Promise((resolve) => {
+        written = () => resolve({ status: "ok", data: null });
+      }),
+    );
+    const { unmount } = render(<GitSettings />);
+    const name = screen.getByLabelText("User name");
+    await waitFor(() => expect(name).toHaveValue("Jane"));
+    fireEvent.change(name, { target: { value: "Ada" } });
+    fireEvent.change(screen.getByLabelText("User email"), {
+      target: { value: "ada@example.com" },
+    });
+    unmount();
+    await waitFor(() => expect(commands.setGitGlobalConfig).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(commands.setGitGlobalConfig).toHaveBeenCalledTimes(1);
+    written();
+    await waitFor(() =>
+      expect(commands.setGitGlobalConfig).toHaveBeenLastCalledWith(
+        "user.email",
+        "ada@example.com",
+      ),
+    );
   });
 
   it("lets the auto-fetch interval be cleared and retyped", () => {
