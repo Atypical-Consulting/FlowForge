@@ -393,6 +393,18 @@ test("insights: the scale of the chart can be read in the light theme", async ({
   await expect(label.first()).toHaveCSS("fill", expected);
 });
 
+test("insights: the chart does not count in half commits", async ({
+  app,
+  page,
+  repo,
+}) => {
+  await app.open(repo);
+  await run(page, "Show Insights Dashboard");
+  const label = page.getByTestId("commit-activity-chart").locator("text");
+  await expect(label.filter({ hasText: "2" }).first()).toBeVisible();
+  await expect(label.filter({ hasText: /\.\d/ })).toHaveCount(0);
+});
+
 test("changelog: covers the commits since a tag", async ({
   app,
   page,

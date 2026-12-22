@@ -112,7 +112,13 @@ export function CommitActivityChart({ data }: Props) {
                 tickFormat={formatDate}
                 hideTicks
               />
-              <Axis orientation="left" numTicks={4} hideTicks hideAxisLine />
+              <Axis
+                orientation="left"
+                numTicks={4}
+                tickFormat={(n: number) => (Number.isInteger(n) ? `${n}` : "")}
+                hideTicks
+                hideAxisLine
+              />
               <Tooltip
                 snapTooltipToDatumX
                 snapTooltipToDatumY
