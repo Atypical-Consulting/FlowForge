@@ -1,4 +1,4 @@
-import { FolderOpen, List, Search, TreePine } from "lucide-react";
+import { FolderOpen, FolderTree, List, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { FileChanged } from "../../../bindings";
 import { cn } from "../../lib/utils";
@@ -254,7 +254,7 @@ export function FileTreeBlade({
             )}
             title="Tree view"
           >
-            <TreePine className="w-3.5 h-3.5" />
+            <FolderTree className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
