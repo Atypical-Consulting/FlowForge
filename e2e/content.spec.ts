@@ -1,0 +1,139 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { type App, expect, type Repo, test } from "./fixtures";
+
+async function browseTo(
+  { app, page }: { app: App; page: Page },
+  repo: Repo,
+  file: string,
+) {
+  await page.setViewportSize({ width: 1700, height: 900 });
+  await app.open(repo);
+  await page.getByRole("button", { name: "Browse Repository" }).click();
+  await page.getByRole("option", { name: file }).click();
+}
+
+test("a 3D model comes back after the graphics context was lost", async ({
+  app,
+  page,
+  repo,
+}) => {
+  repo.commit("model", {
+    "cube.gltf":
+      '{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[]}]}',
+  });
+  await browseTo({ app, page }, repo, "cube.gltf");
+
+  const canvas = page.locator("canvas");
+  await expect(
+    page.getByRole("button", { name: "Show metadata" }),
+  ).toBeVisible();
+  await canvas.evaluate((el: HTMLCanvasElement) => {
+    const gl = el.getContext("webgl2")?.getExtension("WEBGL_lose_context");
+    gl?.loseContext();
+    setTimeout(() => gl?.restoreContext(), 200);
+  });
+  await expect(page.getByText("3D rendering context lost")).toBeVisible();
+  // 300 is the width of a canvas that nothing draws on
+  await expect
+    .poll(() => canvas.evaluate((el: HTMLCanvasElement) => el.width))
+    .toBeGreaterThan(300);
+});
+
+/** The app's "Mod" key; the chromium project claims to be Windows on any host. */
+const mod = (page: Page) =>
+  page.evaluate(() => (/Mac/.test(navigator.userAgent) ? "Meta" : "Control"));
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+test("switches repository from Mod+O and shows its files, not the old ones", async ({
+  app,
+  page,
+  repo,
+  createRepo,
+}) => {
+  const other = createRepo("other");
+  other.commit("other", { "README.md": "# Other repository\n" });
+  repo.commit("readme", { "README.md": "# First repository\n" });
+  await browseTo({ app, page }, repo, "README.md");
+  await expect(
+    page.getByRole("heading", { name: "First repository" }),
+  ).toBeVisible();
+
+  app.dialogAnswers.push(other.path);
+  await page.keyboard.press(`${await mod(page)}+o`);
+  await expect(
+    page.getByRole("button", { name: "Repository: other" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Browse Repository" }).click();
+  await page.getByRole("option", { name: "README.md" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Other repository" }),
+  ).toBeVisible();
+});
+
+test("clones a local repository while another one is open", async ({
+  app,
+  page,
+  repo,
+  createRepo,
+  tmp,
+}) => {
+  const origin = createRepo("origin");
+  origin.commit("first", { "a.txt": "a\n" });
+  const target = join(tmp, "clones");
+  mkdirSync(target);
+  // The harness has no path plugin; only the home folder is asked for here
+  const invoke = app.invoke.bind(app);
+  app.invoke = async (cmd, args) =>
+    cmd.startsWith("plugin:path|") ? { ok: tmp } : invoke(cmd, args);
+  await app.open(repo);
+
+  await page.keyboard.press(`${await mod(page)}+Shift+o`);
+  await page.getByLabel("Repository URL").fill(origin.path);
+  app.dialogAnswers.push(target);
+  await page.getByRole("button", { name: "Choose folder" }).click();
+  await page.getByRole("button", { name: "Clone", exact: true }).click();
+
+  await expect(
+    page.getByRole("button", { name: "Repository: origin" }),
+  ).toBeVisible();
+  expect(readFileSync(join(target, "origin", "a.txt"), "utf8")).toBe("a\n");
+});
+
+test("sets up an existing folder without touching or committing its files", async ({
+  app,
+  page,
+  tmp,
+}) => {
+  const dir = join(tmp, "existing");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "README.md"), "precious\n");
+  writeFileSync(join(dir, "secret.env"), "TOKEN=1\n");
+  writeFileSync(join(dir, "package.json"), "{}\n");
+  app.stubs.set("get_gitignore_template", ({ name }) => ({
+    ok: { name, content: "node_modules/\n", source: "bundled" },
+  }));
+  await app.launch();
+  app.dialogAnswers.push(dir);
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Open Repository" })
+    .click();
+  await page.getByRole("button", { name: "Set Up Repository" }).click();
+  await expect(page.getByText("1 template selected")).toBeVisible();
+  await page.getByRole("button", { name: "README.md" }).click();
+  await page.getByRole("checkbox", { name: "Generate README.md" }).check();
+  await page.getByRole("button", { name: "Initialize Repository" }).click();
+
+  await expect
+    .poll(() => git(dir, "ls-files").split("\n"))
+    .toEqual([".gitignore", "README.md"]);
+  await expect
+    .poll(() => git(dir, "log", "--format=%s", "--all"))
+    .toBe("Initial commit");
+  expect(readFileSync(join(dir, "README.md"), "utf8")).toBe("precious\n");
+});

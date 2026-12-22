@@ -1,4 +1,4 @@
-import Markdown from "react-markdown";
+import Markdown, { defaultUrlTransform } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import "@catppuccin/highlightjs/css/catppuccin-variables.css";
 import { useMemo } from "react";
 import { createMarkdownComponents } from "./markdownComponents";
+import { rehypeHeadingIds } from "./rehypeHeadingIds";
 
 /**
  * Sanitize schema that allows highlight.js class names.
@@ -14,6 +15,14 @@ import { createMarkdownComponents } from "./markdownComponents";
  */
 const sanitizeSchema = {
   ...defaultSchema,
+  // remark-rehype already prefixes the only ids there are (footnotes); a second
+  // prefix would break the links to them. Raw HTML never reaches the output.
+  clobberPrefix: "",
+  // Only images reach here with a data: URL, see urlTransform
+  protocols: {
+    ...defaultSchema.protocols,
+    src: [...(defaultSchema.protocols?.src ?? []), "data"],
+  },
   attributes: {
     ...defaultSchema.attributes,
     code: [
@@ -23,6 +32,12 @@ const sanitizeSchema = {
     span: [...(defaultSchema.attributes?.span || []), ["className", /^hljs-/]],
   },
 };
+
+/** Images may be embedded (data:image/...); they cannot run scripts in <img>. */
+const urlTransform = (url: string, key: string) =>
+  key === "src" && url.startsWith("data:image/")
+    ? url
+    : defaultUrlTransform(url);
 
 interface MarkdownRendererProps {
   /** Markdown content string */
@@ -52,10 +67,15 @@ export function MarkdownRenderer({
   );
 
   return (
-    <div className={className}>
+    <div className={className} data-markdown-root>
       <Markdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeHighlight, [rehypeSanitize, sanitizeSchema]]}
+        rehypePlugins={[
+          rehypeHighlight,
+          [rehypeSanitize, sanitizeSchema],
+          rehypeHeadingIds,
+        ]}
+        urlTransform={urlTransform}
         components={components}
       >
         {content}

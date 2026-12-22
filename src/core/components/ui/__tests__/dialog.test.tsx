@@ -265,6 +265,30 @@ describe("Dialog", () => {
     });
   });
 
+  it("restores focus to the trigger when a field inside uses autoFocus", async () => {
+    function AutoFocusHost() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open
+          </button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent>
+              {/* biome-ignore lint/a11y/noAutofocus: the case under test */}
+              <input autoFocus aria-label="Name" />
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+    render(<AutoFocusHost />);
+    const trigger = screen.getByRole("button", { name: "Open" });
+    await userEvent.click(trigger);
+    await userEvent.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+  });
+
   describe("submission", () => {
     it("submits the primary action when Enter is pressed in the name field", async () => {
       const onSubmit = vi.fn();

@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AlertCircle, FolderOpen, GitFork } from "lucide-react";
 import { motion } from "motion/react";
@@ -8,8 +9,8 @@ import {
   staggerContainer,
   staggerItem,
 } from "@/framework/theme/animations";
-import appIcon from "../../../../src-tauri/icons/icon.png";
 import { commands } from "../../../bindings";
+import logo from "../../../core/assets/logo.png";
 import { Button } from "../../../core/components/ui/button";
 import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
 import { modKeyLabel } from "../../../core/lib/platform";
@@ -105,50 +106,26 @@ export function WelcomeContent() {
       document.removeEventListener("clone-repository-dialog", handler);
   }, []);
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(true);
-  }, []);
+  // Tauri handles file drops itself: the DOM drop event has no file path
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent(
+      async ({ payload }) => {
+        if (payload.type === "over") return;
+        setIsDragOver(payload.type === "enter");
+        if (payload.type !== "drop" || !payload.paths[0]) return;
 
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-  }, []);
-
-  const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setIsDragOver(false);
-      clearError();
-
-      const items = e.dataTransfer.items;
-      if (!items || items.length === 0) return;
-
-      // Try to get the path from the dropped item
-      const item = items[0];
-      if (item.kind !== "file") return;
-
-      const file = item.getAsFile();
-      if (!file) return;
-
-      // In Tauri, dropped files have a path property
-      const path = (file as File & { path?: string }).path;
-      if (!path) {
-        console.error("Could not get path from dropped item");
-        return;
-      }
-
-      try {
-        await openOrOfferInit(path);
-      } catch (e) {
-        console.error("Failed to open dropped repository:", e);
-      }
-    },
-    [openOrOfferInit, clearError],
-  );
+        clearError();
+        try {
+          await openOrOfferInit(payload.paths[0]);
+        } catch (e) {
+          console.error("Failed to open dropped repository:", e);
+        }
+      },
+    );
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+  }, [openOrOfferInit, clearError]);
 
   // Show Init Repo blade in standalone mode
   if (showInitRepo && pendingInitPath) {
@@ -191,9 +168,6 @@ export function WelcomeContent() {
       className={`relative flex flex-col items-center justify-center min-h-[calc(100vh-3.5rem)] p-8 transition-colors ${
         isDragOver ? "bg-ctp-blue/10" : ""
       }`}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
     >
       {/* Animated background */}
       <AnimatedGradientBg />
@@ -220,9 +194,7 @@ export function WelcomeContent() {
       >
         {/* Main action */}
         <motion.div variants={staggerItem} className="text-center space-y-4">
-          <div className="inline-flex rounded-full bg-ctp-surface0/50 backdrop-blur-sm overflow-hidden">
-            <img src={appIcon} alt="FlowForge" className="w-16 h-16" />
-          </div>
+          <img src={logo} alt="FlowForge" className="w-16 h-16 mx-auto" />
           <h2 className="text-2xl font-bold text-ctp-text">
             Welcome to FlowForge
           </h2>
@@ -282,7 +254,9 @@ export function WelcomeContent() {
               <div className="text-sm font-medium text-ctp-red">
                 Failed to open repository
               </div>
-              <div className="text-sm text-ctp-red/80 mt-1">{error}</div>
+              <div className="text-sm text-ctp-red/80 mt-1 [overflow-wrap:anywhere]">
+                {error}
+              </div>
             </div>
           </motion.div>
         )}

@@ -20,7 +20,7 @@ export function TemplatePicker() {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [focusIndex, setFocusIndex] = useState(-1);
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   // Debounce search
   useEffect(() => {
@@ -83,6 +83,12 @@ export function TemplatePicker() {
     }
   };
 
+  // The highlighted row means another template once the list is filtered
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filteredTemplates is the trigger
+  useEffect(() => {
+    setFocusIndex(-1);
+  }, [filteredTemplates]);
+
   // Scroll focused item into view
   useEffect(() => {
     if (focusIndex >= 0 && listRef.current) {
@@ -139,11 +145,13 @@ export function TemplatePicker() {
             ))}
           </div>
         ) : (
-          <ul
+          <div
             ref={listRef}
+            role="listbox"
+            tabIndex={0}
             aria-multiselectable="true"
             aria-label="Gitignore templates"
-            className="max-h-80 overflow-y-auto space-y-0.5"
+            className="max-h-80 overflow-y-auto space-y-0.5 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ctp-blue/50"
             onKeyDown={handleKeyDown}
           >
             {filteredTemplates.map((t, idx) => {
@@ -151,8 +159,9 @@ export function TemplatePicker() {
               const isFocused = idx === focusIndex;
 
               return (
-                <li
+                <div
                   key={t.name}
+                  role="option"
                   aria-selected={isSelected}
                   onClick={() => toggleTemplate(t.name)}
                   className={`flex items-center gap-3 px-3 py-2 rounded-md cursor-pointer text-sm transition-colors ${
@@ -175,15 +184,18 @@ export function TemplatePicker() {
                   >
                     {t.name}
                   </span>
-                </li>
+                </div>
               );
             })}
             {filteredTemplates.length === 0 && (
-              <li className="px-3 py-4 text-sm text-ctp-subtext0 text-center">
+              <div
+                role="presentation"
+                className="px-3 py-4 text-sm text-ctp-subtext0 text-center"
+              >
                 No templates match your search
-              </li>
+              </div>
             )}
-          </ul>
+          </div>
         )}
       </div>
 

@@ -16,7 +16,7 @@ A blade is a self-contained panel that occupies the main content area. Blades st
               ← stack grows →
 ```
 
-The active blade is always the rightmost panel. Earlier blades remain visible at narrower widths to provide context.
+The active blade is always the rightmost panel. Earlier blades collapse to narrow strips on its left; click one to return to it.
 
 ## Navigation Actions
 
@@ -46,7 +46,7 @@ When the user prefers reduced motion (`prefers-reduced-motion: reduce`), animati
 
 ## Singleton Blades
 
-Some blades are **singletons** — only one instance can exist in the stack at a time. If you try to open a singleton blade that is already present, FlowForge navigates to the existing instance instead of creating a duplicate. Examples include:
+Some blades are **singletons** — only one instance can exist in the stack at a time. If you try to open a singleton blade that is already present, FlowForge tells you it is already open instead of creating a duplicate. Examples include:
 
 - **Settings** — global application preferences.
 - **Changelog** — version history and release notes.
@@ -58,7 +58,7 @@ FlowForge defines top-level **processes** that each own a blade stack. The two p
 - **Staging** — for everyday commit workflows (changes, staging, commit messages).
 - **Topology** — for visualizing and navigating the commit graph.
 
-Switching between processes replaces the entire blade stack with the target process's root blade. Each process remembers its own stack, so switching back restores your previous position.
+Switching between processes replaces the entire blade stack with the target process's root blade.
 
 ## How It Connects
 

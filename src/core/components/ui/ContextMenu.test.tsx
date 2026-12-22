@@ -50,6 +50,43 @@ describe("ContextMenuPortal", () => {
     expect(useContextMenuRegistry.getState().activeMenu).toBeNull();
   });
 
+  it("keeps Escape from also reaching the global shortcuts", () => {
+    const goBack = vi.fn();
+    document.addEventListener("keydown", goBack);
+    render(<ContextMenuPortal />);
+    openMenu();
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "First" }), {
+      key: "Escape",
+    });
+    document.removeEventListener("keydown", goBack);
+    expect(goBack).not.toHaveBeenCalled();
+  });
+
+  it("moves between items with the arrow keys and gives the focus back", () => {
+    useContextMenuRegistry
+      .getState()
+      .register(makeItem({ id: "two", label: "Second" }));
+    render(
+      <>
+        <button type="button">row</button>
+        <ContextMenuPortal />
+      </>,
+    );
+    screen.getByRole("button", { name: "row" }).focus();
+    openMenu();
+    const press = (key: string) =>
+      fireEvent.keyDown(document.activeElement as Element, { key });
+
+    press("ArrowDown");
+    expect(screen.getByRole("menuitem", { name: "Second" })).toHaveFocus();
+    press("ArrowDown");
+    expect(screen.getByRole("menuitem", { name: "First" })).toHaveFocus();
+    press("ArrowUp");
+    expect(screen.getByRole("menuitem", { name: "Second" })).toHaveFocus();
+    press("Escape");
+    expect(screen.getByRole("button", { name: "row" })).toHaveFocus();
+  });
+
   it("closes on click outside (backdrop)", () => {
     render(<ContextMenuPortal />);
     openMenu();

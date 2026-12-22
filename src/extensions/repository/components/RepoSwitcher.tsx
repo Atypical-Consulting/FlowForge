@@ -96,47 +96,43 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
     return () => document.removeEventListener("click", handleClickOutside);
   }, [isOpen, closePanels]);
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (!isOpen) {
-        if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          toggleRepoDropdown();
-        }
-        return;
-      }
-
+  // While the list is open its keys are read from the document: WebKit does not
+  // focus a button on click, so the trigger may not have the focus. Capturing
+  // also keeps the global Escape shortcut from closing the current blade.
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
       switch (e.key) {
         case "Escape":
-          e.preventDefault();
           closePanels();
           break;
         case "ArrowDown":
-          e.preventDefault();
           setHighlightedIndex((i) => Math.min(i + 1, allItems.length - 1));
           break;
         case "ArrowUp":
-          e.preventDefault();
           setHighlightedIndex((i) => Math.max(i - 1, 0));
           break;
         case "Enter":
-          e.preventDefault();
-          if (highlightedIndex >= 0 && allItems[highlightedIndex]) {
-            onSelectRepo(allItems[highlightedIndex].path);
-            closePanels();
-          }
+          if (!allItems[highlightedIndex]) return;
+          onSelectRepo(allItems[highlightedIndex].path);
+          closePanels();
           break;
+        default:
+          return;
       }
-    },
-    [
-      isOpen,
-      allItems,
-      highlightedIndex,
-      toggleRepoDropdown,
-      closePanels,
-      onSelectRepo,
-    ],
-  );
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => document.removeEventListener("keydown", handleKeyDown, true);
+  }, [isOpen, allItems, highlightedIndex, closePanels, onSelectRepo]);
+
+  const handleTriggerKeyDown = (e: React.KeyboardEvent) => {
+    if (!isOpen && e.key === "ArrowDown") {
+      e.preventDefault();
+      toggleRepoDropdown();
+    }
+  };
 
   const handleSelectRepo = useCallback(
     (path: string) => {
@@ -162,7 +158,7 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
       <button
         type="button"
         onClick={toggleRepoDropdown}
-        onKeyDown={handleKeyDown}
+        onKeyDown={handleTriggerKeyDown}
         className={cn(
           "group flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors",
           "hover:bg-ctp-surface0",

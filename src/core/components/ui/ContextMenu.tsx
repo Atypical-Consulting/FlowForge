@@ -42,19 +42,39 @@ export function ContextMenuPortal() {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         hideMenu();
+        return;
+      }
+      const items = Array.from(
+        menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ??
+          [],
+      );
+      const current = items.indexOf(document.activeElement as HTMLElement);
+      const next = {
+        ArrowDown: (current + 1) % items.length,
+        ArrowUp: (Math.max(current, 0) - 1 + items.length) % items.length,
+        Home: 0,
+        End: items.length - 1,
+      }[e.key];
+      if (next !== undefined) {
+        e.preventDefault();
+        e.stopPropagation();
+        items[next]?.focus();
       }
     };
     const handleScroll = () => hideMenu();
     const handleResize = () => hideMenu();
 
-    document.addEventListener("keydown", handleKeyDown);
+    // Capture phase, so that global hotkeys ("go back") do not fire as well
+    document.addEventListener("keydown", handleKeyDown, true);
     // Capture phase: scroll events do not bubble, so this is the only way to
     // observe scrolling inside any nested panel.
     document.addEventListener("scroll", handleScroll, true);
     window.addEventListener("resize", handleResize);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
       document.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleResize);
     };
@@ -69,9 +89,21 @@ export function ContextMenuPortal() {
     if (offsetWidth > 0 && offsetHeight > 0) {
       setMeasured({ width: offsetWidth, height: offsetHeight });
     }
+    const menu = menuRef.current;
+    const previouslyFocused = document.activeElement;
     const firstItem =
       menuRef.current.querySelector<HTMLButtonElement>('[role="menuitem"]');
     firstItem?.focus();
+    return () => {
+      // Only if nothing else took the focus, e.g. a dialog the item opened
+      if (
+        previouslyFocused instanceof HTMLElement &&
+        (document.activeElement === document.body ||
+          menu.contains(document.activeElement))
+      ) {
+        previouslyFocused.focus();
+      }
+    };
   }, [activeMenu]);
 
   if (!activeMenu) return null;

@@ -14,11 +14,12 @@ export function ViewerMarkdownBlade({ filePath }: ViewerMarkdownBladeProps) {
   const { data, isLoading, error, refetch } = useRepoFile(filePath);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Focus management: after mounting (including after replaceBlade navigation),
-  // move focus to the content container for keyboard users.
+  // Focus management: once the document is shown (including after replaceBlade
+  // navigation), move focus to the content container for keyboard users.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: isLoading is the trigger, the container only exists after it
   useEffect(() => {
     containerRef.current?.focus();
-  }, []);
+  }, [isLoading]);
 
   if (isLoading) {
     return <BladeContentLoading />;

@@ -8,7 +8,7 @@ Before using Gitflow features, your repository needs the standard branch structu
 
 ## Starting a Flow
 
-Click the **Start** button next to the flow type you want to begin:
+In the Gitflow panel, click the type of flow you want to start:
 
 - **Feature** — branches from `develop` for new functionality.
 - **Release** — branches from `develop` to prepare a version for production.
@@ -18,7 +18,7 @@ Enter a name for the branch and FlowForge creates it and checks it out automatic
 
 ## Working on a Flow
 
-While a flow is active, the header displays the current flow type and branch name. You can commit changes, push, and pull as usual. The active flow indicator stays visible until you finish or cancel it.
+While a flow is active, the Gitflow panel displays the current flow type and name. You can commit changes, push, and pull as usual. The active flow indicator stays visible until you finish or abort it.
 
 ## Finishing a Flow
 
@@ -32,4 +32,4 @@ Clicking **Finish** merges the branch, creates a tag when applicable, and cleans
 
 ## Customizing the Review Checklist
 
-Navigate to **Settings > Review** to add, remove, or reorder checklist items for each flow type. Changes are persisted across sessions.
+Navigate to **Settings > Review** to add or remove checklist items, or reset them to the defaults, for each flow type. Changes are persisted across sessions.

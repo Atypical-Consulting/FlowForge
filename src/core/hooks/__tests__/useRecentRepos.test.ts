@@ -17,7 +17,7 @@ vi.mock("@/framework/stores/persistence/tauri", () => ({
   getStore: async () => fakeStore,
 }));
 
-import { useRecentRepos } from "../useRecentRepos";
+import { recordRecentRepo, useRecentRepos } from "../useRecentRepos";
 
 describe("useRecentRepos persistence", () => {
   beforeEach(() => {
@@ -64,5 +64,25 @@ describe("useRecentRepos persistence", () => {
     expect(saved.map((r) => r.path)).toEqual(["/tmp/repo-a", "/tmp/other"]);
     expect(saved[0].lastOpened).toBeGreaterThan(2);
     expect(fakeStore.save).toHaveBeenCalled();
+  });
+
+  it("never pushes a pinned repository out of the list", async () => {
+    fakeStore.data.set("recent-repositories", [
+      ...Array.from({ length: 9 }, (_, i) => ({
+        path: `/tmp/${i}`,
+        name: `${i}`,
+        lastOpened: 100 - i,
+      })),
+      { path: "/tmp/pinned", name: "pinned", lastOpened: 1, isPinned: true },
+    ]);
+    await recordRecentRepo("/tmp/new");
+
+    const saved = fakeStore.data.get("recent-repositories") as Array<{
+      path: string;
+    }>;
+    const paths = saved.map((r) => r.path);
+    expect(paths).toHaveLength(10);
+    expect(paths).toContain("/tmp/pinned");
+    expect(paths).not.toContain("/tmp/8");
   });
 });

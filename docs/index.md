@@ -22,11 +22,11 @@ features:
   - title: Fast & Native
     details: Built with Tauri and Rust for a lightweight, responsive experience that stays out of your way.
   - title: Visual Topology
-    details: Explore your commit graph in an interactive topology view powered by React Flow.
+    details: Explore your commit graph in an interactive topology view.
   - title: GitHub Integration
     details: Browse pull requests, create PRs from your current branch, and view issues — all without leaving FlowForge. Sign in via GitHub Device Flow.
   - title: Conventional Commits
     details: Write structured commit messages with a guided editor, live preview, scope autocomplete, and reusable templates. Ships as a toggleable built-in extension.
   - title: Extensible Platform
-    details: FlowForge v1.6.0 ships with four independently toggleable built-in extensions — GitHub, Gitflow, Conventional Commits, and Content Viewers — plus sandbox infrastructure for future third-party extensions.
+    details: Most of FlowForge is made of built-in extensions you can turn on and off — such as GitHub, Gitflow, Conventional Commits, Worktrees, and the file viewers — plus sandbox infrastructure for future third-party extensions.
 ---
