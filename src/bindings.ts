@@ -1603,6 +1603,10 @@ export type RecentCheckout = {
 export type RemoteInfo = {
 	name: string,
 	url: string,
+	/**  The current branch pulls from this remote. */
+	pullsHere: boolean,
+	/**  Git would push the current branch to this remote. */
+	pushesHere: boolean,
 };
 
 /**  File content read from the repository at HEAD. */

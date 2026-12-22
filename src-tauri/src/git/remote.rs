@@ -88,6 +88,34 @@ pub struct SyncResult {
 pub struct RemoteInfo {
     pub name: String,
     pub url: String,
+    /// The current branch pulls from this remote.
+    pub pulls_here: bool,
+    /// Git would push the current branch to this remote.
+    pub pushes_here: bool,
+}
+
+fn list_remotes(repo: &git2::Repository) -> Result<Vec<RemoteInfo>, GitError> {
+    let config = repo.config()?.snapshot()?;
+    let get = |key: &str| config.get_string(key).ok();
+    let head = repo.find_reference("HEAD")?;
+    let branch = head.symbolic_target()?.and_then(|name| name.strip_prefix("refs/heads/"));
+    let of_branch = |key: &str| get(&format!("branch.{}.{key}", branch?));
+    let pull = of_branch("remote");
+    let push =
+        of_branch("pushRemote").or_else(|| get("remote.pushDefault")).or_else(|| pull.clone());
+
+    let mut result = Vec::new();
+    for name in repo.remotes()?.iter().filter_map(|n| n.ok().flatten()) {
+        if let Ok(remote) = repo.find_remote(name) {
+            result.push(RemoteInfo {
+                name: name.to_string(),
+                url: remote.url().unwrap_or("").to_string(),
+                pulls_here: pull.as_deref() == Some(name),
+                pushes_here: push.as_deref() == Some(name),
+            });
+        }
+    }
+    Ok(result)
 }
 
 /// Receiver for progress events. A Tauri `Channel` in production, a no-op
@@ -698,20 +726,7 @@ pub async fn get_remotes(state: State<'_, RepositoryState>) -> Result<Vec<Remote
     let repo_path = get_repo_path(&state).await?;
 
     tokio::task::spawn_blocking(move || {
-        let repo = git2::Repository::open(&repo_path)?;
-        let remotes = repo.remotes()?;
-
-        let mut result = Vec::new();
-        for name in remotes.iter().filter_map(|n| n.ok().flatten()) {
-            if let Ok(remote) = repo.find_remote(name) {
-                result.push(RemoteInfo {
-                    name: name.to_string(),
-                    url: remote.url().unwrap_or("").to_string(),
-                });
-            }
-        }
-
-        Ok(result)
+        list_remotes(&git2::Repository::open(&repo_path)?)
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
@@ -1295,5 +1310,24 @@ mod tests {
         assert_eq!(result.commits_transferred, 1);
         assert_eq!(git(&shallow, &["log", "--format=%s"]), "add c.txt\nadd b.txt");
         git(&shallow, &["fsck"]);
+    }
+
+    #[test]
+    fn remotes_tell_which_ones_the_current_branch_uses() {
+        let fx = fixture();
+        fx.work.remote("fork", "https://example.com/fork.git").unwrap();
+        let used = || {
+            let remotes = list_remotes(&fx.work).unwrap();
+            let names = |keep: fn(&&RemoteInfo) -> bool| {
+                remotes.iter().filter(keep).map(|r| r.name.clone()).collect::<Vec<_>>().join(" ")
+            };
+            (names(|r| r.pulls_here), names(|r| r.pushes_here))
+        };
+        assert_eq!(used(), ("origin".to_string(), "origin".to_string()));
+
+        fx.work.config().unwrap().set_str("branch.main.pushRemote", "fork").unwrap();
+        assert_eq!(used(), ("origin".to_string(), "fork".to_string()));
+        fx.work.set_head_detached(fx.work.head().unwrap().target().unwrap()).unwrap();
+        assert_eq!(used(), (String::new(), String::new()));
     }
 }

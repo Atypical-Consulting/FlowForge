@@ -48,6 +48,20 @@ it.each([
   },
 );
 
+it("prefers the remotes of the current branch", async () => {
+  configure("origin");
+  mocks.getRemotes.mockResolvedValue(
+    ok([
+      { name: "origin", url: "" },
+      { name: "upstream", url: "", pullsHere: true },
+      { name: "fork", url: "", pushesHere: true },
+    ]),
+  );
+  expect(await getSyncRemote("pull")).toBe("upstream");
+  expect(await getSyncRemote("fetch")).toBe("upstream");
+  expect(await getSyncRemote("push")).toBe("fork");
+});
+
 it("runs one sync at a time and tells the panels when it is done", async () => {
   configure("origin", "github");
   let finish!: (result: unknown) => void;
