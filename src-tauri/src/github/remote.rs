@@ -3,22 +3,73 @@
 //! Detects GitHub remotes in the current repository by parsing
 //! git remote URLs in both HTTPS and SSH formats.
 
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
 use tauri::State;
 
 use crate::git::RepositoryState;
+use crate::git::cli::without_terminal;
 
 use super::error::GitHubError;
 use super::types::GitHubRemoteInfo;
+
+/// The host that ssh connects to for `alias`, from `~/.ssh/config`: people with
+/// several accounts give each its own name, as in `git@github-work:org/repo`.
+///
+/// Asked once per name and run of the application, as it is needed on every
+/// refresh. A change of the file is seen after a restart.
+fn ssh_host(alias: &str) -> Option<String> {
+    static KNOWN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+    // The tests leave the configuration of the user alone.
+    let args: &[&str] = if cfg!(test) { &["-F", "none"] } else { &[] };
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    known.entry(alias.to_string()).or_insert_with(|| ask_ssh(args, alias)).clone()
+}
+
+/// What `ssh -G` says about `alias`. It connects to nothing.
+fn ask_ssh(args: &[&str], alias: &str) -> Option<String> {
+    // The name comes from a repository that anyone may have made: it must not
+    // be read as an option, nor by a shell in a `Match exec` of the user.
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    if alias.is_empty() || alias.starts_with('-') || !alias.chars().all(plain) {
+        return None;
+    }
+    let output = without_terminal("ssh")
+        .args(args)
+        // Would look the name up on the network.
+        .args(["-G", "-o", "CanonicalizeHostname=no", "--", alias])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines().find_map(|line| line.strip_prefix("hostname ")).map(str::to_string)
+}
+
+/// Whether `host` is one of GitHub.
+fn is_github(host: &str) -> bool {
+    // ssh.github.com serves SSH over port 443, for networks that block 22.
+    ["github.com", "www.github.com", "ssh.github.com"]
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(host))
+}
 
 /// Parse a git remote URL to extract GitHub owner and repo.
 ///
 /// Handles `http(s)://`, `ssh://` and `git://` URLs, with or without user
 /// name, password and port, as well as the scp-like `git@github.com:owner/repo`
 /// form. The host is matched case-insensitively; owner and repo keep their
-/// case.
+/// case. Over SSH the host may be a name from `~/.ssh/config`.
 pub fn parse_github_url(url: &str) -> Option<(String, String)> {
+    parse_url(url, ssh_host)
+}
+
+fn parse_url(url: &str, ssh_host: impl Fn(&str) -> Option<String>) -> Option<(String, String)> {
+    let mut over_ssh = true;
     let (authority, path) = match url.split_once("://") {
-        Some((_, rest)) => rest.split_once('/')?,
+        Some((scheme, rest)) => {
+            over_ssh = scheme.eq_ignore_ascii_case("ssh");
+            rest.split_once('/')?
+        }
         None => {
             let (authority, path) = url.split_once(':')?;
             (authority, path.strip_prefix('/').unwrap_or(path))
@@ -26,14 +77,6 @@ pub fn parse_github_url(url: &str) -> Option<(String, String)> {
     };
 
     let host = authority.rsplit('@').next()?.split(':').next()?;
-    // ssh.github.com serves SSH over port 443, for networks that block 22.
-    if !["github.com", "www.github.com", "ssh.github.com"]
-        .iter()
-        .any(|known| known.eq_ignore_ascii_case(host))
-    {
-        return None;
-    }
-
     // Trim a trailing slash first (covers `.../repo.git/`), then remove
     // exactly one `.git` suffix (strip_suffix avoids trim_end_matches'
     // repeated-pattern removal on names like `repo.git.git`).
@@ -45,7 +88,8 @@ pub fn parse_github_url(url: &str) -> Option<(String, String)> {
         return None;
     }
 
-    Some((owner.to_string(), repo.to_string()))
+    let on_github = is_github(host) || over_ssh && ssh_host(host).is_some_and(|real| is_github(&real));
+    on_github.then(|| (owner.to_string(), repo.to_string()))
 }
 
 /// Detect all GitHub remotes in the currently open repository.
@@ -94,7 +138,7 @@ pub async fn github_detect_remotes(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_github_url;
+    use super::{ask_ssh, parse_github_url, parse_url};
 
     #[test]
     fn parses_common_formats() {
@@ -165,5 +209,35 @@ mod tests {
         ] {
             assert_eq!(parse_github_url(url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn recognises_a_host_named_in_the_ssh_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        let hosts = "Host github-work github.com-me\n HostName github.com\nHost other\n HostName gitlab.com\n";
+        std::fs::write(&config, hosts).unwrap();
+        let config = config.to_str().unwrap();
+        let parse = |url: &str| parse_url(url, |alias| ask_ssh(&["-F", config], alias));
+
+        let expected = Some(("org".to_string(), "repo".to_string()));
+        for url in [
+            "git@github-work:org/repo.git",
+            "github.com-me:org/repo",
+            "ssh://git@github-work/org/repo.git",
+        ] {
+            assert_eq!(parse(url), expected, "{url}");
+        }
+        for url in ["git@other:org/repo", "git@unknown:org/repo", "https://github-work/org/repo"] {
+            assert_eq!(parse(url), None, "{url}");
+        }
+        // Not an option, not for a shell, and nothing to ask.
+        for alias in ["-oProxyCommand=x", "a;b", "$(a)", "a\nb", "a b", ""] {
+            assert_eq!(ask_ssh(&["-F", config], alias), None, "{alias}");
+        }
+        let never = |alias: &str| -> Option<String> { panic!("asked about {alias}") };
+        assert_eq!(parse_url("git@github.com:org/repo", never), expected);
+        assert_eq!(parse_url("https://gitlab.com/org/repo", never), None);
+        assert_eq!(parse_url("git@host:not/a/github/path", never), None);
     }
 }
