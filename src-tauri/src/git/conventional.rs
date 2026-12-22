@@ -214,39 +214,49 @@ pub fn parse_conventional_commit(message: &str) -> Result<ParsedCommit, Validati
             })
         }
         Err(e) => {
-            // Map parse errors to specific codes
-            let error_str = e.to_string().to_lowercase();
+            let first_line = message.lines().next().unwrap_or("");
+            let first_word = first_line
+                .split(|c: char| !c.is_alphanumeric())
+                .next()
+                .unwrap_or("");
 
-            if error_str.contains("type") {
-                Err(ValidationError {
+            let known_type = CommitType::from_str(first_word).is_some();
+
+            // The parser blames the type for nearly everything, so look for the
+            // actual mistake once the type is known to be fine.
+            Err(match first_line.split_once(':') {
+                None if known_type => ValidationError {
+                    code: "MISSING_COLON".to_string(),
+                    message: "Missing colon separator after type".to_string(),
+                    suggestion: Some("Format: type(scope): description".to_string()),
+                },
+                Some((_, description)) if known_type && description.trim().is_empty() => {
+                    ValidationError {
+                        code: "MISSING_DESCRIPTION".to_string(),
+                        message: "Missing description after colon".to_string(),
+                        suggestion: Some(
+                            "Add a description after the colon: type: description".to_string(),
+                        ),
+                    }
+                }
+                _ if known_type => ValidationError {
+                    code: "PARSE_ERROR".to_string(),
+                    message: if e.kind() == git_conventional::ErrorKind::InvalidBody {
+                        "Leave a blank line between the subject and the body".to_string()
+                    } else {
+                        "Incorrect syntax between the type and the colon".to_string()
+                    },
+                    suggestion: Some("Format: type(scope): description".to_string()),
+                },
+                _ => ValidationError {
                     code: "INVALID_TYPE".to_string(),
                     message: "Invalid or missing commit type".to_string(),
                     suggestion: Some(format!(
                         "Start your message with a type: {}",
                         VALID_TYPES.join(", ")
                     )),
-                })
-            } else if error_str.contains("separator") || !message.contains(':') {
-                Err(ValidationError {
-                    code: "MISSING_COLON".to_string(),
-                    message: "Missing colon separator after type".to_string(),
-                    suggestion: Some("Format: type(scope): description".to_string()),
-                })
-            } else if error_str.contains("description") || error_str.contains("subject") {
-                Err(ValidationError {
-                    code: "MISSING_DESCRIPTION".to_string(),
-                    message: "Missing description after colon".to_string(),
-                    suggestion: Some(
-                        "Add a description after the colon: type: description".to_string(),
-                    ),
-                })
-            } else {
-                Err(ValidationError {
-                    code: "PARSE_ERROR".to_string(),
-                    message: format!("Failed to parse commit message: {}", e),
-                    suggestion: Some("Format: type(scope): description".to_string()),
-                })
-            }
+                },
+            })
         }
     }
 }
@@ -903,5 +913,19 @@ mod tests {
     fn test_extract_scopes_empty() {
         let scopes = extract_scopes_from_history(&[], 10);
         assert!(scopes.is_empty());
+    }
+
+    #[test]
+    fn errors_name_the_part_that_is_wrong() {
+        for (message, code) in [
+            ("feat:", "MISSING_DESCRIPTION"),
+            ("feat add login", "MISSING_COLON"),
+            ("feat(api add login", "MISSING_COLON"),
+            ("add login", "INVALID_TYPE"),
+            ("feat(: login", "PARSE_ERROR"),
+            ("feat: login\nbody", "PARSE_ERROR"),
+        ] {
+            assert_eq!(parse_conventional_commit(message).unwrap_err().code, code, "{message}");
+        }
     }
 }
