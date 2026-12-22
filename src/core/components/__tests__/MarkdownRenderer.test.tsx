@@ -121,4 +121,19 @@ describe("MarkdownRenderer", () => {
     expect(screen.getByRole("img", { name: "build" })).toBeInTheDocument();
     expect(openUrl).not.toHaveBeenCalled();
   });
+
+  it("retries the image when the document changes to one that has it", async () => {
+    mockCommands.readRepoFile.mockImplementation(async (path: string) =>
+      path === "docs/ok.png"
+        ? { status: "ok", data: { content: "aGk=", isBinary: true, size: 2 } }
+        : { status: "error", error: { type: "PathNotFound", message: path } },
+    );
+    const { rerender } = renderMarkdown("![pic](gone.png)");
+    expect(await screen.findByText("[image: pic]")).toBeInTheDocument();
+
+    rerender(
+      <MarkdownRenderer content="![pic](ok.png)" currentFilePath="docs/a.md" />,
+    );
+    expect(await screen.findByRole("img", { name: "pic" })).toBeInTheDocument();
+  });
 });

@@ -215,6 +215,8 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     // Images — custom handler
     img: ({ src, alt, ...props }) => (
       <MarkdownImage
+        // Loading, error and opt-in state belong to one source
+        key={`${currentFilePath}:${src}`}
         src={src}
         alt={alt}
         currentFilePath={currentFilePath}

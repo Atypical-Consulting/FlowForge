@@ -48,12 +48,6 @@ export function MarkdownImage({
   const isExternal =
     !!src && (src.startsWith("http://") || src.startsWith("https://"));
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: src is the intended trigger — re-running this effect on each source change is what resets the per-source external opt-in.
-  useEffect(() => {
-    // Reset the per-source opt-in whenever the source changes.
-    setExternalAllowed(false);
-  }, [src]);
-
   useEffect(() => {
     if (!src) {
       setLoading(false);
