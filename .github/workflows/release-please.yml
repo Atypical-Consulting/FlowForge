@@ -60,8 +60,6 @@ jobs:
           manifest-file: .release-please-manifest.json
 
   # Installers for every platform, attached to the release that release-please just created.
-  # tauri-action reuses an existing release when one already carries `tagName`, so the release
-  # body written by release-please (the changelog section) is kept and only the assets are added.
   build:
     name: build (${{ matrix.platform }})
     needs: release-please
@@ -132,14 +130,35 @@ jobs:
             fi
           done
 
+      # Given a tag, tauri-action empties the notes that release-please wrote in the release.
+      # Given its id, it only adds the installers.
+      - name: Find the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
+          echo "RELEASE_ID=$id" >> "$GITHUB_ENV"
+
       - name: Build and upload installers
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: "--max-old-space-size=4096"
         with:
-          tagName: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
-          releaseName: "FlowForge ${{ inputs.tag || needs.release-please.outputs.tag_name }}"
-          releaseDraft: false
-          prerelease: false
+          releaseId: ${{ env.RELEASE_ID }}
           args: ${{ matrix.platform == 'macos-latest' && '--target aarch64-apple-darwin' || '' }}
+
+  # The site names the installers that are there when it is built: build it again.
+  site:
+    needs: [release-please, build]
+    if: ${{ !cancelled() && (inputs.tag || needs.release-please.outputs.release_created == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
