@@ -107,15 +107,13 @@ jobs:
         working-directory: src-tauri
         run: cargo update -p flowforge
 
-      - name: Build and upload installers
-        uses: tauri-apps/tauri-action@v1
+      # Only what there is: Tauri takes a certificate that is empty for one to
+      # import, and fails. Without the secrets the build is simply unsigned.
+      - name: Take the Apple certificate, if there is one
+        if: runner.os == 'macOS'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NODE_OPTIONS: "--max-old-space-size=4096"
-          # macOS code signing (Developer ID Application). When these secrets are
-          # absent the build is simply unsigned, exactly as before. tauri-action
-          # imports the certificate into a temporary keychain on macOS runners and
-          # ignores these on Windows/Linux.
+          # macOS code signing (Developer ID Application). tauri-action imports
+          # the certificate into a temporary keychain.
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -124,6 +122,17 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          [ -n "$APPLE_CERTIFICATE" ] || exit 0
+          for name in ${!APPLE_@} KEYCHAIN_PASSWORD; do
+            [ -z "${!name}" ] || printf '%s<<END_OF_SECRET\n%s\nEND_OF_SECRET\n' "$name" "${!name}" >> "$GITHUB_ENV"
+          done
+
+      - name: Build and upload installers
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: "--max-old-space-size=4096"
         with:
           tagName: ${{ needs.release-please.outputs.tag_name }}
           releaseName: "FlowForge ${{ needs.release-please.outputs.tag_name }}"
