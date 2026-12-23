@@ -1,4 +1,6 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
+import { listsOf } from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import { toast } from "@/framework/stores/toast";
 import type { PreferencesStore } from "./index";
@@ -34,6 +36,11 @@ export const DEFAULT_CHECKLIST: Record<
   ],
 };
 
+const isChecklistItem = (v: unknown): v is Omit<ChecklistItem, "checked"> => {
+  const item = v as ChecklistItem | null;
+  return typeof item?.id === "string" && typeof item.label === "string";
+};
+
 export interface ReviewChecklistSlice {
   checklistCustomItems: Record<FlowType, Omit<ChecklistItem, "checked">[]>;
 
@@ -57,22 +64,17 @@ export const createReviewChecklistSlice: StateCreator<
   initChecklist: async () => {
     try {
       const store = await getStore();
-      const saved = await store.get<
-        Record<FlowType, Omit<ChecklistItem, "checked">[]>
-      >("review-checklist-items");
-      if (saved) {
-        set(
-          {
-            checklistCustomItems: {
-              feature: saved.feature ?? DEFAULT_CHECKLIST.feature,
-              release: saved.release ?? DEFAULT_CHECKLIST.release,
-              hotfix: saved.hotfix ?? DEFAULT_CHECKLIST.hotfix,
-            },
+      const saved = await store.get("review-checklist-items");
+      set(
+        {
+          checklistCustomItems: {
+            ...DEFAULT_CHECKLIST,
+            ...listsOf(saved, isChecklistItem),
           },
-          false,
-          "preferences:checklist/init",
-        );
-      }
+        },
+        false,
+        "preferences:checklist/init",
+      );
     } catch (e) {
       toast.warning("Could not load review checklist. Using defaults.");
       console.error("Failed to initialize review checklist:", e);
@@ -89,19 +91,12 @@ export const createReviewChecklistSlice: StateCreator<
   ) => {
     const { checklistCustomItems } = get();
     const updated = { ...checklistCustomItems, [flowType]: items };
-    try {
-      const store = await getStore();
-      await store.set("review-checklist-items", updated);
-      await store.save();
-    } catch (e) {
-      toast.error("Failed to save checklist changes");
-      console.error("Failed to persist review checklist:", e);
-    }
     set(
       { checklistCustomItems: updated },
       false,
       "preferences:checklist/update",
     );
+    await savePreference("review-checklist-items", updated);
   },
 
   resetChecklistToDefaults: async (flowType: FlowType) => {
@@ -110,18 +105,11 @@ export const createReviewChecklistSlice: StateCreator<
       ...checklistCustomItems,
       [flowType]: DEFAULT_CHECKLIST[flowType],
     };
-    try {
-      const store = await getStore();
-      await store.set("review-checklist-items", updated);
-      await store.save();
-    } catch (e) {
-      toast.error("Failed to reset checklist to defaults");
-      console.error("Failed to persist review checklist reset:", e);
-    }
     set(
       { checklistCustomItems: updated },
       false,
       "preferences:checklist/reset",
     );
+    await savePreference("review-checklist-items", updated);
   },
 });

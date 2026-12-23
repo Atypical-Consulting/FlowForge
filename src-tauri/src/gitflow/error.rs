@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use thiserror::Error;
 
+use crate::git::error::GitError;
+
 /// Gitflow operation errors that serialize across the IPC boundary.
 #[derive(Debug, Error, Serialize, Deserialize, Type, Clone)]
 #[serde(tag = "type", content = "data")]
@@ -40,6 +42,11 @@ pub enum GitflowError {
     #[error("Working directory has uncommitted changes — commit or stash before proceeding")]
     DirtyWorkingTree,
 
+    /// Switching to the named branch would overwrite uncommitted local changes.
+    /// The checkout is refused and nothing is modified.
+    #[error("You have uncommitted changes that would be overwritten by switching to '{0}'; commit or stash them first")]
+    CheckoutWouldOverwriteChanges(String),
+
     /// Repository has no commits yet
     #[error("Repository has no commits (unborn HEAD)")]
     UnbornHead,
@@ -51,6 +58,10 @@ pub enum GitflowError {
     /// Branch already exists
     #[error("Branch already exists: {0}")]
     BranchExists(String),
+
+    /// The tag a finish would create already exists
+    #[error("Tag already exists: {0}")]
+    TagExists(String),
 
     /// Repository is not configured for Gitflow (missing main or develop)
     #[error("Not a Gitflow repository: missing main or develop branch")]
@@ -65,8 +76,21 @@ pub enum GitflowError {
     Git(String),
 }
 
+impl From<GitError> for GitflowError {
+    fn from(err: GitError) -> Self {
+        match err {
+            // These carry a full sentence, or a name with a variant of its own.
+            GitError::OperationFailed(message) | GitError::NotFound(message) => {
+                GitflowError::Git(message)
+            }
+            GitError::BranchNotFound(name) => GitflowError::BranchNotFound(name),
+            other => GitflowError::Git(other.to_string()),
+        }
+    }
+}
+
 impl From<git2::Error> for GitflowError {
     fn from(err: git2::Error) -> Self {
-        GitflowError::Git(err.message().to_string())
+        GitflowError::Git(crate::git::error::explain(err.message()))
     }
 }

@@ -12,16 +12,30 @@ interface UseStagingKeyboardOptions {
   onToggleStage?: () => void;
 }
 
+/**
+ * On the name of a file, Enter and Space are for that file, as in the list.
+ * Folder rows and buttons handle Enter and Space themselves. The library's
+ * `enableOnFormTags` filter covers neither, so without this check activating
+ * one would also open or stage the selected file.
+ */
+function isOnButton(e: KeyboardEvent): boolean {
+  const focused = (e.target ?? document.activeElement) as Element | null;
+  return !!focused?.closest('button:not([data-file-row]), [role="button"]');
+}
+
 export function useStagingKeyboard({
   allFiles,
   enabled,
   onExpand,
   onToggleStage,
 }: UseStagingKeyboardOptions): void {
-  const { stagingSelectedFile, selectFile } = useStagingStore();
+  const { stagingSelectedFile, stagingSelectedSection, selectFile } =
+    useStagingStore();
 
   const currentIndex = allFiles.findIndex(
-    (item) => item.file.path === stagingSelectedFile?.path,
+    (item) =>
+      item.file.path === stagingSelectedFile?.path &&
+      item.section === stagingSelectedSection,
   );
 
   useHotkeys(
@@ -79,6 +93,7 @@ export function useStagingKeyboard({
   useHotkeys(
     "enter",
     (e) => {
+      if (isOnButton(e)) return;
       e.preventDefault();
       if (stagingSelectedFile) {
         onExpand?.();
@@ -91,21 +106,7 @@ export function useStagingKeyboard({
   useHotkeys(
     "space",
     (e) => {
-      // Folder rows (and other button-like elements) handle Space themselves
-      // to toggle expand/collapse. react-hotkeys-hook's `enableOnFormTags`
-      // filter does not exclude `role="button"` divs or native buttons, so
-      // without this guard pressing Space on a focused folder would BOTH
-      // expand the folder AND stage/unstage the selected file. Skip the
-      // staging toggle when the focused element owns the Space key.
-      const target = e.target as HTMLElement | null;
-      const focused = (target ?? document.activeElement) as HTMLElement | null;
-      if (
-        focused &&
-        (focused.tagName === "BUTTON" ||
-          focused.getAttribute("role") === "button")
-      ) {
-        return;
-      }
+      if (isOnButton(e)) return;
       e.preventDefault();
       if (stagingSelectedFile) {
         onToggleStage?.();

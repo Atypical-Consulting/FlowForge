@@ -1,6 +1,7 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { Check, FileText, Folder, GitCommitHorizontal } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useMemo } from "react";
+import { pathBaseName } from "../../../core/lib/utils";
 import { composeGitignore } from "../lib/gitignoreComposer";
 import { useInitRepoStore } from "../store";
 
@@ -206,10 +207,7 @@ function SummaryPreview({
   readmeEnabled: boolean;
   commitEnabled: boolean;
 }) {
-  const folderName =
-    directoryPath.split("/").pop() ||
-    directoryPath.split("\\").pop() ||
-    directoryPath;
+  const folderName = pathBaseName(directoryPath);
 
   return (
     <div className="p-4 space-y-3">

@@ -1,4 +1,4 @@
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence } from "motion/react";
 import { useEffect, useRef } from "react";
 import { useToastStore } from "@/framework/stores/toast";
 import { Toast } from "./Toast";
@@ -55,7 +55,11 @@ export function ToastContainer() {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col-reverse gap-2">
+    <div
+      role="status"
+      // Above the action bar of a blade; at the top while a dialog is open.
+      className="fixed bottom-20 right-4 z-50 flex flex-col-reverse gap-2 in-[body:has([aria-modal=true])]:top-4 in-[body:has([aria-modal=true])]:bottom-auto"
+    >
       <AnimatePresence mode="popLayout">
         {visibleToasts.map((toast) => (
           <Toast

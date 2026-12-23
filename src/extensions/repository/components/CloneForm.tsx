@@ -1,31 +1,32 @@
 import { useMutation } from "@tanstack/react-query";
 import { Channel } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { homeDir } from "@tauri-apps/api/path";
 import { FolderOpen, GitFork, Loader2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/framework/lib/utils";
-import { toast } from "@/framework/stores/toast";
+import { toast, useToastStore } from "@/framework/stores/toast";
 import {
   type CloneProgress as CloneProgressType,
   commands,
 } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
-import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
 import {
-  useGitOpsStore as useCloneStore,
-  useGitOpsStore as useRepositoryStore,
-} from "../../../core/stores/domain/git-ops";
+  closeQuestion,
+  showQuestion,
+} from "../../../core/components/ui/QuestionDialogHost";
+import { getErrorMessage } from "../../../core/lib/errors";
+import { pickFolder } from "../../../core/lib/pickFolder";
+import { useGitOpsStore as useCloneStore } from "../../../core/stores/domain/git-ops";
+import { switchRepository } from "../lib/switchRepository";
 import { CloneProgress } from "./CloneProgress";
 
-/** Extract repository name from a Git URL */
-function extractRepoName(url: string): string | null {
-  if (!url.trim()) return null;
+/** Addresses Git can clone from: a URL, [user@]host:path, or a local path */
+const REPO_ADDRESS =
+  /^((https?|ssh|git|file):\/\/|\/|\\\\|[a-z]:[/\\]|([^\s/:@]+@)?(?!https?:)[^\s/:@]+:(?!\/\/)).+/i;
 
-  // Handle various URL formats:
-  // https://github.com/user/repo.git
-  // git@github.com:user/repo.git
-  // https://github.com/user/repo
-  const match = url.match(/[/:]([^/:]+?)(?:\.git)?$/);
+/** Name of the folder to clone into: the last segment, without ".git" */
+function extractRepoName(url: string): string | null {
+  const match = url.match(/[/\\:]([^/\\:]+?)(?:\.git)?$/);
   return match ? match[1] : null;
 }
 
@@ -34,13 +35,15 @@ function isWindows(): boolean {
   return navigator.platform.toLowerCase().includes("win");
 }
 
-/** Get default clone destination path based on platform and repo name */
-function getDefaultDestination(repoName: string): string {
-  if (isWindows()) {
-    return `C:\\repo\\${repoName}`;
-  }
-  // macOS and Linux use ~/repo
-  return `~/repo/${repoName}`;
+/** Folder that new clones go into by default (nothing expands a "~" for us) */
+async function getDefaultParent(): Promise<string> {
+  return isWindows() ? "C:\\repo" : `${await homeDir()}/repo`;
+}
+
+/** Append a folder name to a path, with the separator the path uses */
+function joinPath(parent: string, name: string): string {
+  const separator = parent.includes("\\") ? "\\" : "/";
+  return `${parent.replace(/[/\\]$/, "")}${separator}${name}`;
 }
 
 interface CloneFormProps {
@@ -48,9 +51,11 @@ interface CloneFormProps {
 }
 
 export function CloneForm({ onCancel }: CloneFormProps) {
-  const [url, setUrl] = useState("");
-  const [destination, setDestination] = useState("");
-  const [userOverrodeDestination, setUserOverrodeDestination] = useState(false);
+  const [urlInput, setUrl] = useState("");
+  // Pasted addresses often come with spaces or a trailing slash
+  const url = urlInput.trim().replace(/[/\\]+$/, "");
+  const [defaultParent, setDefaultParent] = useState("");
+  const [pickedParent, setPickedParent] = useState<string | null>(null);
   const {
     cloneIsCloning: isCloning,
     cloneProgress: progress,
@@ -60,77 +65,92 @@ export function CloneForm({ onCancel }: CloneFormProps) {
     setCloneError: setError,
     resetClone: reset,
   } = useCloneStore();
-  const { openRepository } = useRepositoryStore();
-  const { addRecentRepo } = useRecentRepos();
 
-  // Auto-set destination based on URL (unless user manually chose a folder)
   useEffect(() => {
-    if (userOverrodeDestination) return;
+    getDefaultParent()
+      .then(setDefaultParent)
+      .catch((e) => console.error("Failed to find the home folder:", e));
+  }, []);
 
-    const repoName = extractRepoName(url);
-    if (repoName) {
-      setDestination(getDefaultDestination(repoName));
-    } else {
-      setDestination("");
-    }
-  }, [url, userOverrodeDestination]);
+  // The clone gets its own folder inside the chosen (or default) one
+  const repoName = extractRepoName(url);
+  const parent = pickedParent ?? (repoName ? defaultParent : "");
+  const destination = parent && repoName ? joinPath(parent, repoName) : parent;
+
+  const cancelled = useRef(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const failure = useRef("");
 
   const cloneMutation = useMutation({
-    mutationFn: async () => {
+    // Given by the click: this function is replaced only after the next paint.
+    mutationFn: async (target: { url: string; destination: string }) => {
+      cancelled.current = false;
+      setIsCancelling(false);
+      // Errors stay until dismissed: this one is of the attempt before
+      useToastStore.getState().removeToast(failure.current);
       startClone();
 
       const channel = new Channel<CloneProgressType>();
       channel.onmessage = (event) => {
-        updateProgress(event);
+        if (event.event === "question")
+          showQuestion({ ...event.data, cancel: handleCancelClone });
+        else updateProgress(event);
       };
 
-      const result = await commands.cloneRepository(url, destination, channel);
+      const result = await commands.cloneRepository(
+        target.url,
+        target.destination,
+        channel,
+      );
       if (result.status === "error") {
-        throw new Error(
-          typeof result.error === "object" && "message" in result.error
-            ? String(result.error.message)
-            : "Clone failed",
-        );
+        throw new Error(getErrorMessage(result.error));
       }
       return result.data;
     },
+    onSettled: closeQuestion,
     onSuccess: async (clonedPath) => {
       finishClone();
       toast.success(`Cloned to ${clonedPath}`);
 
       // Auto-open the cloned repository
       try {
-        await openRepository(clonedPath);
-        await addRecentRepo(clonedPath);
+        await switchRepository(clonedPath);
       } catch (e) {
-        console.error("Failed to open cloned repository:", e);
+        toast.error(
+          `Could not open the clone: ${e instanceof Error ? e.message : String(e)}`,
+        );
       }
     },
     onError: (error) => {
-      setError(String(error));
-      toast.error(`Clone failed: ${String(error)}`);
+      if (cancelled.current) {
+        reset();
+        toast.info("Clone cancelled");
+        return;
+      }
+      setError(error.message);
+      failure.current = toast.error(`Clone failed: ${error.message}`);
     },
   });
 
   const handleBrowse = async () => {
-    try {
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: "Select Clone Destination",
-      });
-
-      if (selected && typeof selected === "string") {
-        setDestination(selected);
-        setUserOverrodeDestination(true);
-      }
-    } catch (e) {
-      console.error("Failed to open folder picker:", e);
-    }
+    const selected = await pickFolder("Select Clone Destination");
+    if (selected) setPickedParent(selected);
   };
 
   const handleClone = () => {
-    cloneMutation.mutate();
+    cloneMutation.mutate({ url, destination });
+  };
+
+  const handleCancelClone = async () => {
+    cancelled.current = true;
+    setIsCancelling(true);
+    try {
+      await commands.cancelClone();
+    } catch (e) {
+      cancelled.current = false;
+      setIsCancelling(false);
+      toast.error(`Could not cancel the clone: ${String(e)}`);
+    }
   };
 
   const handleCancel = () => {
@@ -138,18 +158,22 @@ export function CloneForm({ onCancel }: CloneFormProps) {
     onCancel?.();
   };
 
-  const isValidUrl =
-    url.trim().length > 0 &&
-    (url.startsWith("http://") ||
-      url.startsWith("https://") ||
-      url.startsWith("git@"));
-  const canClone = isValidUrl && destination.trim().length > 0 && !isCloning;
+  const isValidUrl = REPO_ADDRESS.test(url);
+  const canClone = isValidUrl && !!repoName && !!parent && !isCloning;
 
   // Show progress view only while actively cloning (not after finished)
   if (isCloning) {
     return (
       <div className="space-y-4">
         <CloneProgress progress={progress} isCloning={isCloning} />
+        <Button
+          variant="outline"
+          onClick={handleCancelClone}
+          disabled={isCancelling}
+          className="w-full"
+        >
+          {isCancelling ? "Cancelling..." : "Cancel"}
+        </Button>
       </div>
     );
   }
@@ -165,6 +189,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
           <button
             type="button"
             onClick={handleCancel}
+            aria-label="Close"
             className="p-1 hover:bg-ctp-surface0 rounded"
           >
             <X className="w-4 h-4 text-ctp-overlay1" />
@@ -180,7 +205,7 @@ export function CloneForm({ onCancel }: CloneFormProps) {
         <input
           id="clone-url"
           type="text"
-          value={url}
+          value={urlInput}
           onChange={(e) => setUrl(e.target.value)}
           placeholder="https://github.com/user/repo.git"
           className={cn(
@@ -205,10 +230,14 @@ export function CloneForm({ onCancel }: CloneFormProps) {
             placeholder="Select folder..."
             className={cn(
               "flex-1 px-3 py-2 text-sm bg-ctp-mantle border border-ctp-surface1",
-              "rounded focus:outline-none text-ctp-text placeholder:text-ctp-overlay0",
+              "rounded focus:outline-none focus:ring-1 focus:ring-ctp-blue text-ctp-text placeholder:text-ctp-overlay0",
             )}
           />
-          <Button variant="outline" onClick={handleBrowse}>
+          <Button
+            variant="outline"
+            onClick={handleBrowse}
+            aria-label="Choose folder"
+          >
             <FolderOpen className="w-4 h-4" />
           </Button>
         </div>
@@ -231,7 +260,8 @@ export function CloneForm({ onCancel }: CloneFormProps) {
 
       {!isValidUrl && url.length > 0 && (
         <p className="text-xs text-ctp-yellow">
-          URL should start with https://, http://, or git@
+          Enter a URL (https://, ssh://), an SSH address (git@host:path) or a
+          local path
         </p>
       )}
     </div>

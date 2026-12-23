@@ -4,6 +4,15 @@ import {
   getPresetById,
   type PresetId,
 } from "@/framework/layout/layoutPresets";
+import { savePreference } from "@/framework/stores/persistence/save";
+import {
+  isBoolean,
+  isNumber,
+  isString,
+  listOf,
+  recordOf,
+  withDefaults,
+} from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
@@ -13,6 +22,10 @@ export interface LayoutState {
   panelSizes: Record<string, number>;
   hiddenPanels: string[];
   focusedPanel: string | null;
+  /** Expanded (true) / collapsed (false) state of sidebar sections, keyed by section id. */
+  sidebarSections: Record<string, boolean>;
+  /** Width in pixels of a blade while it is beside the one it opened, by type. */
+  bladeWidths: Record<string, number>;
 }
 
 const defaultLayoutState: LayoutState = {
@@ -20,17 +33,37 @@ const defaultLayoutState: LayoutState = {
   panelSizes: { sidebar: 20, blades: 80 },
   hiddenPanels: [],
   focusedPanel: null,
+  sidebarSections: {},
+  bladeWidths: {},
 };
 
 function mergeLayoutState(saved: Partial<LayoutState>): LayoutState {
-  return { ...defaultLayoutState, ...saved };
+  return {
+    ...withDefaults(saved, defaultLayoutState),
+    panelSizes: {
+      ...defaultLayoutState.panelSizes,
+      ...recordOf(saved.panelSizes, isNumber),
+    },
+    hiddenPanels: listOf(saved.hiddenPanels, isString),
+    // Focus mode is a momentary state, not a layout to restart in.
+    focusedPanel: null,
+    sidebarSections: recordOf(saved.sidebarSections, isBoolean),
+    bladeWidths: recordOf(saved.bladeWidths, isNumber),
+  };
 }
+
+const persistLayoutState = (state: LayoutState) =>
+  savePreference("layout", state);
 
 export interface LayoutSlice {
   layoutState: LayoutState;
   setActivePreset: (presetId: PresetId) => Promise<void>;
   setPanelSizes: (sizes: Record<string, number>) => Promise<void>;
   togglePanel: (panelId: string) => Promise<void>;
+  /** Remember whether a sidebar section is expanded; applied immediately, persisted in the background. */
+  setSidebarSectionOpen: (sectionId: string, open: boolean) => Promise<void>;
+  /** Remember the width of a blade type; null goes back to the automatic one. */
+  setBladeWidth: (bladeType: string, width: number | null) => Promise<void>;
   enterFocusMode: (panelId: string) => void;
   exitFocusMode: () => void;
   resetLayout: () => Promise<void>;
@@ -60,58 +93,79 @@ export const createLayoutSlice: StateCreator<
         panelSizes: { ...preset.layout },
         hiddenPanels,
         focusedPanel: null,
+        sidebarSections: get().layoutState.sidebarSections,
+        bladeWidths: get().layoutState.bladeWidths,
       };
 
-      const store = await getStore();
-      await store.set("layout", newState);
-      await store.save();
-
       set({ layoutState: newState }, false, "preferences:layout/setPreset");
+      await persistLayoutState(newState);
     } catch (e) {
       console.error("Failed to set active preset:", e);
     }
   },
 
   setPanelSizes: async (sizes) => {
-    try {
-      const newState: LayoutState = {
-        ...get().layoutState,
-        activePreset: "custom",
-        panelSizes: sizes,
-      };
-
-      const store = await getStore();
-      await store.set("layout", newState);
-      await store.save();
-
-      set({ layoutState: newState }, false, "preferences:layout/setPanelSizes");
-    } catch (e) {
-      console.error("Failed to set panel sizes:", e);
-    }
+    const current = get().layoutState;
+    const visible = current.hiddenPanels.filter((p) => p !== "sidebar");
+    const newState: LayoutState = {
+      ...current,
+      activePreset: "custom",
+      focusedPanel: null,
+      // Dragged shut: hide it and keep the size it must reopen with.
+      ...(sizes.sidebar === 0
+        ? { hiddenPanels: [...visible, "sidebar"] }
+        : { hiddenPanels: visible, panelSizes: sizes }),
+    };
+    set({ layoutState: newState }, false, "preferences:layout/setPanelSizes");
+    await persistLayoutState(newState);
   },
 
   togglePanel: async (panelId) => {
-    try {
-      const current = get().layoutState;
-      const isHidden = current.hiddenPanels.includes(panelId);
-      const hiddenPanels = isHidden
+    const current = get().layoutState;
+    // An expanded blade hides the other panels without listing them.
+    const isHidden =
+      current.hiddenPanels.includes(panelId) ||
+      (current.focusedPanel !== null && current.focusedPanel !== panelId);
+    const newState: LayoutState = {
+      ...current,
+      activePreset: "custom",
+      focusedPanel: null,
+      hiddenPanels: isHidden
         ? current.hiddenPanels.filter((p) => p !== panelId)
-        : [...current.hiddenPanels, panelId];
+        : [...current.hiddenPanels, panelId],
+    };
+    set({ layoutState: newState }, false, "preferences:layout/togglePanel");
+    await persistLayoutState(newState);
+  },
 
-      const newState: LayoutState = {
-        ...current,
-        activePreset: "custom",
-        hiddenPanels,
-      };
+  setSidebarSectionOpen: async (sectionId, open) => {
+    const current = get().layoutState;
+    if (current.sidebarSections[sectionId] === open) return;
 
-      const store = await getStore();
-      await store.set("layout", newState);
-      await store.save();
+    const newState: LayoutState = {
+      ...current,
+      sidebarSections: { ...current.sidebarSections, [sectionId]: open },
+    };
 
-      set({ layoutState: newState }, false, "preferences:layout/togglePanel");
-    } catch (e) {
-      console.error("Failed to toggle panel:", e);
-    }
+    // Update synchronously so the controlled <details> never lags behind the DOM.
+    set(
+      { layoutState: newState },
+      false,
+      "preferences:layout/setSidebarSectionOpen",
+    );
+
+    await persistLayoutState(newState);
+  },
+
+  setBladeWidth: async (bladeType, width) => {
+    const current = get().layoutState;
+    const { [bladeType]: _, ...others } = current.bladeWidths;
+    const newState: LayoutState = {
+      ...current,
+      bladeWidths: width === null ? others : { ...others, [bladeType]: width },
+    };
+    set({ layoutState: newState }, false, "preferences:layout/setBladeWidth");
+    await persistLayoutState(newState);
   },
 
   enterFocusMode: (panelId) => {
@@ -142,15 +196,12 @@ export const createLayoutSlice: StateCreator<
 
   resetLayout: async () => {
     try {
-      const store = await getStore();
-      await store.set("layout", defaultLayoutState);
-      await store.save();
-
       set(
         { layoutState: { ...defaultLayoutState } },
         false,
         "preferences:layout/reset",
       );
+      await persistLayoutState(defaultLayoutState);
     } catch (e) {
       console.error("Failed to reset layout:", e);
     }

@@ -1,4 +1,3 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { Folder } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "../../../core/components/ui/button";
@@ -10,10 +9,12 @@ import {
   DialogTitle,
 } from "../../../core/components/ui/dialog";
 import { Input } from "../../../core/components/ui/input";
+import { pickFolder } from "../../../core/lib/pickFolder";
 import {
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useWorktreeStore,
 } from "../../../core/stores/domain/git-ops";
+import { validateBranchName } from "../../branches/lib/validateBranchName";
 
 interface CreateWorktreeDialogProps {
   open: boolean;
@@ -27,8 +28,7 @@ export function CreateWorktreeDialog({
   const { branchList: branches, loadBranches } = useBranchStore();
   const {
     createWorktree,
-    worktreeIsLoading: isLoading,
-    worktreeError: error,
+    worktreeMutationError: submitError,
     clearWorktreeError: clearError,
   } = useWorktreeStore();
 
@@ -37,6 +37,20 @@ export function CreateWorktreeDialog({
   const [selectedBranch, setSelectedBranch] = useState<string>("");
   const [createNewBranch, setCreateNewBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
+  // Not the flag of the store: it is also up while the list is refreshed
+  const [isLoading, setIsLoading] = useState(false);
+
+  const branchToCreate = newBranchName.trim();
+  const branchError =
+    createNewBranch && branchToCreate
+      ? validateBranchName(branchToCreate)
+      : null;
+  const error = branchError ?? submitError;
+  const canSubmit =
+    !!name.trim() &&
+    !!path.trim() &&
+    !isLoading &&
+    (!createNewBranch || (!!branchToCreate && !branchError));
 
   // Load branches when dialog opens
   useEffect(() => {
@@ -58,12 +72,8 @@ export function CreateWorktreeDialog({
   }, [isOpen]);
 
   const handleSelectDirectory = async () => {
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "Select Worktree Location",
-    });
-    if (selected && typeof selected === "string") {
+    const selected = await pickFolder("Select Worktree Location");
+    if (selected) {
       setPath(selected);
       // Auto-fill name from directory name if empty
       if (!name) {
@@ -75,16 +85,16 @@ export function CreateWorktreeDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !path.trim()) return;
+    if (!canSubmit) return;
 
+    setIsLoading(true);
     const result = await createWorktree({
       name: name.trim(),
       path: path.trim(),
-      branch: createNewBranch
-        ? newBranchName.trim() || null
-        : selectedBranch || null,
+      branch: createNewBranch ? branchToCreate : selectedBranch || null,
       createBranch: createNewBranch,
     });
+    setIsLoading(false);
 
     if (result) {
       onOpenChange(false);
@@ -118,11 +128,15 @@ export function CreateWorktreeDialog({
 
           {/* Directory Selection */}
           <div>
-            <label className="block text-sm text-ctp-subtext0 mb-1">
+            <label
+              htmlFor="wt-path"
+              className="block text-sm text-ctp-subtext0 mb-1"
+            >
               Directory
             </label>
             <div className="flex gap-2">
               <Input
+                id="wt-path"
                 value={path}
                 onChange={(e) => setPath(e.target.value)}
                 placeholder="/path/to/worktree"
@@ -132,6 +146,7 @@ export function CreateWorktreeDialog({
                 type="button"
                 variant="secondary"
                 onClick={handleSelectDirectory}
+                aria-label="Choose directory"
               >
                 <Folder className="w-4 h-4" />
               </Button>
@@ -140,9 +155,7 @@ export function CreateWorktreeDialog({
 
           {/* Branch Selection */}
           <div>
-            <label className="block text-sm text-ctp-subtext0 mb-1">
-              Branch
-            </label>
+            <p className="block text-sm text-ctp-subtext0 mb-1">Branch</p>
 
             <label className="flex items-center gap-2 text-sm mb-2">
               <input
@@ -156,17 +169,19 @@ export function CreateWorktreeDialog({
 
             {createNewBranch ? (
               <Input
+                aria-label="New branch name"
                 value={newBranchName}
                 onChange={(e) => setNewBranchName(e.target.value)}
                 placeholder="new-branch-name"
               />
             ) : (
               <select
+                aria-label="Branch"
                 value={selectedBranch}
                 onChange={(e) => setSelectedBranch(e.target.value)}
                 className="w-full px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded text-sm focus:outline-none focus:border-ctp-blue"
               >
-                <option value="">Use current HEAD</option>
+                <option value="">New branch named after the worktree</option>
                 {branches.map((branch) => (
                   <option key={branch.name} value={branch.name}>
                     {branch.name}
@@ -178,7 +193,11 @@ export function CreateWorktreeDialog({
           </div>
 
           {/* Error Display */}
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="text-ctp-red text-sm">
+              {error}
+            </p>
+          )}
 
           <DialogFooter>
             <Button
@@ -188,10 +207,7 @@ export function CreateWorktreeDialog({
             >
               Cancel
             </Button>
-            <Button
-              type="submit"
-              disabled={!name.trim() || !path.trim() || isLoading}
-            >
+            <Button type="submit" disabled={!canSubmit}>
               {isLoading ? "Creating..." : "Create"}
             </Button>
           </DialogFooter>

@@ -8,7 +8,7 @@ export default mergeConfig(
       globals: true,
       environment: "jsdom",
       setupFiles: ["./src/core/test-utils/setup.ts"],
-      include: ["src/**/*.test.{ts,tsx}"],
+      include: ["src/**/*.test.{ts,tsx}", "docs/.vitepress/theme/*.test.ts"],
       exclude: ["node_modules", "dist", "src-tauri"],
       css: false,
       coverage: {

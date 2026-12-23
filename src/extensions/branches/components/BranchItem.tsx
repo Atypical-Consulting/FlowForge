@@ -1,50 +1,30 @@
 import { Check, GitBranch, GitMerge, Loader2, Pin, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { gitHookBus } from "@/core/services/gitHookBus";
+import { useState } from "react";
 import { useContextMenuRegistry } from "@/framework/extension-system/contextMenuRegistry";
 import { cn } from "@/framework/lib/utils";
-import type { AheadBehind } from "../../../bindings";
-import { commands } from "../../../bindings";
-import type { EnrichedBranch } from "../../../core/lib/branchClassifier";
-import { BranchTypeBadge } from "./BranchTypeBadge";
+import type {
+  EnrichedBranch,
+  GitflowBranchType,
+} from "../../../core/lib/branchClassifier";
+import {
+  selectCurrentBranchName,
+  useGitOpsStore,
+} from "../../../core/stores/domain/git-ops";
+import { BranchName } from "./BranchName";
 
-function AheadBehindBadge({
-  branchName,
-  isRemote,
-}: {
-  branchName: string;
-  isRemote: boolean;
-}) {
-  const [counts, setCounts] = useState<AheadBehind | null>(null);
-  const [_tick, setTick] = useState(0);
+const TYPE_ICON_COLORS: Record<GitflowBranchType, string> = {
+  main: "text-ctp-blue",
+  develop: "text-ctp-green",
+  feature: "text-ctp-mauve",
+  release: "text-ctp-peach",
+  hotfix: "text-ctp-red",
+  other: "text-ctp-overlay1",
+};
 
-  useEffect(() => {
-    if (isRemote) return;
-    let cancelled = false;
-    commands.getBranchAheadBehind(branchName).then((result) => {
-      if (!cancelled && result.status === "ok") {
-        setCounts(result.data);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [branchName, isRemote]);
-
-  // Re-fetch ahead/behind after push/fetch/pull
-  useEffect(() => {
-    if (isRemote) return;
-    const bump = () => setTick((t) => t + 1);
-    const unsubs = [
-      gitHookBus.onDid("push", bump, "ahead-behind-badge"),
-      gitHookBus.onDid("fetch", bump, "ahead-behind-badge"),
-      gitHookBus.onDid("pull", bump, "ahead-behind-badge"),
-    ];
-    return () =>
-      unsubs.forEach((u) => {
-        u();
-      });
-  }, [isRemote]);
+function AheadBehindBadge({ branch }: { branch: EnrichedBranch }) {
+  const counts = useGitOpsStore((s) =>
+    branch.isRemote ? undefined : s.branchSyncs[branch.name],
+  );
 
   if (!counts || (counts.ahead === 0 && counts.behind === 0)) return null;
 
@@ -53,7 +33,7 @@ function AheadBehindBadge({
       {counts.ahead > 0 && (
         <span
           className="text-ctp-green"
-          title={`${counts.ahead} commit(s) ahead of upstream`}
+          title={`${counts.ahead} ${counts.ahead === 1 ? "commit" : "commits"} ahead of upstream`}
         >
           ↑{counts.ahead}
         </span>
@@ -61,11 +41,24 @@ function AheadBehindBadge({
       {counts.behind > 0 && (
         <span
           className="text-ctp-blue"
-          title={`${counts.behind} commit(s) behind upstream`}
+          title={`${counts.behind} ${counts.behind === 1 ? "commit" : "commits"} behind upstream`}
         >
           ↓{counts.behind}
         </span>
       )}
+    </span>
+  );
+}
+
+function TypeIcon({ type }: { type: GitflowBranchType }) {
+  const icon = (
+    <GitBranch className={cn("w-3.5 h-3.5", TYPE_ICON_COLORS[type])} />
+  );
+  if (type === "other") return <span className="shrink-0">{icon}</span>;
+  const label = `${type} branch`;
+  return (
+    <span role="img" aria-label={label} title={label} className="shrink-0">
+      {icon}
     </span>
   );
 }
@@ -76,7 +69,6 @@ interface BranchItemProps {
   onDelete: () => Promise<unknown> | void;
   onMerge: () => Promise<unknown> | void;
   onTogglePin?: () => void;
-  disabled?: boolean;
 }
 
 export function BranchItem({
@@ -85,12 +77,21 @@ export function BranchItem({
   onDelete,
   onMerge,
   onTogglePin,
-  disabled,
 }: BranchItemProps) {
   const [loadingAction, setLoadingAction] = useState<
     "checkout" | "merge" | "delete" | null
   >(null);
   const isAnyLoading = loadingAction !== null;
+  const currentBranch = useGitOpsStore(selectCurrentBranchName);
+  // "Merged" means "can go": never true of a permanent branch, nor of the
+  // current one or its remote copy.
+  const isDisposable =
+    branch.branchType !== "main" &&
+    branch.branchType !== "develop" &&
+    !branch.isHead &&
+    !(
+      branch.isRemote && branch.name === `${branch.remoteName}/${currentBranch}`
+    );
 
   const handleAction = async (
     action: "checkout" | "merge" | "delete",
@@ -107,11 +108,12 @@ export function BranchItem({
   return (
     <div
       className={cn(
-        "group/item flex items-center justify-between px-2 py-1 rounded-md",
+        // The row itself is not clickable (actions are the hover buttons and
+        // the context menu), so use the default arrow rather than the I-beam.
+        "@container group/item flex items-center justify-between px-2 py-1 rounded-md cursor-default",
         branch.isHead
           ? "bg-ctp-blue/20 border border-ctp-blue/50"
           : "hover:bg-ctp-surface0",
-        disabled && "opacity-50",
       )}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -120,6 +122,19 @@ export function BranchItem({
           .showMenu({ x: e.clientX, y: e.clientY }, "branch-list", {
             location: "branch-list",
             branchName: branch.name,
+            isHead: branch.isHead,
+            isPinned: branch.isPinned,
+            // Same callbacks the hover buttons use, so menu items go through
+            // the identical confirmation / merge-dialog paths.
+            actions: {
+              checkout: () => handleAction("checkout", onCheckout),
+              merge: () => handleAction("merge", onMerge),
+              // Only local branches can be deleted.
+              delete: branch.isRemote
+                ? undefined
+                : () => handleAction("delete", onDelete),
+              togglePin: onTogglePin,
+            },
           });
       }}
     >
@@ -135,7 +150,7 @@ export function BranchItem({
               "p-0.5 rounded shrink-0 transition-opacity",
               branch.isPinned
                 ? "text-ctp-blue hover:text-ctp-sapphire opacity-100"
-                : "text-ctp-overlay0 hover:text-ctp-subtext0 opacity-0 group-hover/item:opacity-100",
+                : "text-ctp-overlay0 hover:text-ctp-subtext0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100",
             )}
             title={branch.isPinned ? "Unpin branch" : "Pin branch"}
             aria-label={branch.isPinned ? "Unpin branch" : "Pin branch"}
@@ -143,26 +158,43 @@ export function BranchItem({
             <Pin className={cn("w-3 h-3", branch.isPinned && "fill-current")} />
           </button>
         )}
-        <GitBranch className="w-3.5 h-3.5 shrink-0 text-ctp-overlay1" />
-        <span className="truncate text-sm font-medium">{branch.name}</span>
+        <TypeIcon type={branch.branchType} />
+        <BranchName name={branch.name} className="text-sm font-medium" />
         {branch.isHead && (
-          <Check className="w-3.5 h-3.5 shrink-0 text-ctp-green" />
+          <Check
+            role="img"
+            aria-label="Current branch"
+            className="w-3.5 h-3.5 shrink-0 text-ctp-green"
+          />
         )}
-        {branch.isMerged && !branch.isHead && (
-          <span className="text-xs text-ctp-overlay0 px-1 py-0.5 bg-ctp-surface0 rounded">
+        {branch.isMerged && isDisposable && (
+          <span
+            className="@max-[12rem]:hidden shrink-0 text-[10px] leading-none text-ctp-subtext0 px-1 py-0.5 bg-ctp-surface0 rounded"
+            title="Merged into the current branch"
+            data-testid="branch-merged-badge"
+          >
             merged
           </span>
         )}
-        <BranchTypeBadge branchType={branch.branchType} />
-        <AheadBehindBadge branchName={branch.name} isRemote={branch.isRemote} />
+        <AheadBehindBadge branch={branch} />
       </div>
-      <div className="flex items-center gap-0.5 opacity-0 group-hover/item:opacity-100 transition-opacity">
+      {/* Hover actions collapse to zero width when idle so they do not steal
+          room from the branch name; they expand on hover or keyboard focus. */}
+      <div
+        className={cn(
+          "flex items-center gap-0.5 shrink-0 overflow-hidden transition-opacity",
+          "max-w-0 opacity-0",
+          "group-hover/item:max-w-none group-hover/item:opacity-100",
+          "group-focus-within/item:max-w-none group-focus-within/item:opacity-100",
+        )}
+        data-testid="branch-actions"
+      >
         {!branch.isHead && (
           <>
             <button
               type="button"
               onClick={() => handleAction("checkout", onCheckout)}
-              disabled={disabled || isAnyLoading}
+              disabled={isAnyLoading}
               className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-text"
               title="Switch to branch"
             >
@@ -175,7 +207,7 @@ export function BranchItem({
             <button
               type="button"
               onClick={() => handleAction("merge", onMerge)}
-              disabled={disabled || isAnyLoading}
+              disabled={isAnyLoading}
               className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-text"
               title="Merge into current branch"
             >
@@ -185,19 +217,21 @@ export function BranchItem({
                 <GitMerge className="w-3.5 h-3.5" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => handleAction("delete", onDelete)}
-              disabled={disabled || isAnyLoading}
-              className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-red"
-              title="Delete branch"
-            >
-              {loadingAction === "delete" ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="w-3.5 h-3.5" />
-              )}
-            </button>
+            {!branch.isRemote && (
+              <button
+                type="button"
+                onClick={() => handleAction("delete", onDelete)}
+                disabled={isAnyLoading}
+                className="p-1 hover:bg-ctp-surface1 rounded text-ctp-overlay1 hover:text-ctp-red"
+                title="Delete branch"
+              >
+                {loadingAction === "delete" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
           </>
         )}
       </div>

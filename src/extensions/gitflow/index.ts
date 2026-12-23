@@ -16,6 +16,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Register blade type with coreOverride to preserve existing blade type name
   api.registerBlade({
     type: "gitflow-cheatsheet",
+    icon: GitMerge,
     title: "Gitflow Guide",
     component: GitflowCheatsheetBlade,
     lazy: true,
@@ -31,19 +32,6 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     component: GitflowPanel,
     priority: 65,
     defaultOpen: false,
-  });
-
-  // Contribute toolbar action (replaces core tb:gitflow-guide)
-  api.contributeToolbar({
-    id: "gitflow-guide",
-    label: "Gitflow Guide",
-    icon: GitBranch,
-    group: "views",
-    priority: 50,
-    when: () => !!useRepositoryStore.getState().repoStatus,
-    execute: () => {
-      openBlade("gitflow-cheatsheet", {} as Record<string, never>);
-    },
   });
 
   // Register command palette entry (replaces core open-gitflow-cheatsheet)

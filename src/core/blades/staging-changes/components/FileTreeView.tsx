@@ -1,9 +1,10 @@
-import { Check, ChevronDown, ChevronRight, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Minus, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { FileChange } from "../../../../bindings";
 import { FileTypeIcon } from "../../../components/icons/FileTypeIcon";
 import { cn } from "../../../lib/utils";
 import { FileItem } from "./FileItem";
+import { chunksOf, LazyRows } from "./LazyRows";
 
 interface FileTreeNode {
   name: string;
@@ -15,35 +16,23 @@ interface FileTreeNode {
 
 /** Recursively collect all leaf FileChange objects under a tree node. */
 function collectAllFiles(node: FileTreeNode): FileChange[] {
-  const files: FileChange[] = [];
-  if (node.file) files.push(node.file);
-  for (const child of node.children.values()) {
-    files.push(...collectAllFiles(child));
-  }
-  return files;
+  if (node.file) return [node.file];
+  return Array.from(node.children.values()).flatMap(collectAllFiles);
 }
 
 interface FileTreeViewProps {
   files: FileChange[];
   section: "staged" | "unstaged" | "untracked";
-  filter?: string;
-  onStageFolder?: (paths: string[]) => void;
+  onStageFolder?: (files: FileChange[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
 export function FileTreeView({
   files,
   section,
-  filter = "",
   onStageFolder,
   partiallyStagedPaths,
 }: FileTreeViewProps) {
-  const filteredFiles = useMemo(() => {
-    if (!filter) return files;
-    const lowerFilter = filter.toLowerCase();
-    return files.filter((f) => f.path.toLowerCase().includes(lowerFilter));
-  }, [files, filter]);
-
   const tree = useMemo(() => {
     const root: FileTreeNode = {
       name: "",
@@ -52,7 +41,7 @@ export function FileTreeView({
       children: new Map(),
     };
 
-    for (const file of filteredFiles) {
+    for (const file of files) {
       const parts = file.path.split("/");
       let current = root;
 
@@ -61,8 +50,11 @@ export function FileTreeView({
         const isLast = i === parts.length - 1;
         const fullPath = parts.slice(0, i + 1).join("/");
 
-        if (!current.children.has(part)) {
-          current.children.set(part, {
+        // A file and the folder that replaces it can share a name.
+        const key = isLast ? part : `${part}/`;
+
+        if (!current.children.has(key)) {
+          current.children.set(key, {
             name: part,
             path: fullPath,
             isDirectory: !isLast,
@@ -70,33 +62,36 @@ export function FileTreeView({
             file: isLast ? file : undefined,
           });
         }
-        const next = current.children.get(part);
+        const next = current.children.get(key);
         if (next) current = next;
       }
     }
 
     return root;
-  }, [filteredFiles]);
-
-  if (filteredFiles.length === 0 && filter) {
-    return (
-      <div className="px-4 py-2 text-sm text-ctp-overlay0">
-        No files matching "{filter}"
-      </div>
-    );
-  }
+  }, [files]);
 
   return (
     <div className="pl-1">
-      {Array.from(tree.children.values()).map((node) => (
-        <TreeNode
-          key={node.path}
-          node={node}
-          section={section}
-          depth={0}
-          onStageFolder={onStageFolder}
-          partiallyStagedPaths={partiallyStagedPaths}
-        />
+      {chunksOf(Array.from(tree.children)).map((chunk, i) => (
+        <LazyRows
+          // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the root
+          key={i}
+          files={chunk.flatMap(([, node]) => collectAllFiles(node))}
+          rowHeight={ROW_HEIGHT}
+        >
+          {() =>
+            chunk.map(([key, node]) => (
+              <TreeNode
+                key={key}
+                node={node}
+                section={section}
+                depth={0}
+                onStageFolder={onStageFolder}
+                partiallyStagedPaths={partiallyStagedPaths}
+              />
+            ))
+          }
+        </LazyRows>
       ))}
     </div>
   );
@@ -125,12 +120,13 @@ const GUIDE_COLOR = "var(--catppuccin-color-surface1)";
 
 /** Row height center: py-1 (4px) + ~16px content / 2 = 12px from top */
 const ROW_CENTER = 12;
+const ROW_HEIGHT = 28;
 
 interface TreeNodeProps {
   node: FileTreeNode;
   section: "staged" | "unstaged" | "untracked";
   depth: number;
-  onStageFolder?: (paths: string[]) => void;
+  onStageFolder?: (files: FileChange[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
@@ -156,32 +152,17 @@ function TreeNode({
     );
   }
 
-  const childNodes = Array.from(node.children.values());
-
-  const handleStageFolder = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const allFiles = collectAllFiles(node);
-    onStageFolder?.(allFiles.map((f) => f.path));
-  };
+  const childNodes = Array.from(node.children);
 
   return (
     <div>
       {/* Folder row */}
-      <div className="group">
-        <div
-          role="button"
-          tabIndex={0}
-          className={cn(
-            "flex items-center gap-1 px-2 py-1 cursor-pointer",
-            "hover:bg-ctp-surface0/50 text-sm text-ctp-subtext0 w-full text-left",
-          )}
+      <div className="group flex items-center pr-2 hover:bg-ctp-surface0/50">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="flex flex-1 min-w-0 items-center gap-1 pl-2 py-1 cursor-pointer text-sm text-ctp-subtext0 text-left"
           onClick={() => setExpanded(!expanded)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setExpanded(!expanded);
-            }
-          }}
         >
           <span className="w-4 flex items-center justify-center shrink-0">
             {expanded ? (
@@ -194,71 +175,71 @@ function TreeNode({
             <FileTypeIcon path={node.path} isDirectory isOpen={expanded} />
           </span>
           <span className="ml-0.5 flex-1 truncate">{node.name}</span>
-          {onStageFolder && (
-            <button
-              type="button"
-              onClick={handleStageFolder}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const allFiles = collectAllFiles(node);
-                  onStageFolder(allFiles.map((f) => f.path));
-                }
-              }}
-              className={cn(
-                "p-0.5 rounded transition-all shrink-0",
-                "text-ctp-overlay0 opacity-0 group-hover:opacity-100",
-                section === "staged"
-                  ? "hover:bg-ctp-red/20 hover:text-ctp-red"
-                  : "hover:bg-ctp-green/20 hover:text-ctp-green",
-              )}
-              aria-label={`${section === "staged" ? "Unstage" : "Stage"} all files in ${node.name}`}
-              title={
-                section === "staged"
-                  ? "Unstage all files in folder"
-                  : "Stage all files in folder"
-              }
-            >
-              {section === "staged" ? (
-                <X className="w-3 h-3" />
-              ) : (
-                <Check className="w-3 h-3" />
-              )}
-            </button>
-          )}
-        </div>
+        </button>
+        {onStageFolder && (
+          <button
+            type="button"
+            onClick={() => onStageFolder(collectAllFiles(node))}
+            className={cn(
+              "p-1 -my-0.5 rounded transition-all shrink-0",
+              "text-ctp-overlay0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+              section === "staged"
+                ? "hover:bg-ctp-red/20 hover:text-ctp-red"
+                : "hover:bg-ctp-green/20 hover:text-ctp-green",
+            )}
+            aria-label={`${section === "staged" ? "Unstage" : "Stage"} all files in ${node.name}`}
+            title={section === "staged" ? "Unstage folder" : "Stage folder"}
+          >
+            {section === "staged" ? (
+              <Minus className="w-3.5 h-3.5" />
+            ) : (
+              <Plus className="w-3.5 h-3.5" />
+            )}
+          </button>
+        )}
       </div>
 
       {/* Children with indent guide */}
       {expanded && childNodes.length > 0 && (
         <div style={{ marginLeft: `${GUIDE_INDENT}px` }}>
-          {childNodes.map((child, index) => {
-            const isLastChild = index === childNodes.length - 1;
-            return (
-              <ConnectorRow key={child.path} isLast={isLastChild}>
-                {child.isDirectory ? (
-                  <TreeNode
-                    node={child}
-                    section={section}
-                    depth={depth + 1}
-                    onStageFolder={onStageFolder}
-                    partiallyStagedPaths={partiallyStagedPaths}
-                  />
-                ) : child.file ? (
-                  <FileItem
-                    file={child.file}
-                    section={section}
-                    depth={0}
-                    showFilenameOnly
-                    isPartiallyStaged={partiallyStagedPaths?.has(
-                      child.file.path,
-                    )}
-                  />
-                ) : null}
-              </ConnectorRow>
-            );
-          })}
+          {chunksOf(childNodes).map((chunk, i) => (
+            <LazyRows
+              // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the folder
+              key={i}
+              files={chunk.flatMap(([, child]) => collectAllFiles(child))}
+              rowHeight={ROW_HEIGHT}
+            >
+              {() =>
+                chunk.map(([key, child]) => {
+                  const isLastChild =
+                    child === childNodes[childNodes.length - 1][1];
+                  return (
+                    <ConnectorRow key={key} isLast={isLastChild}>
+                      {child.isDirectory ? (
+                        <TreeNode
+                          node={child}
+                          section={section}
+                          depth={depth + 1}
+                          onStageFolder={onStageFolder}
+                          partiallyStagedPaths={partiallyStagedPaths}
+                        />
+                      ) : child.file ? (
+                        <FileItem
+                          file={child.file}
+                          section={section}
+                          depth={0}
+                          showFilenameOnly
+                          isPartiallyStaged={partiallyStagedPaths?.has(
+                            child.file.path,
+                          )}
+                        />
+                      ) : null}
+                    </ConnectorRow>
+                  );
+                })
+              }
+            </LazyRows>
+          ))}
         </div>
       )}
     </div>

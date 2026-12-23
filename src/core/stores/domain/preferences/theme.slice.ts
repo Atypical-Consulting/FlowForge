@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
@@ -44,7 +45,7 @@ export const createThemeSlice: StateCreator<
     try {
       const store = await getStore();
       const saved = await store.get<Theme>("theme");
-      const theme = saved ?? "system";
+      const theme = saved === "light" || saved === "dark" ? saved : "system";
 
       const resolved = resolveTheme(theme);
       applyTheme(resolved);
@@ -80,21 +81,13 @@ export const createThemeSlice: StateCreator<
   },
 
   setTheme: async (theme) => {
-    try {
-      const store = await getStore();
-      await store.set("theme", theme);
-      await store.save();
-
-      const resolved = resolveTheme(theme);
-      applyTheme(resolved);
-
-      set(
-        { themePreference: theme, themeResolved: resolved },
-        false,
-        "preferences:theme/set",
-      );
-    } catch (e) {
-      console.error("Failed to set theme:", e);
-    }
+    const resolved = resolveTheme(theme);
+    applyTheme(resolved);
+    set(
+      { themePreference: theme, themeResolved: resolved },
+      false,
+      "preferences:theme/set",
+    );
+    await savePreference("theme", theme);
   },
 });

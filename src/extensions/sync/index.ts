@@ -1,4 +1,3 @@
-import { Channel } from "@tauri-apps/api/core";
 import {
   ArrowDown,
   ArrowUp,
@@ -6,22 +5,92 @@ import {
   FileCheck,
   RotateCcw,
   Undo2,
+  X,
 } from "lucide-react";
-import { gitHookBus } from "@/core/services/gitHookBus";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
+import type { ToolbarActionStatus } from "@/framework/extension-system/toolbarRegistry";
+import { confirm } from "@/framework/stores/confirm";
 import { toast } from "@/framework/stores/toast";
-import type { SyncProgress } from "../../bindings";
 import { commands as tauriCommands } from "../../bindings";
+import { confirmConflicts } from "../../core/lib/confirmConflicts";
 import { getErrorMessage } from "../../core/lib/errors";
 import { queryClient } from "../../core/lib/queryClient";
-import { useGitOpsStore as useRepositoryStore } from "../../core/stores/domain/git-ops";
+import { cancelSync, getRunningSync, runSync } from "../../core/lib/syncRemote";
+import {
+  isRepositoryOpen,
+  useGitOpsStore as useRepositoryStore,
+} from "../../core/stores/domain/git-ops";
+import { pinRepository } from "../../core/stores/domain/git-ops/trackRepository";
 
-// Module-level loading flags for sync operations.
-let fetchLoading = false;
-let pullLoading = false;
-let pushLoading = false;
+import type { SyncOperation } from "./lib/syncMessages";
 
-const whenRepoOpen = (): boolean => !!useRepositoryStore.getState().repoStatus;
+const whenRepoOpen = isRepositoryOpen;
+
+const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+
+function pullStatus(): ToolbarActionStatus {
+  const sync = useRepositoryStore.getState().branchSync;
+  if (!sync?.behind) return { label: "Pull", tooltip: "Pull from the remote" };
+  return {
+    label: `Pull ${sync.behind}`,
+    tooltip: `Pull ${commits(sync.behind)} from ${sync.upstream}`,
+    highlight: true,
+  };
+}
+
+function pushStatus(): ToolbarActionStatus {
+  const sync = useRepositoryStore.getState().branchSync;
+  if (sync && !sync.upstream) {
+    return {
+      label: "Publish",
+      tooltip: "Publish this branch: it is not on the remote yet",
+      highlight: true,
+    };
+  }
+  if (!sync?.ahead) return { label: "Push", tooltip: "Push to the remote" };
+  return {
+    label: `Push ${sync.ahead}`,
+    tooltip: `Push ${commits(sync.ahead)} to ${sync.upstream}`,
+    highlight: true,
+  };
+}
+
+/** What a sync button says: how far it is while it runs, else its usual text. */
+const statusOf =
+  (operation: SyncOperation, idle: () => ToolbarActionStatus) =>
+  (): ToolbarActionStatus => {
+    const { syncOperation, syncProgress } = useRepositoryStore.getState();
+    return syncOperation === operation && syncProgress
+      ? { label: syncProgress, highlight: true }
+      : idle();
+  };
+
+const canUndo = () =>
+  isRepositoryOpen() && !!useRepositoryStore.getState().undoInfo?.canUndo;
+
+/** Take back the last Git operation, once confirmed. */
+async function undoLast(): Promise<void> {
+  // Named after what Git says now: a commit made a moment ago, here or in a
+  // terminal, is what would be undone.
+  await useRepositoryStore.getState().loadUndoInfo();
+  const { undoInfo, performUndo } = useRepositoryStore.getState();
+  if (!undoInfo?.canUndo) return;
+
+  const confirmed = await confirm({
+    title: "Undo",
+    description: `Are you sure you want to undo?\n\n${undoInfo.description}`,
+    confirmLabel: "Undo",
+  });
+
+  if (confirmed) {
+    const success = await performUndo();
+    if (success) {
+      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
+      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
+      queryClient.invalidateQueries({ queryKey: ["repositoryStatus"] });
+    }
+  }
+}
 
 export async function onActivate(api: ExtensionAPI): Promise<void> {
   // ── Commands ──────────────────────────────────────────────
@@ -33,23 +102,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+u",
     icon: ArrowUp,
-    action: async () => {
-      try {
-        const channel = new Channel<SyncProgress>();
-        const result = await tauriCommands.pushToRemote("origin", channel);
-        if (result.status === "error") {
-          toast.error(`Push failed: ${getErrorMessage(result.error)}`);
-          return;
-        }
-        if (!result.data.success) {
-          toast.error(`Push failed: ${result.data.message}`);
-          return;
-        }
-        toast.success("Pushed to origin");
-      } catch (error) {
-        toast.error(`Push failed: ${String(error)}`);
-      }
-    },
+    action: async () => void (await runSync("push")),
     enabled: whenRepoOpen,
   });
 
@@ -60,23 +113,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+l",
     icon: ArrowDown,
-    action: async () => {
-      try {
-        const channel = new Channel<SyncProgress>();
-        const result = await tauriCommands.pullFromRemote("origin", channel);
-        if (result.status === "error") {
-          toast.error(`Pull failed: ${getErrorMessage(result.error)}`);
-          return;
-        }
-        if (!result.data.success) {
-          toast.error(`Pull failed: ${result.data.message}`);
-          return;
-        }
-        toast.success("Pulled from origin");
-      } catch (error) {
-        toast.error(`Pull failed: ${String(error)}`);
-      }
-    },
+    action: async () => void (await runSync("pull")),
     enabled: whenRepoOpen,
   });
 
@@ -87,37 +124,38 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     category: "Sync",
     shortcut: "mod+shift+f",
     icon: CloudDownload,
-    action: async () => {
-      try {
-        const channel = new Channel<SyncProgress>();
-        const result = await tauriCommands.fetchFromRemote("origin", channel);
-        if (result.status === "error") {
-          toast.error(`Fetch failed: ${getErrorMessage(result.error)}`);
-          return;
-        }
-        if (!result.data.success) {
-          toast.error(`Fetch failed: ${result.data.message}`);
-          return;
-        }
-        toast.success("Fetched from origin");
-      } catch (error) {
-        toast.error(`Fetch failed: ${String(error)}`);
-      }
-    },
+    action: async () => void (await runSync("fetch")),
     enabled: whenRepoOpen,
   });
 
   api.registerCommand({
+    id: "cancel",
+    title: "Cancel Push, Pull or Fetch",
+    description: "Stop the transfer that is running",
+    category: "Sync",
+    icon: X,
+    action: cancelSync,
+    enabled: () => getRunningSync() !== null,
+  });
+
+  api.registerCommand({
     id: "stage-all",
-    title: "Stage All",
-    description: "Stage all changes for commit",
+    title: "Stage All Files",
+    description: "Stage every changed and untracked file",
     category: "Sync",
     shortcut: "mod+shift+a",
     icon: FileCheck,
     action: async () => {
       try {
-        await tauriCommands.stageAll();
-        toast.success("Staged all changes");
+        const pinned = pinRepository(useRepositoryStore.getState);
+        if (!(await confirmConflicts())) return;
+        pinned();
+        const result = await tauriCommands.stageAll();
+        if (result.status === "error") {
+          toast.error(`Failed to stage: ${getErrorMessage(result.error)}`);
+          return;
+        }
+        toast.success("Staged all files");
       } catch (error) {
         toast.error(`Failed to stage: ${String(error)}`);
       }
@@ -138,6 +176,16 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     enabled: whenRepoOpen,
   });
 
+  api.registerCommand({
+    id: "undo",
+    title: "Undo Last Git Operation",
+    description: "Take back the last commit, merge, checkout...",
+    category: "Repository",
+    icon: Undo2,
+    action: undoLast,
+    enabled: canUndo,
+  });
+
   // ── Toolbar Actions ───────────────────────────────────────
 
   api.contributeToolbar({
@@ -146,30 +194,11 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: ArrowUp,
     group: "git-actions",
     priority: 40,
-    shortcut: "mod+shift+U",
+    commandId: "ext:sync:push",
     when: whenRepoOpen,
-    isLoading: () => pushLoading,
-    execute: async () => {
-      pushLoading = true;
-      try {
-        const channel = new Channel<SyncProgress>();
-        const result = await tauriCommands.pushToRemote("origin", channel);
-        if (result.status === "error") {
-          toast.error(`Push failed: ${getErrorMessage(result.error)}`);
-          return;
-        }
-        if (!result.data.success) {
-          toast.error(`Push failed: ${result.data.message}`);
-          return;
-        }
-        gitHookBus.emitDid("push");
-        toast.success("Pushed to origin");
-      } catch (error) {
-        toast.error(`Push failed: ${String(error)}`);
-      } finally {
-        pushLoading = false;
-      }
-    },
+    isLoading: () => getRunningSync() === "push",
+    status: statusOf("push", pushStatus),
+    execute: async () => void (await runSync("push")),
   });
 
   api.contributeToolbar({
@@ -178,30 +207,11 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: ArrowDown,
     group: "git-actions",
     priority: 50,
-    shortcut: "mod+shift+L",
+    commandId: "ext:sync:pull",
     when: whenRepoOpen,
-    isLoading: () => pullLoading,
-    execute: async () => {
-      pullLoading = true;
-      try {
-        const channel = new Channel<SyncProgress>();
-        const result = await tauriCommands.pullFromRemote("origin", channel);
-        if (result.status === "error") {
-          toast.error(`Pull failed: ${getErrorMessage(result.error)}`);
-          return;
-        }
-        if (!result.data.success) {
-          toast.error(`Pull failed: ${result.data.message}`);
-          return;
-        }
-        gitHookBus.emitDid("pull");
-        toast.success("Pulled from origin");
-      } catch (error) {
-        toast.error(`Pull failed: ${String(error)}`);
-      } finally {
-        pullLoading = false;
-      }
-    },
+    isLoading: () => getRunningSync() === "pull",
+    status: statusOf("pull", pullStatus),
+    execute: async () => void (await runSync("pull")),
   });
 
   api.contributeToolbar({
@@ -210,30 +220,30 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: CloudDownload,
     group: "git-actions",
     priority: 60,
-    shortcut: "mod+shift+F",
+    commandId: "ext:sync:fetch",
     when: whenRepoOpen,
-    isLoading: () => fetchLoading,
-    execute: async () => {
-      fetchLoading = true;
-      try {
-        const channel = new Channel<SyncProgress>();
-        const result = await tauriCommands.fetchFromRemote("origin", channel);
-        if (result.status === "error") {
-          toast.error(`Fetch failed: ${getErrorMessage(result.error)}`);
-          return;
-        }
-        if (!result.data.success) {
-          toast.error(`Fetch failed: ${result.data.message}`);
-          return;
-        }
-        gitHookBus.emitDid("fetch");
-        toast.success("Fetched from origin");
-      } catch (error) {
-        toast.error(`Fetch failed: ${String(error)}`);
-      } finally {
-        fetchLoading = false;
-      }
-    },
+    isLoading: () => getRunningSync() === "fetch",
+    status: statusOf("fetch", () => ({
+      label: "Fetch",
+      tooltip: "Fetch from the remote",
+    })),
+    execute: async () => void (await runSync("fetch")),
+  });
+
+  api.contributeToolbar({
+    id: "cancel",
+    label: "Cancel",
+    icon: X,
+    group: "git-actions",
+    priority: 70,
+    commandId: "ext:sync:cancel",
+    when: () => useRepositoryStore.getState().syncIsLong,
+    status: () => ({
+      label: "Cancel",
+      tooltip: `Cancel the ${getRunningSync()}`,
+      highlight: true,
+    }),
+    execute: cancelSync,
   });
 
   api.contributeToolbar({
@@ -242,27 +252,10 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: Undo2,
     group: "git-actions",
     priority: 80,
-    when: () =>
-      !!useRepositoryStore.getState().repoStatus &&
-      !!useRepositoryStore.getState().undoInfo?.canUndo,
+    commandId: "ext:sync:undo",
+    when: canUndo,
     isLoading: () => useRepositoryStore.getState().undoIsUndoing,
-    execute: async () => {
-      const { undoInfo, performUndo } = useRepositoryStore.getState();
-      if (!undoInfo?.canUndo) return;
-
-      const confirmed = window.confirm(
-        `Are you sure you want to undo?\n\n${undoInfo.description}`,
-      );
-
-      if (confirmed) {
-        const success = await performUndo();
-        if (success) {
-          queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-          queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
-          queryClient.invalidateQueries({ queryKey: ["repositoryStatus"] });
-        }
-      }
-    },
+    execute: undoLast,
   });
 }
 

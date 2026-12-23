@@ -1,5 +1,14 @@
-import { X } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/core/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/core/components/ui/dialog";
+import { Input } from "@/core/components/ui/input";
 import { useGitOpsStore as useGitflowStore } from "../../../core/stores/domain/git-ops";
 import { useGitflowWorkflow } from "../hooks/useGitflowWorkflow";
 import { ReviewChecklist } from "./ReviewChecklist";
@@ -13,69 +22,46 @@ export function FinishFlowDialog({ flowType, onClose }: FinishFlowDialogProps) {
   const { gitflowStatus: status } = useGitflowStore();
   const { isBusy: isLoading, error, finishOperation } = useGitflowWorkflow();
   const [tagMessage, setTagMessage] = useState("");
+  // Only surface failures of the operation submitted from this dialog, not a
+  // stale error left over from an earlier one (the panel shows that).
+  const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const needsTagMessage = flowType === "release" || flowType === "hotfix";
   const flowName = status?.activeFlow?.name || "";
 
-  const getDescription = () => {
-    switch (flowType) {
-      case "feature":
-        return (
-          <>
-            Merge{" "}
-            <code className="text-ctp-blue bg-ctp-surface0 px-1 rounded">
-              feature/{flowName}
-            </code>{" "}
-            into develop
-          </>
-        );
-      case "release":
-        return (
-          <>
-            Merge{" "}
-            <code className="text-ctp-blue bg-ctp-surface0 px-1 rounded">
-              release/{flowName}
-            </code>{" "}
-            into main and develop, create tag
-          </>
-        );
-      case "hotfix":
-        return (
-          <>
-            Merge{" "}
-            <code className="text-ctp-blue bg-ctp-surface0 px-1 rounded">
-              hotfix/{flowName}
-            </code>{" "}
-            into main and develop, create tag
-          </>
-        );
-    }
-  };
+  const { mainBranch = "main", developBranch = "develop" } =
+    status?.context.config ?? {};
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    finishOperation(flowType, tagMessage || undefined);
-    onClose();
+    if (isLoading) return;
+    setHasSubmitted(true);
+    // Stay open while the machine runs and refreshes; close only on success
+    // so a failure (e.g. dirty working tree) is shown right here.
+    const succeeded = await finishOperation(flowType, tagMessage || undefined);
+    if (succeeded) onClose();
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-ctp-mantle border border-ctp-surface1 rounded-lg p-5 w-96 shadow-xl">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold">
+    <Dialog open={true} onOpenChange={onClose}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
             Finish {flowType.charAt(0).toUpperCase() + flowType.slice(1)}
-          </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 hover:bg-ctp-surface0 rounded text-ctp-overlay1 hover:text-ctp-text"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+          </DialogTitle>
+        </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <p className="text-sm text-ctp-overlay1">{getDescription()}</p>
+          <DialogDescription>
+            Merge{" "}
+            <code className="text-ctp-blue bg-ctp-surface0 px-1 rounded">
+              {status?.currentBranch}
+            </code>{" "}
+            into{" "}
+            {flowType === "feature"
+              ? developBranch
+              : `${mainBranch} and ${developBranch}, create tag`}
+          </DialogDescription>
 
           <ReviewChecklist flowType={flowType} />
 
@@ -87,7 +73,7 @@ export function FinishFlowDialog({ flowType, onClose }: FinishFlowDialogProps) {
               >
                 Tag message (optional)
               </label>
-              <input
+              <Input
                 id="tag-message"
                 type="text"
                 value={tagMessage}
@@ -97,31 +83,30 @@ export function FinishFlowDialog({ flowType, onClose }: FinishFlowDialogProps) {
                     ? `Release ${flowName}`
                     : `Hotfix ${flowName}`
                 }
-                className="w-full px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded text-sm focus:outline-none focus:border-ctp-blue focus:ring-1 focus:ring-ctp-blue"
               />
             </div>
           )}
 
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
+          {hasSubmitted && error && (
+            <p role="alert" className="text-ctp-red text-sm">
+              {error}
+            </p>
+          )}
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-sm text-ctp-overlay1 hover:text-ctp-text transition-colors"
-            >
+          <DialogFooter className="pt-2">
+            <Button type="button" variant="ghost" onClick={onClose}>
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
               disabled={isLoading}
-              className="px-4 py-2 text-sm bg-ctp-green hover:bg-ctp-green/80 rounded font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="bg-ctp-green hover:bg-ctp-green/90"
             >
               {isLoading ? "Finishing..." : "Finish"}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

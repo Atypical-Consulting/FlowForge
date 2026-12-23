@@ -1,42 +1,79 @@
-import { X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Button } from "@/core/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/core/components/ui/dialog";
+import { Input } from "@/core/components/ui/input";
 import { useGitOpsStore as useBranchStore } from "../../../core/stores/domain/git-ops";
+import { validateBranchName } from "../lib/validateBranchName";
 
 interface CreateBranchDialogProps {
+  /** Commit to start from instead of HEAD. */
+  target?: { oid: string; shortOid: string };
   onClose: () => void;
 }
 
-export function CreateBranchDialog({ onClose }: CreateBranchDialogProps) {
+export function CreateBranchDialog({
+  target,
+  onClose,
+}: CreateBranchDialogProps) {
   const {
     createBranch,
-    branchIsLoading: isLoading,
-    branchError: error,
+    // Mutation-scoped error: survives the branch list reloads that the file
+    // watcher and other panels trigger while the dialog is open.
+    branchMutationError: submitError,
+    clearBranchMutationError,
   } = useBranchStore();
   const [name, setName] = useState("");
   const [checkout, setCheckout] = useState(true);
+  // Not the flag of the store: it is also up while the list is refreshed
+  const [isLoading, setIsLoading] = useState(false);
+
+  // Do not show a stale error from an earlier operation when opening.
+  useEffect(() => {
+    clearBranchMutationError();
+  }, [clearBranchMutationError]);
+
+  const trimmedName = name.trim();
+  const validationError = useMemo(
+    () => (trimmedName ? validateBranchName(trimmedName) : null),
+    [trimmedName],
+  );
+  const error = validationError ?? submitError;
+
+  const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setName(e.target.value);
+    if (submitError) clearBranchMutationError();
+  };
+
+  const handleClose = () => {
+    clearBranchMutationError();
+    onClose();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    const result = await createBranch(name.trim(), checkout);
+    if (!trimmedName || validationError || isLoading) return;
+    setIsLoading(true);
+    const result = await createBranch(trimmedName, checkout, target?.oid);
+    setIsLoading(false);
     if (result) {
       onClose();
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-ctp-mantle border border-ctp-surface1 rounded-lg p-6 w-96">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold">Create Branch</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 hover:bg-ctp-surface0 rounded"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <Dialog open={true} onOpenChange={handleClose}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            Create Branch{target && ` at ${target.shortOid}`}
+          </DialogTitle>
+        </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -46,13 +83,14 @@ export function CreateBranchDialog({ onClose }: CreateBranchDialogProps) {
             >
               Branch name
             </label>
-            <input
+            <Input
               id="branch-name"
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={handleNameChange}
               placeholder="feature/my-feature"
-              className="w-full px-3 py-2 bg-ctp-surface0 border border-ctp-surface1 rounded focus:outline-none focus:border-ctp-blue"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "branch-name-error" : undefined}
             />
           </div>
 
@@ -66,26 +104,29 @@ export function CreateBranchDialog({ onClose }: CreateBranchDialogProps) {
             <span>Switch to new branch after creation</span>
           </label>
 
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
-
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-sm text-ctp-overlay1 hover:text-ctp-text"
+          {error && (
+            <p
+              id="branch-name-error"
+              role="alert"
+              className="text-ctp-red text-sm"
             >
+              {error}
+            </p>
+          )}
+
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={handleClose}>
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
-              disabled={!name.trim() || isLoading}
-              className="px-4 py-2 text-sm bg-ctp-blue hover:bg-ctp-blue/80 rounded disabled:opacity-50"
+              disabled={!trimmedName || !!validationError || isLoading}
             >
               {isLoading ? "Creating..." : "Create"}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

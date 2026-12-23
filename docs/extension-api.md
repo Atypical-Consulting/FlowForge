@@ -1,8 +1,12 @@
 # ExtensionAPI Reference
 
+::: warning Built-in extensions only
+FlowForge only runs its built-in extensions for now: this is the API they use. See [trust levels](./trust-levels.md).
+:::
+
 Each extension receives its own `ExtensionAPI` instance when activated. All registrations are automatically namespaced with `ext:{extensionId}:` and tracked for atomic cleanup on deactivation.
 
-Source: `src/extensions/ExtensionAPI.ts`
+Source: `src/framework/extension-system/ExtensionAPI.ts`
 
 ## API Method Classification
 
@@ -16,10 +20,15 @@ Source: `src/extensions/ExtensionAPI.ts`
 | `contributeStatusBar(config)` | requires-trust | Add a status bar widget |
 | `onDidGit(operation, handler)` | sandbox-safe | Listen for post-operation git events |
 | `onWillGit(operation, handler)` | sandbox-safe | Listen for pre-operation git events (can cancel) |
+| `onDidNavigate(handler)` | sandbox-safe | Listen for blades being opened and closed |
+| `events` | sandbox-safe | Send events to other extensions, and listen to theirs |
+| `settings` | sandbox-safe | Values kept for this extension across restarts |
 | `onDispose(disposable)` | sandbox-safe | Register cleanup callback |
+| `registerMachine(config)` | requires-trust | Start an XState machine, stopped with the extension |
+| `getMachineActor(id)`, `onMachineTransition(id, handler)` | requires-trust | Read and follow a registered machine |
 | `cleanup()` | internal | Remove all registrations (called by host) |
 
-Methods marked **requires-trust** accept React components, closures, or store references that cannot be serialized across a Worker boundary. Only `built-in` and `user-trusted` extensions may call these methods.
+Methods marked **requires-trust** accept React components, closures, or store references that cannot be serialized across a Worker boundary. Only `built-in` extensions can call these methods today; `user-trusted` ones are planned.
 
 Methods marked **sandbox-safe** use serializable inputs/outputs and can be proxied to Worker-based sandboxed extensions via `postMessage`.
 
@@ -35,11 +44,12 @@ Built-in extensions that need to replace core blade types can set `coreOverride:
 api.registerBlade({
   type: "my-view",           // becomes ext:{id}:my-view
   title: "My View",
+  icon: MyIcon,              // optional: LucideIcon for the header and the strip
   component: MyComponent,    // React component
   singleton: true,           // optional: only one instance allowed
   lazy: true,                // optional: lazy-loaded
   wrapInPanel: true,         // optional: wrap in panel chrome
-  showBack: true,            // optional: show back button
+  showBack: true,            // optional: show the close button
   coreOverride: false,       // optional: skip namespace prefix
 });
 ```
@@ -71,12 +81,20 @@ api.contributeToolbar({
   id: "my-button",           // becomes ext:{id}:my-button
   label: "My Button",
   icon: MyIcon,              // LucideIcon
-  group: "tools",            // toolbar group: "app" | "vcs" | "views" | "tools"
+  group: "views",            // "navigation" | "git-actions" | "views" | "app"
   priority: 50,              // sort order within group
   execute: () => { /* ... */ },
   when: () => true,          // optional: visibility condition
+  isLoading: () => false,    // optional: shows a spinner, blocks the button
+  status: () => ({           // optional: text shown beside the icon
+    label: "Push 3",         // always shown when highlighted, else only in a wide window
+    tooltip: "Push 3 commits to origin/main",
+    highlight: true,         // something is waiting to be done
+  }),
 });
 ```
+
+`when`, `isLoading` and `status` are read again on every change of the Git store: read the store in them, not a value captured earlier.
 
 **Config interface:** `ExtensionToolbarConfig`
 **Sandbox safety:** requires-trust (accepts React render functions and LucideIcon)
@@ -144,8 +162,46 @@ api.onWillGit("commit", (context) => {
 });
 ```
 
-**Supported operations:** `commit`, `push`, `pull`, `fetch`, `merge`, `checkout`, `rebase`, `stash`, `tag`
+**Supported operations:** `onDidGit` fires for `commit`, `push`, `pull`, `fetch`, `checkout`, `merge`, `merge-abort`, `branch-create`, and `branch-delete`. `onWillGit` currently fires only for `commit`.
 **Sandbox safety:** sandbox-safe (serializable `GitHookContext` input/output)
+
+## Navigation
+
+```typescript
+api.onDidNavigate(({ action, blade, stackDepth }) => {
+  // action: "push" | "pop" | "replace" | "reset"
+  // blade: the one on top now, { type, props }
+});
+```
+
+Returns a function that stops listening. The extension stops listening by itself when it is deactivated.
+
+**Sandbox safety:** sandbox-safe (serializable `BladeNavigationEvent`)
+
+## Events and Settings
+
+```typescript
+api.events.emit("done", { count: 3 });          // sent as ext:{id}:done
+api.events.on("ext:other:done", (payload) => { /* ... */ });
+
+await api.settings.set("limit", 20);
+const limit = await api.settings.get("limit", 10);  // 10 when unset
+```
+
+**Sandbox safety:** sandbox-safe (serializable payloads and values)
+
+## State Machines
+
+```typescript
+const actor = api.registerMachine({
+  id: "my-flow",             // becomes ext:{id}:my-flow
+  machine: myMachine,        // XState machine, started at once
+});
+api.onMachineTransition("ext:{id}:my-flow", (snapshot) => { /* ... */ });
+```
+
+**Config interface:** `ExtensionMachineConfig`
+**Sandbox safety:** requires-trust (accepts an XState machine)
 
 ## Lifecycle
 
@@ -170,7 +226,9 @@ Called internally by the ExtensionHost during deactivation or on activation fail
 4. Context menu items
 5. Sidebar panels
 6. Status bar items
-7. Git hook subscriptions
-8. Disposables (reverse order / LIFO)
+7. State machines
+8. Event bus and navigation subscriptions
+9. Git hook subscriptions
+10. Disposables (reverse order / LIFO)
 
 After cleanup, all tracking arrays are reset so the API instance can be reused on re-activation.

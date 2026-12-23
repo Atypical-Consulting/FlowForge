@@ -52,13 +52,22 @@ export function gitflowErr(error: GitflowError): Result<never, GitflowError> {
 
 // Factory functions
 export function createRepoStatus(overrides?: Partial<RepoStatus>): RepoStatus {
-  return {
+  // Built as a separate object (not an inline literal) so the merge /
+  // cherry-pick / revert fields type-check both before and after
+  // `src/bindings.ts` is regenerated with them.
+  const base = {
     branchName: "main",
     isDirty: false,
     repoPath: "/test/repo",
     repoName: "repo",
-    ...overrides,
+    mergeInProgress: false,
+    mergeHeadBranch: null,
+    mergeMessage: null,
+    cherryPickInProgress: false,
+    revertInProgress: false,
+    sequencerHead: null,
   };
+  return { ...base, ...overrides };
 }
 
 export function createStagingStatus(
@@ -101,6 +110,7 @@ export function createCommitSummary(
   return {
     oid: "abc1234567890abcdef1234567890abcdef123456",
     shortOid: "abc1234",
+    parentOids: [],
     messageSubject: "feat: initial commit",
     authorName: "Test User",
     authorEmail: "test@example.com",
@@ -175,6 +185,8 @@ export function createRemoteInfo(overrides?: Partial<RemoteInfo>): RemoteInfo {
   return {
     name: "origin",
     url: "https://github.com/test/repo.git",
+    pullsHere: false,
+    pushesHere: false,
     ...overrides,
   };
 }
@@ -183,8 +195,13 @@ export function createCommitGraph(
   overrides?: Partial<CommitGraph>,
 ): CommitGraph {
   return {
-    nodes: [],
-    edges: [],
+    version: "1",
+    head: null,
+    headBranch: null,
+    trunk: null,
+    refs: [],
+    commits: [],
+    total: overrides?.commits?.length ?? 0,
     ...overrides,
   };
 }
@@ -241,7 +258,6 @@ export function createMockCommands() {
         fullMessage: "feat: test",
       } satisfies LastCommitMessage),
     ),
-    getCommitHistory: vi.fn().mockResolvedValue(ok([])),
     getCommitDetails: vi.fn().mockResolvedValue(ok(createCommitDetails())),
     searchCommits: vi.fn().mockResolvedValue(ok([])),
     getCommitGraph: vi.fn().mockResolvedValue(ok(createCommitGraph())),
@@ -251,6 +267,11 @@ export function createMockCommands() {
         success: true,
         message: "Fetched",
         commitsTransferred: 0,
+        remote: "origin",
+        branch: null,
+        updatedRefs: 0,
+        upToDate: true,
+        upstreamSet: false,
       } satisfies SyncResult),
     ),
     pushToRemote: vi.fn().mockResolvedValue(
@@ -258,6 +279,11 @@ export function createMockCommands() {
         success: true,
         message: "Pushed",
         commitsTransferred: 0,
+        remote: "origin",
+        branch: "main",
+        updatedRefs: 0,
+        upToDate: true,
+        upstreamSet: false,
       } satisfies SyncResult),
     ),
     pullFromRemote: vi.fn().mockResolvedValue(
@@ -265,6 +291,11 @@ export function createMockCommands() {
         success: true,
         message: "Pulled",
         commitsTransferred: 0,
+        remote: "origin",
+        branch: "main",
+        updatedRefs: 0,
+        upToDate: true,
+        upstreamSet: false,
       } satisfies SyncResult),
     ),
     listBranches: vi.fn().mockResolvedValue(ok([])),

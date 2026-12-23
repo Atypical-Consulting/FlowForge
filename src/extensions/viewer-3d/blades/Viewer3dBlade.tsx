@@ -2,7 +2,10 @@ import { Box, Info, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  GLTFLoader,
+  type GLTFParser,
+} from "three/examples/jsm/loaders/GLTFLoader.js";
 import { commands } from "../../../bindings";
 import { BladeContentEmpty } from "../../../core/blades/_shared/BladeContentEmpty";
 import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
@@ -11,6 +14,8 @@ import { getErrorMessage } from "../../../core/lib/errors";
 
 interface Viewer3dBladeProps {
   filePath: string;
+  /** If provided, the model as of this commit; otherwise at HEAD */
+  oid?: string;
 }
 
 interface SceneRefs {
@@ -22,7 +27,16 @@ interface SceneRefs {
   resizeObserver: ResizeObserver;
 }
 
-export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
+/** A damaged file trips the parser, whose words then mean nothing to a reader. */
+const parseErrorMessage = (error: unknown) =>
+  error instanceof RangeError ||
+  error instanceof SyntaxError ||
+  error instanceof TypeError ||
+  !(error instanceof Error)
+    ? "This file is not a valid 3D model"
+    : error.message;
+
+export function Viewer3dBlade({ filePath, oid }: Viewer3dBladeProps) {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [modelReady, setModelReady] = useState(false);
@@ -35,7 +49,9 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<SceneRefs | null>(null);
   // Ref to pass the loaded ArrayBuffer to the Three.js setup effect
-  const bufferRef = useRef<ArrayBuffer | null>(null);
+  // State, not a ref: each load builds the scene again, even when React sees
+  // the start and the end of the load at once.
+  const [buffer, setBuffer] = useState<ArrayBuffer | null>(null);
   // Version counter to prevent stale async results (handles StrictMode double-invoke)
   const loadVersionRef = useRef(0);
 
@@ -67,7 +83,9 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
     }
 
     try {
-      const result = await commands.readRepoFile(filePath);
+      const result = oid
+        ? await readAtCommit(oid, filePath)
+        : await commands.readRepoFile(filePath);
       // Stale check: a newer loadModel call has started, discard this result
       if (myVersion !== loadVersionRef.current) return;
 
@@ -91,12 +109,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       if (isBinary) {
         // Binary (.glb) — decode base64 via atob + Uint8Array
         try {
-          const binaryString = atob(content);
-          const bytes = new Uint8Array(binaryString.length);
-          for (let i = 0; i < binaryString.length; i++) {
-            bytes[i] = binaryString.charCodeAt(i);
-          }
-          arrayBuffer = bytes.buffer as ArrayBuffer;
+          arrayBuffer = decodeBase64(content);
           console.log(
             "[Viewer3dBlade] Base64 decode OK, arrayBuffer byteLength:",
             arrayBuffer.byteLength,
@@ -117,7 +130,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       }
 
       // Store the buffer for the Three.js effect to pick up
-      bufferRef.current = arrayBuffer;
+      setBuffer(arrayBuffer);
       console.log("[Viewer3dBlade] Buffer ready, setting loading=false");
       setLoading(false);
     } catch (err) {
@@ -128,7 +141,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       );
       setLoading(false);
     }
-  }, [filePath]);
+  }, [filePath, oid]);
 
   // Initial load
   useEffect(() => {
@@ -137,17 +150,16 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
 
   // Three.js scene setup and model parsing
   useEffect(() => {
-    if (loading || fetchError || !bufferRef.current) return;
+    if (loading || fetchError || !buffer) return;
 
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
 
     let disposed = false;
-    const arrayBuffer = bufferRef.current;
     console.log(
       "[Viewer3dBlade] Three.js setup starting, buffer byteLength:",
-      arrayBuffer.byteLength,
+      buffer.byteLength,
     );
 
     // Create renderer
@@ -211,8 +223,10 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       e.preventDefault();
       setContextLost(true);
     };
+    // The canvas was unmounted while the context was lost, so the scene bound
+    // to it cannot be shown again: rebuild it on the new canvas.
     const handleContextRestored = () => {
-      setContextLost(false);
+      loadModel();
     };
     canvas.addEventListener("webglcontextlost", handleContextLost);
     canvas.addEventListener("webglcontextrestored", handleContextRestored);
@@ -229,9 +243,10 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
 
     // Parse the GLTF/GLB model
     const loader = new GLTFLoader();
+    loader.register(avoidFetch);
     try {
       loader.parse(
-        arrayBuffer,
+        buffer,
         "",
         (gltf) => {
           if (disposed) return;
@@ -265,18 +280,12 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
         (error) => {
           if (disposed) return;
           console.error("[Viewer3dBlade] GLTF parse error:", error);
-          setFetchError(
-            error instanceof Error ? error.message : "Failed to parse 3D model",
-          );
+          setFetchError(parseErrorMessage(error));
         },
       );
     } catch (syncError) {
       console.error("[Viewer3dBlade] GLTF parse sync error:", syncError);
-      setFetchError(
-        syncError instanceof Error
-          ? syncError.message
-          : "Failed to parse 3D model",
-      );
+      setFetchError(parseErrorMessage(syncError));
     }
 
     // Keep animFrameId up to date in the ref
@@ -317,7 +326,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       canvas.removeEventListener("webglcontextrestored", handleContextRestored);
       sceneRef.current = null;
     };
-  }, [loading, fetchError]);
+  }, [loading, fetchError, buffer, loadModel]);
 
   // Auto-hide interaction hint
   useEffect(() => {
@@ -360,7 +369,7 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       sceneRef.current = null;
     }
 
-    bufferRef.current = null;
+    setBuffer(null);
     loadModel();
   }, [loadModel]);
 
@@ -372,13 +381,13 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
     return (
       <BladeContentError
         message={fetchError}
-        detail="Failed to load 3D model — check browser console for details"
+        detail="Failed to load 3D model"
         onRetry={handleRetry}
       />
     );
   }
 
-  if (!bufferRef.current) {
+  if (!buffer) {
     return (
       <BladeContentEmpty
         icon={Box}
@@ -460,9 +469,9 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
         {/* Loading overlay (pulsing animation — GLTFLoader.parse doesn't report progress for in-memory data) */}
         {!modelReady && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-ctp-mantle z-10">
-            <Box className="w-8 h-8 text-ctp-overlay0 animate-pulse" />
+            <Box className="w-8 h-8 text-ctp-overlay0 motion-safe:animate-pulse" />
             <div className="w-48 h-1.5 bg-ctp-surface0 rounded-full overflow-hidden">
-              <div className="h-full bg-ctp-blue rounded-full w-full animate-pulse" />
+              <div className="h-full bg-ctp-blue rounded-full w-full motion-safe:animate-pulse" />
             </div>
             <p className="text-xs text-ctp-overlay0">Loading model...</p>
           </div>
@@ -495,6 +504,35 @@ export function Viewer3dBlade({ filePath }: Viewer3dBladeProps) {
       )}
     </div>
   );
+}
+
+async function readAtCommit(oid: string, filePath: string) {
+  const result = await commands.getCommitFileBase64(oid, filePath);
+  if (result.status !== "ok") return result;
+  const content = result.data.slice(result.data.indexOf(",") + 1);
+  return {
+    status: "ok" as const,
+    data: { content, isBinary: true, size: atob(content).length },
+  };
+}
+
+function decodeBase64(base64: string): ArrayBuffer {
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer;
+}
+
+/**
+ * three.js fetches the textures (blob:) and buffers (data:) embedded in a
+ * model, which the content security policy forbids: load the former as images
+ * and decode the latter.
+ */
+function avoidFetch(parser: GLTFParser) {
+  parser.textureLoader = new THREE.TextureLoader(parser.options.manager);
+  parser.fileLoader.load = (url, onLoad, _onProgress, onError) => {
+    const [, base64] = url.split(";base64,");
+    if (base64) onLoad?.(decodeBase64(base64));
+    else onError?.(new Error(`${url} is not embedded in the model`));
+  };
+  return { name: "avoid-fetch" };
 }
 
 /** Dispose a Three.js material and its textures. */

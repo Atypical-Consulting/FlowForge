@@ -1,25 +1,35 @@
-import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import { MONACO_COMMON_OPTIONS, MONACO_THEME } from "@/core/lib/monacoConfig";
+import type { DiffOnMount } from "@monaco-editor/react";
+import type { editor } from "monaco-editor";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DiffEditor } from "@/core/components/diff/DiffEditor";
+import { WholeFileDiffEditor } from "@/core/components/diff/WholeFileDiffEditor";
+import { useMonacoTheme } from "@/core/hooks/useMonacoTheme";
+import type { DiffContentKind } from "@/core/lib/diffContent";
+import { MONACO_COMMON_OPTIONS } from "@/core/lib/monacoConfig";
+import { useUIStore } from "@/core/stores/domain/ui-state";
 import type { DiffHunkDetail } from "../../../../bindings";
 import "@/core/lib/monacoTheme";
-import { findHunkForLine, isChangedLine } from "../lib/diffUtils";
+import type { LineSelection } from "../hooks/useLineStaging";
+import {
+  changedLineIds,
+  findHunkForLine,
+  type LineId,
+  lineId,
+} from "../lib/diffUtils";
 
-interface LineSelection {
-  selectedLines: Set<number>;
-  toggleLine: (lineNumber: number) => void;
-  selectRange: (toLine: number) => void;
-  clearSelection: () => void;
-  stageSelectedLines: () => void;
-  isLineStagingPending: boolean;
-  hasSelection: boolean;
-}
+/** Monaco context key: some lines are ticked for staging. */
+const HAS_TICKED_LINES = "flowforge.hasTickedLines";
 
 interface StagingDiffEditorProps {
+  filePath: string;
   original: string;
   modified: string;
+  /** Added/deleted files are rendered single-sided (see WholeFileDiffEditor). */
+  kind: DiffContentKind;
   language: string;
   inline: boolean;
+  /** Side by side even where Monaco finds the room short */
+  forceSideBySide?: boolean;
   collapseUnchanged?: boolean;
   contextLines?: number;
   hunks: DiffHunkDetail[];
@@ -30,10 +40,13 @@ interface StagingDiffEditorProps {
 }
 
 export function StagingDiffEditor({
+  filePath,
   original,
   modified,
+  kind,
   language,
   inline,
+  forceSideBySide = false,
   collapseUnchanged,
   contextLines,
   hunks,
@@ -42,26 +55,21 @@ export function StagingDiffEditor({
   onToggleHunk,
   lineSelection,
 }: StagingDiffEditorProps) {
-  const editorRef = useRef<Parameters<DiffOnMount>[0] | null>(null);
-  const modelsRef =
-    useRef<ReturnType<Parameters<DiffOnMount>[0]["getModel"]>>(null);
+  // The editor that shows the "new" side and carries the hunk/line staging
+  // widgets: the modified editor of the DiffEditor for two-sided diffs, or the
+  // single WholeFileDiffEditor for added/deleted files.
+  // State, not a ref: Monaco mounts it after our first effects have run.
+  const [modifiedEditor, setModifiedEditor] =
+    useState<editor.IStandaloneCodeEditor | null>(null);
+  // Shows the old side, whose line numbers identify the deleted lines.
+  const [originalEditor, setOriginalEditor] =
+    useState<editor.IStandaloneCodeEditor | null>(null);
+  const [diffEditor, setDiffEditor] = useState<Parameters<DiffOnMount>[0]>();
   const viewZoneIdsRef = useRef<string[]>([]);
-  const hunkDecorationRef =
-    useRef<
-      ReturnType<
-        Parameters<DiffOnMount>[0]["getModifiedEditor"]
-      >["createDecorationsCollection"] extends (...args: any) => infer R
-        ? R
-        : null
-    >(null);
-  const lineDecorationRef =
-    useRef<
-      ReturnType<
-        Parameters<DiffOnMount>[0]["getModifiedEditor"]
-      >["createDecorationsCollection"] extends (...args: any) => infer R
-        ? R
-        : null
-    >(null);
+  const hunkDecorationRef = useRef<editor.IEditorDecorationsCollection | null>(
+    null,
+  );
+  const hunkButtonsRef = useRef<HTMLButtonElement[]>([]);
   const announcementRef = useRef<HTMLDivElement>(null);
 
   // Store callbacks in refs so ViewZone DOM nodes always have current values
@@ -76,6 +84,7 @@ export function StagingDiffEditor({
   const hunksRef = useRef(hunks);
   hunksRef.current = hunks;
 
+  const monacoTheme = useMonacoTheme();
   const options = useMemo(
     () => ({
       ...MONACO_COMMON_OPTIONS,
@@ -86,7 +95,7 @@ export function StagingDiffEditor({
       diffWordWrap: "on" as const,
       renderIndicators: true,
       renderMarginRevertIcon: false,
-      useInlineViewWhenSpaceIsLimited: true,
+      useInlineViewWhenSpaceIsLimited: !forceSideBySide,
       renderSideBySideInlineBreakpoint: 600,
       hideUnchangedRegions: {
         enabled: collapseUnchanged ?? true,
@@ -95,32 +104,33 @@ export function StagingDiffEditor({
         revealLineCount: 20,
       },
     }),
-    [inline, collapseUnchanged, contextLines],
+    [inline, forceSideBySide, collapseUnchanged, contextLines],
   );
+
+  // The set and not `lineSelection`, which is new on every render: rebuilding
+  // the zones between the press and the release of a click loses that click.
+  const selectedLines = lineSelection?.selectedLines;
 
   // Count selected lines in a specific hunk
   const selectedLinesInHunk = useCallback(
     (hunkIndex: number): number => {
-      if (!lineSelection || lineSelection.selectedLines.size === 0) return 0;
+      if (!selectedLines || selectedLines.size === 0) return 0;
       const hunk = hunks[hunkIndex];
       if (!hunk) return 0;
-      let count = 0;
-      for (const line of lineSelection.selectedLines) {
-        if (line >= hunk.newStart && line < hunk.newStart + hunk.newLines) {
-          count++;
-        }
-      }
-      return count;
+      return changedLineIds(hunk).filter((id) => selectedLines.has(id)).length;
     },
-    [lineSelection, hunks],
+    [selectedLines, hunks],
   );
 
   // Build ViewZone DOM nodes and glyph margin decorations
   const updateViewZonesAndDecorations = useCallback(() => {
-    const diffEditor = editorRef.current;
-    if (!diffEditor) return;
+    if (!modifiedEditor) return;
 
-    const modifiedEditor = diffEditor.getModifiedEditor();
+    // The buttons are made again: the focus goes to the one in the same place.
+    const focused = hunkButtonsRef.current.indexOf(
+      document.activeElement as HTMLButtonElement,
+    );
+    hunkButtonsRef.current = [];
 
     // Clear existing ViewZones
     modifiedEditor.changeViewZones((accessor) => {
@@ -132,16 +142,22 @@ export function StagingDiffEditor({
       // Create ViewZone for each hunk
       for (const hunk of hunks) {
         const domNode = document.createElement("div");
-        domNode.style.display = "flex";
-        domNode.style.alignItems = "center";
-        domNode.style.justifyContent = "space-between";
-        domNode.style.padding = "0 12px";
-        domNode.style.height = "28px";
+        // Monaco lays its text layer over the zones, which swallows the clicks.
+        domNode.style.zIndex = "1";
         domNode.style.background = "var(--catppuccin-color-surface0)";
         domNode.style.borderBottom =
           "1px solid var(--catppuccin-color-surface1)";
         domNode.style.fontSize = "11px";
         domNode.style.fontFamily = "var(--font-mono)";
+
+        // Monaco makes the zone itself a block.
+        const row = document.createElement("div");
+        row.style.display = "flex";
+        row.style.alignItems = "center";
+        row.style.gap = "8px";
+        row.style.height = "28px";
+        row.style.padding = "0 4px";
+        domNode.appendChild(row);
 
         // Hunk header text
         const headerSpan = document.createElement("span");
@@ -150,8 +166,7 @@ export function StagingDiffEditor({
         headerSpan.style.overflow = "hidden";
         headerSpan.style.textOverflow = "ellipsis";
         headerSpan.style.whiteSpace = "nowrap";
-        headerSpan.style.marginRight = "8px";
-        domNode.appendChild(headerSpan);
+        headerSpan.style.minWidth = "0";
 
         // Stage/Unstage button with dynamic label
         const button = document.createElement("button");
@@ -160,14 +175,14 @@ export function StagingDiffEditor({
 
         if (selCount > 0) {
           button.textContent = isStaged
-            ? `Unstage ${selCount} Line${selCount > 1 ? "s" : ""}`
-            : `Stage ${selCount} Line${selCount > 1 ? "s" : ""}`;
+            ? `Unstage ${selCount} line${selCount > 1 ? "s" : ""}`
+            : `Stage ${selCount} line${selCount > 1 ? "s" : ""}`;
           button.setAttribute(
             "aria-label",
             `${isStaged ? "Unstage" : "Stage"} ${selCount} selected lines in hunk ${hunk.index + 1}`,
           );
         } else {
-          button.textContent = isStaged ? "Unstage Hunk" : "Stage Hunk";
+          button.textContent = isStaged ? "Unstage hunk" : "Stage hunk";
           button.setAttribute(
             "aria-label",
             `${isStaged ? "Unstage" : "Stage"} hunk containing lines ${hunk.newStart} through ${hunk.newStart + hunk.newLines - 1}`,
@@ -234,7 +249,10 @@ export function StagingDiffEditor({
           }
         });
 
-        domNode.appendChild(button);
+        // The button first: a narrow view cuts the text, not the action.
+        button.style.flexShrink = "0";
+        row.append(button, headerSpan);
+        hunkButtonsRef.current.push(button);
 
         const zoneId = accessor.addZone({
           afterLineNumber: Math.max(0, hunk.newStart - 1),
@@ -244,6 +262,25 @@ export function StagingDiffEditor({
         viewZoneIdsRef.current.push(zoneId);
       }
     });
+
+    // Monaco hides its zones from screen readers, and the buttons with them.
+    hunkButtonsRef.current[0]
+      ?.closest("[aria-hidden]")
+      ?.removeAttribute("aria-hidden");
+
+    if (focused >= 0) {
+      const next = Math.min(focused, hunks.length - 1);
+      // Monaco shows new zones in its next frame, too late to have the focus.
+      modifiedEditor.render(true);
+      hunkButtonsRef.current[next]?.focus();
+      // Its zone may be out of sight, where nothing can have the focus.
+      if (document.activeElement === document.body) {
+        const lineNumber = hunks[next]?.newStart || 1;
+        modifiedEditor.setPosition({ lineNumber, column: 1 });
+        modifiedEditor.revealLineInCenterIfOutsideViewport(lineNumber);
+        modifiedEditor.focus();
+      }
+    }
 
     // Update glyph margin decorations for hunk first lines
     const hunkGlyphClassName = staged
@@ -274,77 +311,86 @@ export function StagingDiffEditor({
       hunkDecorationRef.current =
         modifiedEditor.createDecorationsCollection(hunkDecorations);
     }
-  }, [hunks, staged, selectedLinesInHunk]);
-
-  // Update line selection decorations separately for performance
-  const updateLineDecorations = useCallback(() => {
-    const diffEditor = editorRef.current;
-    if (!diffEditor || !lineSelection) return;
-
-    const modifiedEditor = diffEditor.getModifiedEditor();
-    const decorations: Array<{
-      range: {
-        startLineNumber: number;
-        startColumn: number;
-        endLineNumber: number;
-        endColumn: number;
-      };
-      options: {
-        isWholeLine: boolean;
-        className?: string;
-        glyphMarginClassName?: string;
-        glyphMarginHoverMessage?: { value: string };
-      };
-    }> = [];
-
-    // Add glyph margin checkbox decorations for all changed lines
-    for (const hunk of hunks) {
-      for (const line of hunk.lines) {
-        if (!isChangedLine(line.origin)) continue;
-        const lineNo = line.newLineno ?? line.oldLineno;
-        if (lineNo === null) continue;
-
-        const isSelected = lineSelection.selectedLines.has(lineNo);
-        decorations.push({
-          range: {
-            startLineNumber: lineNo,
-            startColumn: 1,
-            endLineNumber: lineNo,
-            endColumn: 1,
-          },
-          options: {
-            isWholeLine: true,
-            className: isSelected ? "line-selected-for-staging" : undefined,
-            glyphMarginClassName: isSelected
-              ? "line-stage-checkbox-checked"
-              : "line-stage-checkbox",
-            glyphMarginHoverMessage: {
-              value: isSelected
-                ? "Click to deselect line"
-                : "Click to select line for staging (Shift+click for range)",
-            },
-          },
-        });
-      }
-    }
-
-    if (lineDecorationRef.current) {
-      lineDecorationRef.current.set(decorations);
-    } else {
-      lineDecorationRef.current =
-        modifiedEditor.createDecorationsCollection(decorations);
-    }
-  }, [hunks, lineSelection]);
+  }, [modifiedEditor, hunks, staged, selectedLinesInHunk]);
 
   // Update ViewZones/decorations when hunks, staged status, or line selection changes
   useEffect(() => {
     updateViewZonesAndDecorations();
   }, [updateViewZonesAndDecorations]);
 
-  // Update line decorations when selection changes
+  // Checkboxes: additions beside the new file, deletions beside the old one.
+  // A deleted file is shown alone, in the main editor.
+  const oldSideEditor = kind === "deleted" ? modifiedEditor : originalEditor;
   useEffect(() => {
-    updateLineDecorations();
-  }, [updateLineDecorations]);
+    if (!selectedLines) return;
+    const collections = (["addition", "deletion"] as const).map((origin) => {
+      const target = origin === "addition" ? modifiedEditor : oldSideEditor;
+      const decorations = hunks
+        .flatMap((hunk) => hunk.lines)
+        .filter((line) => line.origin === origin)
+        .map((line) => {
+          const id = lineId(line) as LineId;
+          const lineNumber = Number(id.slice(1));
+          const isSelected = selectedLines.has(id);
+          return {
+            range: {
+              startLineNumber: lineNumber,
+              startColumn: 1,
+              endLineNumber: lineNumber,
+              endColumn: 1,
+            },
+            options: {
+              isWholeLine: true,
+              className: isSelected ? "line-selected-for-staging" : undefined,
+              glyphMarginClassName: isSelected
+                ? "line-stage-checkbox-checked"
+                : "line-stage-checkbox",
+              glyphMarginHoverMessage: {
+                value: isSelected
+                  ? "Click or press Space to deselect line"
+                  : "Click or press Space to select line for staging (Shift+click for range)",
+              },
+            },
+          };
+        });
+      return target?.createDecorationsCollection(decorations);
+    });
+    return () => {
+      for (const collection of collections) collection?.clear();
+    };
+  }, [modifiedEditor, oldSideEditor, hunks, selectedLines]);
+
+  // The inline view turns the old side's glyph margin off; it is where the
+  // checkboxes of deleted lines go.
+  useEffect(() => {
+    if (!originalEditor) return;
+    const showGlyphs = () => {
+      if (!originalEditor.getRawOptions().glyphMargin)
+        originalEditor.updateOptions({ glyphMargin: true });
+    };
+    showGlyphs();
+    const disposable = originalEditor.onDidChangeConfiguration(showGlyphs);
+    return () => disposable.dispose();
+  }, [originalEditor]);
+
+  // Coming back to a file shows it where it was left. This cleanup runs before
+  // the one of the editor below, which empties it.
+  useEffect(() => {
+    if (!modifiedEditor) return;
+    const { stagingScrollPositions, saveStagingScrollPosition } =
+      useUIStore.getState();
+    const scrollTop = stagingScrollPositions[filePath] ?? 0;
+    modifiedEditor.setScrollTop(scrollTop);
+    // Once more when the unchanged regions are folded, which moves the lines.
+    const folding = diffEditor?.onDidUpdateDiff(() => {
+      modifiedEditor.setScrollTop(scrollTop);
+      folding?.dispose();
+    });
+    return () => {
+      folding?.dispose();
+      saveStagingScrollPosition(filePath, modifiedEditor.getScrollTop());
+    };
+  }, [modifiedEditor, diffEditor, filePath]);
 
   // Update button disabled states when operation pending changes
   useEffect(() => {
@@ -353,57 +399,90 @@ export function StagingDiffEditor({
 
   // Handle glyph margin clicks (both hunk and line)
   useEffect(() => {
-    const diffEditor = editorRef.current;
-    if (!diffEditor) return;
+    const handleMouseDown =
+      (sign: "+" | "-") => (e: editor.IEditorMouseEvent) => {
+        // Monaco mouse target type 2 = GUTTER_GLYPH_MARGIN
+        if (e.target.type !== 2) return;
 
-    const modifiedEditor = diffEditor.getModifiedEditor();
-    const disposable = modifiedEditor.onMouseDown((e) => {
-      // Monaco mouse target type 3 = GUTTER_GLYPH_MARGIN
-      if (e.target.type !== 3) return;
+        const lineNumber = e.target.position?.lineNumber;
+        if (!lineNumber || isOperationPendingRef.current) return;
 
-      const lineNumber = e.target.position?.lineNumber;
-      if (!lineNumber || isOperationPendingRef.current) return;
+        const ls = lineSelectionRef.current;
+        const currentHunks = hunksRef.current;
+        const id: LineId = `${sign}${lineNumber}`;
 
+        if (ls && currentHunks.some((h) => changedLineIds(h).includes(id))) {
+          if (e.event.shiftKey) {
+            ls.selectRange(id);
+          } else {
+            ls.toggleLine(id);
+          }
+          return;
+        }
+
+        // The hunk glyph is only drawn on the first line of the hunk
+        const hunkIndex =
+          sign === "+"
+            ? currentHunks.findIndex((hunk) => hunk.newStart === lineNumber)
+            : -1;
+        if (hunkIndex >= 0) {
+          onToggleHunkRef.current(hunkIndex);
+          if (announcementRef.current) {
+            announcementRef.current.textContent = `${stagedRef.current ? "Unstaged" : "Staged"} hunk ${hunkIndex + 1}`;
+          }
+        }
+      };
+    const disposables = [
+      modifiedEditor?.onMouseDown(
+        handleMouseDown(kind === "deleted" ? "-" : "+"),
+      ),
+      originalEditor?.onMouseDown(handleMouseDown("-")),
+    ];
+    return () => {
+      for (const d of disposables) d?.dispose();
+    };
+  }, [modifiedEditor, originalEditor, kind]);
+
+  // Space ticks the line of the cursor, or every changed line of the selection
+  useEffect(() => {
+    const toggle = (sign: "+" | "-") => (target: editor.ICodeEditor) => {
       const ls = lineSelectionRef.current;
-      const currentHunks = hunksRef.current;
-
-      // Check if this line is a changed line (has a line-stage-checkbox)
-      const isLineSelectable = currentHunks.some((hunk) =>
-        hunk.lines.some(
-          (line) =>
-            isChangedLine(line.origin) &&
-            (line.newLineno === lineNumber || line.oldLineno === lineNumber),
-        ),
-      );
-
-      if (isLineSelectable && ls) {
-        if (e.event.shiftKey) {
-          ls.selectRange(lineNumber);
-        } else {
-          ls.toggleLine(lineNumber);
-        }
-        return;
-      }
-
-      // Fall back to hunk toggle for hunk header lines
-      const hunkIndex = findHunkForLine(currentHunks, lineNumber);
-      if (hunkIndex >= 0) {
-        onToggleHunkRef.current(hunkIndex);
-        if (announcementRef.current) {
-          announcementRef.current.textContent = `${stagedRef.current ? "Unstaged" : "Staged"} hunk ${hunkIndex + 1}`;
-        }
-      }
-    });
-
-    return () => disposable.dispose();
-  }, []);
+      const range = target.getSelection();
+      if (!ls || !range || isOperationPendingRef.current) return;
+      const ids = hunksRef.current
+        .flatMap(changedLineIds)
+        .filter(
+          (id) =>
+            id[0] === sign &&
+            Number(id.slice(1)) >= range.startLineNumber &&
+            Number(id.slice(1)) <= range.endLineNumber,
+        );
+      const unticked = ids.filter((id) => !ls.selectedLines.has(id));
+      for (const id of unticked.length > 0 ? unticked : ids) ls.toggleLine(id);
+      if (announcementRef.current && ids.length > 0)
+        announcementRef.current.textContent = `${ids.length} ${ids.length === 1 ? "line" : "lines"} ${unticked.length > 0 ? "selected" : "deselected"}`;
+    };
+    const action = {
+      id: "staging.toggleLine",
+      label: "Select Line for Staging",
+      // KeyCode.Space
+      keybindings: [10],
+    };
+    const disposables = [
+      modifiedEditor?.addAction({
+        ...action,
+        run: toggle(kind === "deleted" ? "-" : "+"),
+      }),
+      originalEditor?.addAction({ ...action, run: toggle("-") }),
+    ];
+    return () => {
+      for (const d of disposables) d?.dispose();
+    };
+  }, [modifiedEditor, originalEditor, kind]);
 
   // Register keyboard actions on the modified editor
   useEffect(() => {
-    const diffEditor = editorRef.current;
-    if (!diffEditor) return;
-
-    const modifiedEditor = diffEditor.getModifiedEditor();
+    if (!modifiedEditor) return;
     const disposables: Array<{ dispose(): void }> = [];
 
     // ] key: next hunk
@@ -506,7 +585,7 @@ export function StagingDiffEditor({
       }),
     );
 
-    // Escape: clear line selection
+    // Escape: clear line selection. Without one, the key is for the pane.
     disposables.push(
       modifiedEditor.addAction({
         id: "staging.clearSelection",
@@ -515,7 +594,7 @@ export function StagingDiffEditor({
           // KeyCode.Escape = 9
           9,
         ],
-        precondition: undefined,
+        precondition: HAS_TICKED_LINES,
         run: () => {
           const ls = lineSelectionRef.current;
           if (ls?.hasSelection) {
@@ -528,43 +607,60 @@ export function StagingDiffEditor({
     return () => {
       for (const d of disposables) d.dispose();
     };
-  }, []);
+  }, [modifiedEditor]);
 
-  const handleMount: DiffOnMount = (editor) => {
-    editorRef.current = editor;
-    modelsRef.current = editor.getModel();
-    updateViewZonesAndDecorations();
-    updateLineDecorations();
+  const hasSelection = lineSelection?.hasSelection ?? false;
+  useEffect(() => {
+    if (!modifiedEditor) return;
+    const key = modifiedEditor.createContextKey(HAS_TICKED_LINES, hasSelection);
+    return () => key.reset();
+  }, [modifiedEditor, hasSelection]);
+
+  const handleMount: DiffOnMount = (diffEditor) => {
+    setDiffEditor(diffEditor);
+    setModifiedEditor(diffEditor.getModifiedEditor());
+    setOriginalEditor(diffEditor.getOriginalEditor());
   };
 
-  // Dispose models on unmount. keepCurrentOriginalModel/keepCurrentModifiedModel
-  // tell @monaco-editor/react to skip model disposal in its own cleanup so the
-  // editor is disposed first (correct order). This parent useEffect cleanup then
-  // runs after the child's, safely disposing the now-detached models.
+  // Options for the single-sided view of an added/deleted file: same base as
+  // the DiffEditor's modified pane, keeping the glyph margin for hunk/line
+  // staging controls.
+  const wholeFileOptions = useMemo(
+    () => ({
+      ...MONACO_COMMON_OPTIONS,
+      glyphMargin: true,
+      wordWrap: "on" as const,
+    }),
+    [],
+  );
+
   useEffect(() => {
     return () => {
-      modelsRef.current?.original?.dispose();
-      modelsRef.current?.modified?.dispose();
-      modelsRef.current = null;
       viewZoneIdsRef.current = [];
       hunkDecorationRef.current = null;
-      lineDecorationRef.current = null;
-      editorRef.current = null;
     };
   }, []);
 
   return (
     <div className="flex-1 min-h-0 h-full overflow-hidden relative">
-      <DiffEditor
-        original={original}
-        modified={modified}
-        language={language}
-        theme={MONACO_THEME}
-        options={options}
-        onMount={handleMount}
-        keepCurrentOriginalModel
-        keepCurrentModifiedModel
-      />
+      {kind === "modified" ? (
+        <DiffEditor
+          original={original}
+          modified={modified}
+          language={language}
+          theme={monacoTheme}
+          options={options}
+          onMount={handleMount}
+        />
+      ) : (
+        <WholeFileDiffEditor
+          content={kind === "added" ? modified : original}
+          kind={kind}
+          language={language}
+          options={wholeFileOptions}
+          onMount={setModifiedEditor}
+        />
+      )}
       {/* Screen reader announcement for staging operations */}
       <div
         ref={announcementRef}

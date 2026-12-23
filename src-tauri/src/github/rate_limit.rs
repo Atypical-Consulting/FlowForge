@@ -3,6 +3,7 @@
 //! Fetches rate limit information from the GitHub API
 //! using the authenticated user's token from the keychain.
 
+use super::client::{API, read_json, server};
 use super::error::GitHubError;
 use super::token;
 use super::types::RateLimitInfo;
@@ -31,13 +32,12 @@ struct RateLimitData {
 /// Retrieves the token from the keychain and queries the GitHub
 /// rate limit endpoint to return current usage information.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_check_rate_limit() -> Result<RateLimitInfo, GitHubError> {
     let access_token = token::get_token().await?;
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
 
     let resp = client
-        .get("https://api.github.com/rate_limit")
+        .get(server(API) + "/rate_limit")
         .header("Authorization", format!("Bearer {}", access_token))
         .header("User-Agent", "FlowForge-Desktop")
         .header("Accept", "application/vnd.github+json")
@@ -53,10 +53,7 @@ pub async fn github_check_rate_limit() -> Result<RateLimitInfo, GitHubError> {
         )));
     }
 
-    let data: RateLimitResponse = resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::Internal(format!("Failed to parse rate limit: {}", e)))?;
+    let data: RateLimitResponse = read_json(resp).await?;
 
     Ok(RateLimitInfo {
         limit: data.resources.core.limit,

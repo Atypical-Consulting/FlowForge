@@ -1,12 +1,18 @@
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { registerStoreForReset } from "@/framework/stores/registry";
 import { commands } from "../../bindings";
+import { getErrorMessage } from "../../core/lib/errors";
+import { useGitOpsStore } from "../../core/stores/domain/git-ops";
+import { trackRepository } from "../../core/stores/domain/git-ops/trackRepository";
 import type { BranchHealthInfo, RepoInsights, TimeRange } from "./types";
 
 interface InsightsState {
   // Data
   insights: RepoInsights | null;
-  branchHealth: BranchHealthInfo[];
+  /** Null until known. */
+  branchHealth: BranchHealthInfo[] | null;
+  branchHealthError: string | null;
   isLoading: boolean;
   error: string | null;
 
@@ -24,27 +30,35 @@ interface InsightsState {
 
 const STALE_DAYS = 30;
 
+/** Identifies the latest load; the reply of an older one is dropped. */
+let loadToken = 0;
+
 export const useInsightsStore = create<InsightsState>()(
   devtools(
     (set, get) => ({
       insights: null,
-      branchHealth: [],
+      branchHealth: null,
+      branchHealthError: null,
       isLoading: false,
       error: null,
       timeRange: 30,
       selectedContributor: null,
 
       loadInsights: async () => {
-        set({ isLoading: true, error: null }, false, "insights/load-start");
+        const token = ++loadToken;
+        const isSameRepository = trackRepository(useGitOpsStore.getState);
+        // Data already on screen stays there while it is refreshed.
+        set(
+          { isLoading: !get().insights, error: null },
+          false,
+          "insights/load-start",
+        );
         try {
           const result = await commands.getRepoInsights(get().timeRange);
+          if (token !== loadToken || !isSameRepository()) return;
           if (result.status === "error") {
-            const errMsg =
-              "message" in result.error
-                ? String(result.error.message)
-                : result.error.type;
             set(
-              { error: errMsg, isLoading: false },
+              { error: getErrorMessage(result.error), isLoading: false },
               false,
               "insights/load-error",
             );
@@ -56,6 +70,7 @@ export const useInsightsStore = create<InsightsState>()(
             "insights/load-success",
           );
         } catch (e) {
+          if (token !== loadToken || !isSameRepository()) return;
           set(
             {
               error: e instanceof Error ? e.message : String(e),
@@ -68,21 +83,33 @@ export const useInsightsStore = create<InsightsState>()(
       },
 
       loadBranchHealth: async () => {
+        const isSameRepository = trackRepository(useGitOpsStore.getState);
         try {
           const result = await commands.getBranchHealth(STALE_DAYS);
-          if (result.status === "error") return;
+          if (!isSameRepository()) return;
+          if (result.status === "error") {
+            set({ branchHealthError: getErrorMessage(result.error) });
+            return;
+          }
           set(
-            { branchHealth: result.data },
+            { branchHealth: result.data, branchHealthError: null },
             false,
             "insights/branch-health-loaded",
           );
-        } catch {
-          // Silent fail -- branch health is supplementary
+        } catch (e) {
+          if (isSameRepository())
+            set({
+              branchHealthError: e instanceof Error ? e.message : String(e),
+            });
         }
       },
 
       setTimeRange: (range) => {
-        set({ timeRange: range }, false, "insights/set-time-range");
+        set(
+          { timeRange: range, insights: null },
+          false,
+          "insights/set-time-range",
+        );
         get().loadInsights();
       },
 
@@ -98,7 +125,8 @@ export const useInsightsStore = create<InsightsState>()(
         set(
           {
             insights: null,
-            branchHealth: [],
+            branchHealth: null,
+            branchHealthError: null,
             isLoading: false,
             error: null,
             timeRange: 30,
@@ -112,3 +140,7 @@ export const useInsightsStore = create<InsightsState>()(
     { name: "git-insights", enabled: import.meta.env.DEV },
   ),
 );
+
+// The selected contributor also filters the commit history: it must not leak
+// into the next repository.
+registerStoreForReset(useInsightsStore);

@@ -1,16 +1,20 @@
 # Extension Trust Levels
 
+::: warning Not available yet
+FlowForge only runs its built-in extensions for now. The two other levels are a design: the code of an extension found in a repository is never loaded, whatever level its manifest asks for. The sandbox described below is a prototype that runs no code yet, so there is nothing to install from the app.
+:::
+
 FlowForge uses a three-tier trust model to control extension API access and execution isolation.
 
-Source: `src/extensions/extensionTypes.ts`, `src/extensions/sandbox/sandbox-api-surface.ts`
+Source: `src/framework/extension-system/types.ts`, `src/extensions/sandbox/sandbox-api-surface.ts`
 
 ## Trust Model
 
 | Level | Label | API Access | Execution Environment | Examples |
 |-------|-------|-----------|----------------------|----------|
 | `built-in` | Built-in | Full ExtensionAPI | Main thread | GitHub, Content Viewers, Conventional Commits, Gitflow |
-| `user-trusted` | Trusted | Full ExtensionAPI | Main thread | User-installed extensions |
-| `sandboxed` | Sandboxed | sandbox-safe methods only | Worker (future) | Third-party extensions (v1.7.0+) |
+| `user-trusted` | Trusted | Full ExtensionAPI | Main thread | User-installed extensions (planned) |
+| `sandboxed` | Sandboxed | sandbox-safe methods only | Worker (future) | Third-party extensions (planned) |
 
 ## How Trust Level is Determined
 
@@ -20,7 +24,7 @@ Set automatically by `registerBuiltIn()` in `ExtensionHost.ts`. Built-in extensi
 
 ### User-trusted
 
-Applied to extensions installed by the user and loaded from disk via the Tauri asset protocol (`convertFileSrc`). These extensions have full API access since the user explicitly chose to install them.
+Planned for extensions the user installed and trusts, with full API access.
 
 ### Sandboxed
 
@@ -36,6 +40,9 @@ These methods use serializable data only and can be proxied via `postMessage`:
 
 - `onDidGit(operation, handler)` -- Listen for post-operation git events
 - `onWillGit(operation, handler)` -- Listen for pre-operation git events (can cancel)
+- `onDidNavigate(handler)` -- Listen for blades being opened and closed
+- `events` -- Send events to other extensions, and listen to theirs
+- `settings` -- Values kept for the extension across restarts
 - `onDispose(disposable)` -- Register cleanup callback
 
 ### Requires-trust methods
@@ -48,6 +55,7 @@ These methods accept React components, closures, or store references that cannot
 - `contributeContextMenu(config)` -- Requires callback functions with closure access
 - `contributeSidebarPanel(config)` -- Requires React `ComponentType`
 - `contributeStatusBar(config)` -- Requires React render function
+- `registerMachine(config)`, `getMachineActor(id)`, `onMachineTransition(id, handler)` -- Require an XState machine
 
 See [ExtensionAPI Reference](./extension-api.md) for full method documentation.
 

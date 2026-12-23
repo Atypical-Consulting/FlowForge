@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { SplitPaneLayout } from "@/framework/layout/SplitPaneLayout";
 import { commands } from "../../../bindings";
+import { pathBaseName } from "../../../core/lib/utils";
 import { InitRepoForm } from "../components/InitRepoForm";
 import { InitRepoPreview } from "../components/InitRepoPreview";
 import { useProjectDetection } from "../hooks/useGitignoreTemplates";
@@ -9,7 +10,7 @@ import { useInitRepoStore } from "../store";
 interface InitRepoBladeProps {
   directoryPath: string;
   onCancel?: () => void;
-  onComplete?: (path: string) => void;
+  onComplete?: (path: string) => void | Promise<void>;
 }
 
 export function InitRepoBlade({
@@ -31,13 +32,17 @@ export function InitRepoBlade({
   // Hydrate store on mount
   useEffect(() => {
     setDirectoryPath(directoryPath);
-    const folderName =
-      directoryPath.split("/").pop() ||
-      directoryPath.split("\\").pop() ||
-      "Project";
-    setReadmeName(folderName);
+    setReadmeName(pathBaseName(directoryPath));
+    let isOpen = true;
+    void commands.getGitGlobalConfig().then((config) => {
+      const branch = config.status === "ok" && config.data.defaultBranch;
+      // Not over what was typed in the meantime
+      if (branch && isOpen && !useInitRepoStore.getState().isBranchTyped)
+        useInitRepoStore.setState({ defaultBranch: branch });
+    });
 
     return () => {
+      isOpen = false;
       reset();
     };
   }, [directoryPath, setDirectoryPath, setReadmeName, reset]);

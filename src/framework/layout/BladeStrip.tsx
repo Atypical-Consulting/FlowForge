@@ -1,32 +1,40 @@
-import { ChevronLeft, Circle } from "lucide-react";
-import type { ReactNode } from "react";
+import { Circle, type LucideIcon, PanelRight } from "lucide-react";
 import { cn } from "../lib/utils";
 
 interface BladeStripProps {
   title: string;
-  icon?: ReactNode;
+  icon?: LucideIcon;
   isDirty?: boolean;
   onExpand: () => void;
 }
 
-export function BladeStrip({ title, isDirty, onExpand }: BladeStripProps) {
+/** A collapsed blade: one step of the trail that leads to the open ones. */
+export function BladeStrip({
+  title,
+  icon: Icon = PanelRight,
+  isDirty,
+  onExpand,
+}: BladeStripProps) {
+  const label = `Return to ${title}${isDirty ? " (unsaved changes)" : ""}`;
   return (
     <button
+      type="button"
+      data-blade
       onClick={onExpand}
-      className={cn(
-        "w-10 shrink-0 border-r border-ctp-surface0 bg-ctp-base hover:bg-ctp-surface0 transition-colors flex flex-col items-center py-3 gap-2",
-        isDirty && "border-l-2 border-l-ctp-yellow",
-      )}
-      aria-label={`${isDirty ? "Unsaved changes in " : ""}${title} panel. Click to expand.`}
+      title={label}
+      aria-label={label}
+      className="group w-10 shrink-0 border-r border-ctp-surface0 bg-ctp-mantle hover:bg-ctp-surface0 transition-colors flex flex-col items-center py-3 gap-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ctp-blue"
     >
-      <ChevronLeft className="w-4 h-4 text-ctp-overlay1" />
+      <Icon className="w-4 h-4 shrink-0 text-ctp-subtext0 group-hover:text-ctp-text" />
       {isDirty && (
-        <Circle className="w-2 h-2 fill-ctp-yellow text-ctp-yellow shrink-0 motion-safe:animate-pulse" />
+        <Circle className="w-2 h-2 fill-ctp-yellow text-ctp-yellow shrink-0" />
       )}
       <span
         className={cn(
-          "text-xs [writing-mode:vertical-lr] rotate-180",
-          isDirty ? "text-ctp-yellow" : "text-ctp-subtext0",
+          "min-h-0 truncate text-xs [writing-mode:vertical-rl]",
+          isDirty
+            ? "text-ctp-yellow"
+            : "text-ctp-subtext0 group-hover:text-ctp-text",
         )}
       >
         {title}

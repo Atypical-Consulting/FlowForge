@@ -1,11 +1,13 @@
 import { AlertTriangle, ArrowLeft, RotateCcw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button } from "@/core/components/ui/button";
+import { queryClient } from "@/core/lib/queryClient";
 
 interface BladeErrorBoundaryProps {
   children: ReactNode;
   bladeTitle: string;
-  onBack: () => void;
+  /** Absent on the root blade, which has nothing beneath it. */
+  onBack?: () => void;
 }
 
 interface BladeErrorBoundaryState {
@@ -31,6 +33,9 @@ export class BladeErrorBoundary extends Component<
   }
 
   handleRetry = () => {
+    // What the blade crashed on may be in the cache: read it again. Nothing on
+    // screen uses it, the blade is gone.
+    queryClient.removeQueries({ type: "inactive" });
     this.setState({ hasError: false, error: null });
   };
 
@@ -48,10 +53,12 @@ export class BladeErrorBoundary extends Component<
             </p>
           </div>
           <div className="flex gap-2">
-            <Button variant="ghost" size="sm" onClick={this.props.onBack}>
-              <ArrowLeft className="w-4 h-4 mr-1" />
-              Go back
-            </Button>
+            {this.props.onBack && (
+              <Button variant="ghost" size="sm" onClick={this.props.onBack}>
+                <ArrowLeft className="w-4 h-4 mr-1" />
+                Go back
+              </Button>
+            )}
             <Button variant="ghost" size="sm" onClick={this.handleRetry}>
               <RotateCcw className="w-4 h-4 mr-1" />
               Retry

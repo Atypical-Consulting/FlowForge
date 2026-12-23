@@ -1,14 +1,23 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Channel } from "@tauri-apps/api/core";
+import { useRef, useState } from "react";
 import { gitHookBus } from "@/core/services/gitHookBus";
 import { toast } from "@/framework/stores/toast";
-import { commands, type SyncProgress } from "../../bindings";
+import { commands, type GitError } from "../../bindings";
 import { getErrorMessage } from "../lib/errors";
+import { INDEX_SCOPE } from "../lib/queryClient";
+import { runSync } from "../lib/syncRemote";
+import { useGitOpsStore } from "../stores/domain/git-ops";
+import { trackRepository } from "../stores/domain/git-ops/trackRepository";
+
+function commitErrorMessage(error: GitError): string {
+  // The backend only sends the paths for this one.
+  return error.type === "UnresolvedConflicts"
+    ? `Resolve the conflicts in ${error.message} first`
+    : getErrorMessage(error);
+}
 
 interface UseCommitExecutionOptions {
   onCommitSuccess?: (message: string) => void;
-  onPushSuccess?: () => void;
-  onPushError?: (error: unknown) => void;
 }
 
 /**
@@ -19,40 +28,36 @@ interface UseCommitExecutionOptions {
 export function useCommitExecution(options?: UseCommitExecutionOptions) {
   const queryClient = useQueryClient();
 
-  const pushMutation = useMutation({
-    mutationFn: () => {
-      const channel = new Channel<SyncProgress>();
-      return commands.pushToRemote("origin", channel);
-    },
-    onSuccess: (result) => {
-      if (result.status === "error") {
-        toast.error(`Push failed: ${getErrorMessage(result.error)}`);
-        options?.onPushError?.(result.error);
-        return;
-      }
-      if (!result.data.success) {
-        toast.error(`Push failed: ${result.data.message}`);
-        options?.onPushError?.(new Error(result.data.message));
-        return;
-      }
-      toast.success("Pushed to origin");
-      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-      gitHookBus.emitDid("push");
-      options?.onPushSuccess?.();
-    },
-    onError: (error) => {
-      toast.error(`Push failed: ${String(error)}`, {
-        label: "Retry",
-        onClick: () => pushMutation.mutate(),
-      });
-      options?.onPushError?.(error);
-    },
-  });
+  const [isPushing, setIsPushing] = useState(false);
+
+  const push = async () => {
+    setIsPushing(true);
+    await runSync("push");
+    setIsPushing(false);
+  };
 
   const commitMutation = useMutation({
-    mutationFn: ({ message, amend }: { message: string; amend: boolean }) =>
-      commands.createCommit(message, amend),
-    onSuccess: (_data, { message: commitMessage }) => {
+    scope: INDEX_SCOPE,
+    mutationFn: async ({
+      message,
+      amend,
+      isSameRepository,
+    }: {
+      message: string;
+      amend: boolean;
+      isSameRepository: () => boolean;
+    }) => {
+      // It may have waited behind a slow "stage".
+      if (!isSameRepository())
+        throw new Error("another repository was opened meanwhile");
+      // The binding resolves with an error status instead of rejecting.
+      const result = await commands.createCommit(message, amend);
+      if (result.status === "error") {
+        throw new Error(commitErrorMessage(result.error));
+      }
+      return result.data;
+    },
+    onSuccess: (_data, { message: commitMessage, isSameRepository }) => {
       queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
       queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
       queryClient.invalidateQueries({ queryKey: ["repositoryStatus"] });
@@ -62,64 +67,48 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
         commitMessage.length > 50
           ? `${commitMessage.slice(0, 50)}...`
           : commitMessage;
-      toast.success(`Committed: ${shortMessage}`, {
-        label: "Push now",
-        onClick: () => pushMutation.mutate(),
-      });
+      toast.success(
+        `Committed: ${shortMessage}`,
+        isSameRepository()
+          ? { label: "Push now", onClick: () => void push() }
+          : undefined,
+      );
       options?.onCommitSuccess?.(commitMessage);
     },
     onError: (error) => {
-      toast.error(`Commit failed: ${String(error)}`);
+      toast.error(`Commit failed: ${error.message}`);
     },
   });
 
-  const commit = async (message: string, amend = false) => {
-    const willResult = await gitHookBus.emitWill("commit", {
-      commitMessage: message,
-    });
-    if (willResult.cancel) {
-      toast.warning(willResult.reason ?? "Commit cancelled by extension");
-      return;
-    }
-    // Errors are surfaced via commitMutation.onError; swallow the rejection
-    // here so callers (fire-and-forget) don't trigger unhandled rejections.
+  // `isPending` only turns true after the hook round-trip and a re-render, so a
+  // double click would otherwise create two commits.
+  const inFlight = useRef(false);
+
+  /** Resolves with whether the commit was created; failures are toasted. */
+  const commit = async (message: string, amend = false): Promise<boolean> => {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    const isSameRepository = trackRepository(useGitOpsStore.getState);
     try {
-      await commitMutation.mutateAsync({ message, amend });
+      const willResult = await gitHookBus.emitWill("commit", {
+        commitMessage: message,
+      });
+      if (willResult.cancel) {
+        toast.warning(willResult.reason ?? "Commit cancelled by extension");
+        return false;
+      }
+      await commitMutation.mutateAsync({ message, amend, isSameRepository });
+      return true;
     } catch {
-      /* surfaced by onError toast */
+      return false; // surfaced by the onError toast
+    } finally {
+      inFlight.current = false;
     }
   };
 
   const commitAndPush = async (message: string, amend = false) => {
-    const willResult = await gitHookBus.emitWill("commit", {
-      commitMessage: message,
-    });
-    if (willResult.cancel) {
-      toast.warning(willResult.reason ?? "Commit cancelled by extension");
-      return;
-    }
-    // Errors are surfaced via mutation onError handlers; swallow the rejections
-    // so fire-and-forget callers don't trigger unhandled rejections. If the
-    // commit fails, do not attempt to push.
-    try {
-      await commitMutation.mutateAsync({ message, amend });
-    } catch {
-      /* surfaced by onError toast */
-      return;
-    }
-    try {
-      await pushMutation.mutateAsync();
-    } catch {
-      /* surfaced by onError toast */
-    }
-  };
-
-  const push = async () => {
-    try {
-      await pushMutation.mutateAsync();
-    } catch {
-      /* surfaced by onError toast */
-    }
+    const isSameRepository = trackRepository(useGitOpsStore.getState);
+    if ((await commit(message, amend)) && isSameRepository()) await push();
   };
 
   return {
@@ -127,9 +116,8 @@ export function useCommitExecution(options?: UseCommitExecutionOptions) {
     commitAndPush,
     push,
     isCommitting: commitMutation.isPending,
-    isPushing: pushMutation.isPending,
-    isBusy: commitMutation.isPending || pushMutation.isPending,
+    isPushing,
+    isBusy: commitMutation.isPending || isPushing,
     commitError: commitMutation.error,
-    pushError: pushMutation.error,
   };
 }

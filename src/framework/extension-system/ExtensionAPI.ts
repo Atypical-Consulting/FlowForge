@@ -13,7 +13,6 @@ import {
   unregisterBlade,
 } from "../layout/bladeRegistry";
 import { getNavigationActor } from "../layout/navigation/context";
-import type { LastAction } from "../layout/navigation/types";
 import { useSidebarPanelRegistry } from "../layout/sidebarPanelRegistry";
 import {
   type ContextMenuContext,
@@ -28,7 +27,11 @@ import {
   type StatusBarAlignment,
   useStatusBarRegistry,
 } from "./statusBarRegistry";
-import { type ToolbarGroup, useToolbarRegistry } from "./toolbarRegistry";
+import {
+  type ToolbarActionStatus,
+  type ToolbarGroup,
+  useToolbarRegistry,
+} from "./toolbarRegistry";
 
 // --- Navigation event type for extensions ---
 
@@ -43,6 +46,8 @@ export interface BladeNavigationEvent {
 export interface ExtensionBladeConfig {
   type: string;
   title: string | ((props: any) => string);
+  /** Shown in the blade header and on its strip once collapsed. */
+  icon?: LucideIcon;
   component: ComponentType<any>;
   singleton?: boolean;
   lazy?: boolean;
@@ -75,17 +80,26 @@ export interface ExtensionToolbarConfig {
   icon: LucideIcon;
   group: ToolbarGroup;
   priority: number;
+  /**
+   * Full ID of the command this action mirrors (e.g. "ext:sync:push" for a
+   * command registered through this API). Its registered shortcut is the
+   * hint displayed for the action; do not duplicate it in `shortcut`.
+   */
+  commandId?: string;
+  /** Shortcut hint for actions that have no matching command. */
   shortcut?: string;
   when?: () => boolean;
   execute: () => void | Promise<void>;
   isLoading?: () => boolean;
+  /** Current text of the button, shown beside its icon. */
+  status?: () => ToolbarActionStatus;
   /** Optional custom render function for toolbar widget (e.g., badge, toggle). */
   renderCustom?: (action: any, tabIndex: number) => ReactNode;
 }
 
 export interface ExtensionContextMenuConfig {
   id: string;
-  label: string;
+  label: string | ((context: ContextMenuContext) => string);
   icon?: LucideIcon;
   location: ContextMenuLocation;
   group?: string;
@@ -317,13 +331,13 @@ export class ExtensionAPI {
    */
   onDidNavigate(handler: (event: BladeNavigationEvent) => void): () => void {
     const actor = getNavigationActor();
-    let prevLastAction: LastAction = actor.getSnapshot().context.lastAction;
+    // Every navigation makes a new stack, even one of the same kind as before.
+    let previousStack = actor.getSnapshot().context.bladeStack;
 
     const subscription = actor.subscribe((snapshot) => {
       const { lastAction, bladeStack } = snapshot.context;
-      // Only fire when lastAction actually changes to a navigation action
-      if (lastAction === prevLastAction) return;
-      prevLastAction = lastAction;
+      if (bladeStack === previousStack) return;
+      previousStack = bladeStack;
 
       if (
         lastAction === "push" ||

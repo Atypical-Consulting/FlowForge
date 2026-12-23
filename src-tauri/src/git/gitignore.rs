@@ -139,15 +139,25 @@ fn categorize_template(name: &str) -> &'static str {
 
 // ── Commands ─────────────────────────────────────────────────────────────────
 
+/// GitHub's list lacks its "global" templates (macOS, Windows, JetBrains, VS
+/// Code...). The bundled copies are served when one of those is requested.
+fn add_bundled_names(names: &mut Vec<String>) {
+    for template in load_bundled_templates().templates {
+        if !names.contains(&template.name) {
+            names.push(template.name);
+        }
+    }
+    names.sort_by_key(|name| name.to_lowercase());
+}
+
 /// List all available .gitignore template names.
 ///
 /// Attempts to fetch from GitHub API with a 5s timeout, falling back to
 /// bundled templates on any error.
 #[tauri::command]
-#[specta::specta]
 pub async fn list_gitignore_templates() -> Result<GitignoreTemplateList, GitError> {
     // Try GitHub API first
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
     let result = client
         .get("https://api.github.com/gitignore/templates")
         .header("User-Agent", "FlowForge")
@@ -157,7 +167,8 @@ pub async fn list_gitignore_templates() -> Result<GitignoreTemplateList, GitErro
 
     match result {
         Ok(resp) if resp.status().is_success() => {
-            if let Ok(names) = resp.json::<Vec<String>>().await {
+            if let Ok(mut names) = resp.json::<Vec<String>>().await {
+                add_bundled_names(&mut names);
                 let templates = names
                     .into_iter()
                     .map(|name| {
@@ -198,10 +209,9 @@ pub async fn list_gitignore_templates() -> Result<GitignoreTemplateList, GitErro
 ///
 /// Tries GitHub API first, falls back to bundled templates.
 #[tauri::command]
-#[specta::specta]
 pub async fn get_gitignore_template(name: String) -> Result<GitignoreTemplate, GitError> {
     // Try GitHub API first
-    let client = reqwest::Client::new();
+    let client = crate::git::cli::http_client();
     let url = format!("https://api.github.com/gitignore/templates/{}", name);
     let result = client
         .get(&url)
@@ -244,7 +254,6 @@ pub async fn get_gitignore_template(name: String) -> Result<GitignoreTemplate, G
 ///
 /// Returns all detected project types with recommended .gitignore templates.
 #[tauri::command]
-#[specta::specta]
 pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitError> {
     let path_clone = path.clone();
 
@@ -267,11 +276,12 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
             ("pyproject.toml", "Python", vec!["Python"]),
             ("setup.py", "Python", vec!["Python"]),
             ("pubspec.yaml", "Flutter", vec!["Flutter"]),
-            ("composer.json", "PHP", vec!["PHP"]),
+            ("composer.json", "PHP", vec!["Composer"]),
         ];
 
         for (marker, project_type, templates) in markers {
-            if dir.join(marker).exists() {
+            let known = types.iter().any(|t: &DetectedProject| t.project_type == project_type);
+            if !known && dir.join(marker).exists() {
                 types.push(DetectedProject {
                     project_type: project_type.to_string(),
                     marker_file: marker.to_string(),
@@ -312,28 +322,35 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
             });
         }
 
-        // Check for C# projects (*.csproj, *.sln) and Swift projects (*.xcodeproj, Package.swift)
+        // Check for C# projects (*.csproj, *.sln, *.slnx) and Swift projects (*.xcodeproj, Package.swift)
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 let name_str = name.to_string_lossy();
 
-                if name_str.ends_with(".csproj") || name_str.ends_with(".sln") {
+                let known = |kind: &str| types.iter().any(|t| t.project_type == kind);
+
+                if [".csproj", ".sln", ".slnx"]
+                    .iter()
+                    .any(|end| name_str.ends_with(end))
+                    && !known("C# / .NET")
+                {
                     types.push(DetectedProject {
                         project_type: "C# / .NET".to_string(),
                         marker_file: name_str.to_string(),
                         recommended_templates: vec!["VisualStudio".to_string()],
                     });
-                    break;
                 }
 
-                if name_str.ends_with(".xcodeproj") || name_str == "Package.swift" {
+                let known = |kind: &str| types.iter().any(|t| t.project_type == kind);
+                if (name_str.ends_with(".xcodeproj") || name_str == "Package.swift")
+                    && !known("Swift / Xcode")
+                {
                     types.push(DetectedProject {
                         project_type: "Swift / Xcode".to_string(),
                         marker_file: name_str.to_string(),
                         recommended_templates: vec!["Swift".to_string()],
                     });
-                    break;
                 }
             }
         }
@@ -348,9 +365,28 @@ pub async fn detect_project_type(path: String) -> Result<ProjectDetection, GitEr
     })
 }
 
+/// Write a generated file without destroying one the project already has: rules
+/// are appended to an existing `.gitignore`, any other file is left as it is.
+fn write_init_file(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+
+    match std::fs::File::create_new(path) {
+        Ok(mut file) => file.write_all(content.as_bytes()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            if path.file_name().is_some_and(|name| name == ".gitignore") {
+                let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
+                write!(file, "\n{content}")?;
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Write initialization files (.gitignore, README.md, etc.) to a directory.
+///
+/// Existing files are never overwritten, see [`write_init_file`].
 #[tauri::command]
-#[specta::specta]
 pub async fn write_init_files(path: String, files: Vec<InitFile>) -> Result<(), GitError> {
     let path_clone = path.clone();
 
@@ -372,8 +408,7 @@ pub async fn write_init_files(path: String, files: Vec<InitFile>) -> Result<(), 
                 )));
             }
 
-            let file_path = dir.join(&file.filename);
-            std::fs::write(&file_path, &file.content).map_err(|e| {
+            write_init_file(&dir.join(&file.filename), &file.content).map_err(|e| {
                 GitError::OperationFailed(format!(
                     "Failed to write {}: {}",
                     file.filename, e
@@ -385,4 +420,84 @@ pub async fn write_init_files(path: String, files: Vec<InitFile>) -> Result<(), 
     })
     .await
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn init_files_do_not_overwrite_existing_ones() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        std::fs::write(path("README.md"), "mine").unwrap();
+        std::fs::write(path(".gitignore"), "secret.key").unwrap();
+        let file = |filename: &str| InitFile {
+            filename: filename.to_string(),
+            content: "generated\n".to_string(),
+        };
+
+        write_init_files(
+            dir.path().display().to_string(),
+            vec![file("README.md"), file(".gitignore"), file("NEW.md")],
+        )
+        .await
+        .unwrap();
+
+        let read = |name: &str| std::fs::read_to_string(path(name)).unwrap();
+        assert_eq!(read("README.md"), "mine");
+        assert_eq!(read(".gitignore"), "secret.key\ngenerated\n");
+        assert_eq!(read("NEW.md"), "generated\n");
+    }
+
+    #[tokio::test]
+    async fn recommended_templates_exist_offline() {
+        let dir = tempfile::TempDir::new().unwrap();
+        for marker in [
+            "package.json", "Cargo.toml", "go.mod", "pom.xml", "setup.py", "pubspec.yaml",
+            "composer.json", "build.gradle", "App.sln",
+        ] {
+            std::fs::write(dir.path().join(marker), "").unwrap();
+        }
+        std::fs::create_dir(dir.path().join(".idea")).unwrap();
+        std::fs::create_dir(dir.path().join(".vscode")).unwrap();
+
+        let detected = detect_project_type(dir.path().display().to_string()).await.unwrap();
+
+        let bundled = load_bundled_templates().templates;
+        for name in detected.detected_types.iter().flat_map(|d| &d.recommended_templates) {
+            assert!(bundled.iter().any(|t| &t.name == name), "no template {name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn each_project_type_is_detected_once() {
+        let dir = tempfile::TempDir::new().unwrap();
+        for marker in ["requirements.txt", "setup.py", "A.sln", "B.csproj", "Package.swift"] {
+            std::fs::write(dir.path().join(marker), "").unwrap();
+        }
+
+        let detected = detect_project_type(dir.path().display().to_string()).await.unwrap();
+
+        let mut types: Vec<_> = detected.detected_types.into_iter().map(|d| d.project_type).collect();
+        types.sort();
+        assert_eq!(types, ["C# / .NET", "Python", "Swift / Xcode"]);
+    }
+
+    #[tokio::test]
+    async fn the_new_solution_format_is_dotnet() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("App.slnx"), "").unwrap();
+        let detected = detect_project_type(dir.path().display().to_string()).await.unwrap();
+        assert_eq!(detected.detected_types[0].project_type, "C# / .NET");
+    }
+
+    #[test]
+    fn github_list_is_completed_with_bundled_templates() {
+        let mut names = vec!["Rust".to_string(), "Ada".to_string()];
+        add_bundled_names(&mut names);
+        assert_eq!(names[0], "Ada");
+        assert_eq!(names.iter().filter(|n| *n == "Rust").count(), 1);
+        assert!(names.iter().any(|n| n == "macOS"));
+    }
 }

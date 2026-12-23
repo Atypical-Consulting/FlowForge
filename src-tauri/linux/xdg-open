@@ -1,0 +1,11 @@
+#!/bin/sh
+# In the AppImage only, and first in its PATH: opens links with the programs of the
+# system, which do not start with the libraries of the AppImage.
+unset LD_LIBRARY_PATH PYTHONHOME PYTHONPATH PERLLIB QT_PLUGIN_PATH GTK_PATH GTK_EXE_PREFIX \
+  GTK_DATA_PREFIX GTK_IM_MODULE_FILE GDK_PIXBUF_MODULE_FILE GIO_MODULE_DIR GI_TYPELIB_PATH \
+  GSETTINGS_SCHEMA_DIR GST_PLUGIN_SYSTEM_PATH GST_PLUGIN_SYSTEM_PATH_1_0 GTK_THEME
+without_app_image() { printf %s "$1" | tr : '\n' | grep -v "^$APPDIR" | paste -sd: -; }
+PATH=$(without_app_image "$PATH")
+XDG_DATA_DIRS=$(without_app_image "$XDG_DATA_DIRS")
+export PATH XDG_DATA_DIRS
+exec xdg-open "$@"

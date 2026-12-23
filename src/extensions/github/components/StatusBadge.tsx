@@ -44,7 +44,7 @@ function resolvePrConfig(
       text: "text-ctp-mauve",
     };
   }
-  if (draft) {
+  if (draft && state === "open") {
     return {
       icon: GitPullRequestDraft,
       label: "Draft",

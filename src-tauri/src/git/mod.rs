@@ -1,6 +1,8 @@
+pub mod askpass;
 pub mod branch;
 pub mod browse;
 pub mod changelog;
+pub(crate) mod cli;
 pub mod clone;
 pub mod commands;
 pub mod conflict;
@@ -9,6 +11,7 @@ pub mod config;
 pub mod credentials;
 pub mod conventional;
 pub mod diff;
+pub(crate) mod download;
 pub mod error;
 pub mod gitignore;
 pub mod graph;
@@ -22,9 +25,12 @@ pub mod repository;
 pub mod staging;
 pub mod stash;
 pub mod tag;
+pub(crate) mod transport;
 pub mod undo;
 pub mod watcher;
 pub mod worktree;
 
 pub use repository::RepositoryState;
 pub use watcher::WatcherState;
+#[cfg(test)]
+mod random_tests;

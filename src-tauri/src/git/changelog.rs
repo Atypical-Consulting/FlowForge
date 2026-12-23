@@ -3,7 +3,7 @@
 //! This module provides functionality to generate formatted changelogs
 //! from git commit history following the conventional commits specification.
 
-use chrono::{DateTime, TimeZone, Utc};
+use crate::git::history::{commit_day, commit_text};
 use git2::{Oid, Repository, Sort};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -111,32 +111,29 @@ impl From<tera::Error> for ChangelogError {
     }
 }
 
-/// Default changelog template.
+/// Default changelog template. `-%}` drops the line break after a tag, which
+/// would otherwise be one more blank line for each commit.
 const DEFAULT_TEMPLATE: &str = r#"# Changelog
-
 {% for group in groups %}
 ## {{ group.emoji }} {{ group.title }}
 
-{% for commit in group.commits %}
+{% for commit in group.commits -%}
 - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.description }}{% if commit.breaking %} **BREAKING**{% endif %} ([{{ commit.hash }}])
-{% endfor %}
-
-{% endfor %}
+{% endfor -%}
+{% endfor -%}
 "#;
 
 /// Versioned changelog template with optional version header.
 const VERSIONED_TEMPLATE: &str = r#"# Changelog
 
 ## {% if version %}{{ version }}{% else %}Unreleased{% endif %}{% if date %} ({{ date }}){% endif %}
-
 {% for group in groups %}
 ### {{ group.emoji }} {{ group.title }}
 
-{% for commit in group.commits %}
+{% for commit in group.commits -%}
 - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.description }}{% if commit.breaking %} **BREAKING**{% endif %}
-{% endfor %}
-
-{% endfor %}
+{% endfor -%}
+{% endfor -%}
 "#;
 
 /// Order of commit types in the changelog (first = most important).
@@ -157,6 +154,7 @@ fn get_type_title(commit_type: &str) -> &'static str {
         "chore" => "Chores",
         "ci" => "Continuous Integration",
         "build" => "Build System",
+        "revert" => "Reverts",
         _ => "Other Changes",
     }
 }
@@ -179,12 +177,23 @@ fn get_type_emoji(commit_type: &str) -> &'static str {
     }
 }
 
+/// Group a commit belongs to. Types are case-insensitive, and all the types
+/// without a section of their own share "Other Changes".
+fn changelog_type(commit_type: &str) -> String {
+    let lower = commit_type.to_lowercase();
+    if lower == "revert" || TYPE_ORDER.contains(&lower.as_str()) {
+        lower
+    } else {
+        "other".to_string()
+    }
+}
+
 /// Get the sort order for a commit type (lower = higher priority).
 fn get_type_order(commit_type: &str) -> usize {
     TYPE_ORDER
         .iter()
         .position(|&t| t == commit_type)
-        .unwrap_or(TYPE_ORDER.len())
+        .unwrap_or(TYPE_ORDER.len() + usize::from(commit_type != "revert"))
 }
 
 /// Internal struct to hold parsed commit info with type.
@@ -212,12 +221,7 @@ fn resolve_ref(repo: &Repository, reference: &str) -> Result<Oid, ChangelogError
             return Ok(target);
         }
 
-    // Try as direct commit OID
-    if let Ok(oid) = Oid::from_str(reference) {
-        return Ok(oid);
-    }
-
-    // Try revparse
+    // Commit OID (full or short) or any other revision syntax
     if let Ok(obj) = repo.revparse_single(reference)
         && let Ok(commit) = obj.peel_to_commit() {
             return Ok(commit.id());
@@ -235,6 +239,10 @@ fn get_commits_in_range(
     from: Option<&str>,
     to: Option<&str>,
 ) -> Result<Vec<ParsedCommitInfo>, ChangelogError> {
+    let unborn = repo.head().is_err_and(|e| e.code() == git2::ErrorCode::UnbornBranch);
+    if unborn && to.is_none_or(|to| to == "HEAD") {
+        return Ok(Vec::new()); // no commits yet
+    }
     let mut revwalk = repo.revwalk()?;
 
     // Set the starting point
@@ -251,37 +259,29 @@ fn get_commits_in_range(
     // reachable from it, matching `git log from..to` semantics. Using
     // revwalk.hide() correctly excludes all ancestors of `from` regardless
     // of commit timestamps or merge topology, which a single-OID break could
-    // not do under Sort::TIME (and would never trigger if `from` is not an
-    // ancestor of `to`, causing a runaway up to MAX_COMMITS).
+    // not do under Sort::TIME.
     let from_oid = from.map(|f| resolve_ref(repo, f)).transpose()?;
     if let Some(from_id) = from_oid {
         revwalk.hide(from_id)?;
     }
 
     let mut commits = Vec::new();
-    let mut count = 0;
-    const MAX_COMMITS: usize = 500;
 
     for oid_result in revwalk {
         let oid = oid_result?;
 
-        // Safety limit
-        count += 1;
-        if count > MAX_COMMITS {
-            break;
-        }
-
         let commit = repo.find_commit(oid)?;
-        let message = commit.message().unwrap_or("");
+        let message = commit_text(&commit, commit.message_bytes());
+
+        // The parser rejects a message without a blank line after its subject,
+        // which git allows; the subject alone is what matters here.
+        let subject = commit_text(&commit, commit.summary_bytes().unwrap_or_default());
 
         // Try to parse as conventional commit
-        if let Ok(conv) = git_conventional::Commit::parse(message) {
+        if let Ok(conv) = git_conventional::Commit::parse(&message)
+            .or_else(|_| git_conventional::Commit::parse(&subject))
+        {
             let author = commit.author();
-            let time = author.when();
-            let datetime: DateTime<Utc> = Utc
-                .timestamp_opt(time.seconds(), 0)
-                .single()
-                .unwrap_or_else(Utc::now);
 
             let parsed = ParsedCommitInfo {
                 commit: ChangelogCommit {
@@ -289,10 +289,10 @@ fn get_commits_in_range(
                     scope: conv.scope().map(|s| s.to_string()),
                     description: conv.description().to_string(),
                     breaking: conv.breaking(),
-                    author: author.name().unwrap_or("Unknown").to_string(),
-                    date: datetime.format("%Y-%m-%d").to_string(),
+                    author: commit_text(&commit, author.name_bytes()),
+                    date: commit_day(author.when()),
                 },
-                commit_type: conv.type_().to_string(),
+                commit_type: changelog_type(conv.type_().as_str()),
             };
             commits.push(parsed);
         }
@@ -319,7 +319,7 @@ pub fn find_previous_tag(repo: &Repository, current: &str) -> Option<String> {
     let tag_names = repo.tag_names(None).ok()?;
     let mut tags_with_time: Vec<(String, i64)> = Vec::new();
 
-    for name in tag_names.iter().filter_map(|n| n.ok().flatten()) {
+    for name in tag_names.iter().filter_map(Result::ok) {
         let ref_name = format!("refs/tags/{}", name);
         if let Ok(reference) = repo.find_reference(&ref_name)
             && let Some(target) = reference.target()
@@ -419,7 +419,6 @@ use tauri::State;
 ///
 /// Generates markdown changelog grouped by commit type.
 #[tauri::command]
-#[specta::specta]
 pub async fn generate_changelog_cmd(
     state: State<'_, RepositoryState>,
     from_ref: Option<String>,
@@ -456,6 +455,15 @@ pub async fn generate_changelog_cmd(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_without_commits_has_an_empty_changelog() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        // What the form asks for.
+        let options = ChangelogOptions { to_ref: Some("HEAD".to_string()), ..Default::default() };
+        assert_eq!(generate_changelog(&repo, options).unwrap().commit_count, 0);
+    }
 
     #[test]
     fn test_type_order() {
@@ -675,5 +683,91 @@ mod tests {
         assert!(result.contains("Bug Fixes"));
         assert!(result.contains("\u{1F41B}")); // bug emoji
         assert!(result.contains("**BREAKING**"));
+    }
+
+    #[test]
+    fn only_titles_and_lists_are_set_apart_by_a_blank_line() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let mut parent = vec![];
+        for message in ["fix: one", "feat(ui)!: two", "feat: three"] {
+            parent = vec![commit_to(&repo, message, &parent, Some("HEAD"))];
+        }
+        let render = |version: Option<&str>| {
+            let options = ChangelogOptions {
+                version: version.map(str::to_string),
+                ..Default::default()
+            };
+            let changelog = generate_changelog(&repo, options).unwrap().markdown;
+            changelog.lines().map(|l| l.split(" ([").next().unwrap().to_string()).collect::<Vec<_>>().join("\n")
+        };
+
+        let mut features = ["- three", "- **ui:** two **BREAKING**"];
+        if !render(None).contains(&features.join("\n")) {
+            features.reverse(); // made in the same second
+        }
+        let features = features.join("\n");
+        assert_eq!(
+            render(None),
+            format!("# Changelog\n\n## \u{2728} Features\n\n{features}\n\n## \u{1F41B} Bug Fixes\n\n- one")
+        );
+        assert_eq!(
+            render(Some("1.0")),
+            format!(
+                "# Changelog\n\n## 1.0\n\n### \u{2728} Features\n\n{features}\n\n### \u{1F41B} Bug Fixes\n\n- one"
+            )
+        );
+    }
+
+    #[test]
+    fn short_commit_hash_is_accepted_as_a_range_end() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let c1 = commit_to(&repo, "feat: one", &[], Some("HEAD"));
+        commit_to(&repo, "fix: two", &[c1], Some("HEAD"));
+
+        let commits = get_commits_in_range(&repo, Some(&format!("{c1:.7}")), None).unwrap();
+
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].commit.description, "two");
+    }
+
+    #[test]
+    fn long_ranges_are_complete() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let mut parents = Vec::new();
+        for i in 0..510 {
+            parents = vec![commit_to(&repo, &format!("fix: {i}"), &parents, Some("HEAD"))];
+        }
+
+        assert_eq!(get_commits_in_range(&repo, None, None).unwrap().len(), 510);
+    }
+
+    #[test]
+    fn commit_without_blank_line_after_the_subject_is_included() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        commit_to(&repo, "feat: wrapped\nsubject", &[], Some("HEAD"));
+
+        let commits = get_commits_in_range(&repo, None, None).unwrap();
+
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].commit.description, "wrapped subject");
+    }
+
+    #[test]
+    fn unknown_and_capitalised_types_get_one_section_each() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        for msg in ["feat: a", "Feat: b", "deps: c", "wip: d", "revert: e"] {
+            let parent = repo.head().ok().and_then(|h| h.target());
+            commit_to(&repo, msg, parent.as_slice(), Some("HEAD"));
+        }
+
+        let groups = generate_changelog(&repo, ChangelogOptions::default()).unwrap().groups;
+
+        let titles: Vec<_> = groups.iter().map(|g| (g.title.as_str(), g.commits.len())).collect();
+        assert_eq!(titles, [("Features", 2), ("Reverts", 1), ("Other Changes", 2)]);
     }
 }

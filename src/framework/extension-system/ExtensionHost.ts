@@ -1,6 +1,7 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { savePreference } from "../stores/persistence/save";
+import { isString, listOf } from "../stores/persistence/shape";
 import { getStore } from "../stores/persistence/tauri";
 import { toast } from "../stores/toast";
 import { ExtensionAPI } from "./ExtensionAPI";
@@ -47,6 +48,13 @@ function getHostDeps(): ExtensionHostDeps {
 /** Current extension API version. Extensions must declare this value. */
 export const CURRENT_API_VERSION = "1";
 
+/**
+ * The content security policy only lets the app run its own scripts, so the
+ * code of an extension found in a repository is never loaded.
+ */
+const NOT_RUN =
+  "FlowForge only runs its built-in extensions: this one does nothing";
+
 // ---------------------------------------------------------------------------
 // Module-level Maps (NOT in the Zustand store -- hold JS references)
 // ---------------------------------------------------------------------------
@@ -80,30 +88,30 @@ interface ExtensionHostState {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Persist disabled extension IDs to tauri-plugin-store */
-async function persistDisabledExtensions(
-  extensions: Map<string, ExtensionInfo>,
-): Promise<void> {
-  try {
-    const store = await getStore();
-    const disabledIds = Array.from(extensions.values())
-      .filter(
-        (ext) => ext.status === "deactivated" || ext.status === "disabled",
-      )
-      .map((ext) => ext.id);
-    await store.set("disabledExtensions", disabledIds);
-    await store.save();
-  } catch (e) {
-    console.error("Failed to persist extension state:", e);
-  }
+/** Writes run one after the other: each one reads the list it updates. */
+let pendingWrite: Promise<void> = Promise.resolve();
+
+/** Remember whether the user disabled an extension. */
+function persistDisabled(id: string, disabled: boolean): Promise<void> {
+  pendingWrite = pendingWrite.then(async () => {
+    // Edit the saved list rather than rebuilding it from the loaded
+    // extensions: it also covers those of other repositories.
+    const ids = new Set(await loadDisabledExtensions());
+    if (disabled) ids.add(id);
+    else ids.delete(id);
+    await savePreference("disabledExtensions", Array.from(ids));
+  });
+  return pendingWrite;
 }
+
+/** Number of the last discovery: an older one answering late is ignored. */
+let latestDiscovery = 0;
 
 /** Load disabled extension IDs from tauri-plugin-store */
 async function loadDisabledExtensions(): Promise<string[]> {
   try {
     const store = await getStore();
-    const disabledIds = await store.get<string[]>("disabledExtensions");
-    return disabledIds ?? [];
+    return listOf(await store.get("disabledExtensions"), isString);
   } catch {
     return [];
   }
@@ -128,6 +136,18 @@ function updateExtension(
   }
 }
 
+/** Run an active extension's onDeactivate and remove all it registered. */
+async function unloadExtension(id: string): Promise<void> {
+  try {
+    await extensionModules.get(id)?.onDeactivate?.();
+  } catch (e) {
+    console.error(`Error during onDeactivate of extension "${id}":`, e);
+  }
+  extensionApis.get(id)?.cleanup();
+  extensionApis.delete(id);
+  extensionModules.delete(id);
+}
+
 // ---------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------
@@ -143,35 +163,37 @@ export const useExtensionHost = create<ExtensionHostState>()(
       // -------------------------------------------------------------------
 
       discoverExtensions: async (repoPath: string) => {
+        const discovery = ++latestDiscovery;
         set({ isDiscovering: true }, false, "extension-host/discover:start");
+        // Those of the previous repository go, whatever the answer
+        const builtIns = () =>
+          new Map([...get().extensions].filter(([, ext]) => ext.builtIn));
+        const fail = (reason: string) => {
+          toast.error(`Extension discovery failed: ${reason}`);
+          set(
+            { extensions: builtIns(), isDiscovering: false },
+            false,
+            "extension-host/discover:error",
+          );
+        };
 
         const extensionsDir = `${repoPath}/.flowforge/extensions`;
 
         try {
           const result = await getHostDeps().discoverExtensions(extensionsDir);
 
-          if (result.status === "error") {
-            console.error("Extension discovery failed:", result.error);
-            toast.error(`Extension discovery failed: ${result.error}`);
-            set(
-              { isDiscovering: false },
-              false,
-              "extension-host/discover:error",
-            );
-            return;
-          }
+          if (discovery !== latestDiscovery) return;
+          if (result.status === "error") return fail(result.error);
 
           const manifests: ExtensionManifest[] = result.data;
-          // Preserve built-in extensions when rebuilding the map
-          const next = new Map<string, ExtensionInfo>();
-          for (const [existingId, existingExt] of get().extensions) {
-            if (existingExt.builtIn) {
-              next.set(existingId, existingExt);
-            }
-          }
+          const next = builtIns();
 
           for (const manifest of manifests) {
-            if (manifest.apiVersion !== CURRENT_API_VERSION) {
+            if (next.get(manifest.id)?.builtIn) {
+              toast.warning(
+                `Extension "${manifest.name}" is ignored: "${manifest.id}" is the id of a built-in extension`,
+              );
+            } else if (manifest.apiVersion !== CURRENT_API_VERSION) {
               // Incompatible API version -- reject immediately
               next.set(manifest.id, {
                 id: manifest.id,
@@ -190,7 +212,8 @@ export const useExtensionHost = create<ExtensionHostState>()(
                 id: manifest.id,
                 name: manifest.name,
                 version: manifest.version,
-                status: "discovered",
+                status: "error",
+                error: NOT_RUN,
                 manifest,
                 trustLevel: (manifest as any).trustLevel ?? "sandboxed",
               });
@@ -203,8 +226,8 @@ export const useExtensionHost = create<ExtensionHostState>()(
             "extension-host/discover:done",
           );
         } catch (e) {
-          console.error("Extension discovery threw:", e);
-          set({ isDiscovering: false }, false, "extension-host/discover:error");
+          if (discovery !== latestDiscovery) return;
+          fail(e instanceof Error ? e.message : String(e));
         }
       },
 
@@ -222,84 +245,27 @@ export const useExtensionHost = create<ExtensionHostState>()(
         )
           return;
 
-        // Built-in extensions use their stored config instead of filesystem import
-        const builtInConfig = builtInConfigs.get(id);
-        if (ext.builtIn && builtInConfig) {
-          updateExtension(get, set, id, { status: "activating" });
-          const api = new ExtensionAPI(id);
-          try {
-            await builtInConfig.activate(api);
-            extensionApis.set(id, api);
-            extensionModules.set(id, {
-              onDeactivate: builtInConfig.deactivate,
-            });
-            updateExtension(get, set, id, {
-              status: "active",
-              error: undefined,
-            });
-            await persistDisabledExtensions(get().extensions);
-          } catch (e) {
-            api.cleanup();
-            const errorMessage = e instanceof Error ? e.message : String(e);
-            console.error(`Failed to activate built-in extension "${id}":`, e);
-            updateExtension(get, set, id, {
-              status: "error",
-              error: errorMessage,
-            });
-            toast.error(
-              `Extension "${ext.name}" failed to activate: ${errorMessage}`,
-            );
-          }
-          return;
-        }
-
+        const config = builtInConfigs.get(id);
+        if (!config) return;
         updateExtension(get, set, id, { status: "activating" });
-
         const api = new ExtensionAPI(id);
-
         try {
-          // Build entry point URL from basePath + main using Tauri asset protocol
-          const basePath = ext.manifest.basePath ?? "";
-          const mainFile = ext.manifest.main;
-          const filePath = `${basePath}/${mainFile}`;
-
-          // convertFileSrc converts an absolute filesystem path to a URL
-          // that the Tauri webview can load (asset:// protocol on desktop)
-          const entryUrl = convertFileSrc(filePath);
-
-          const module = await import(/* @vite-ignore */ entryUrl);
-
-          if (typeof module.onActivate !== "function") {
-            throw new Error(
-              `Extension "${ext.name}" does not export an onActivate function`,
-            );
-          }
-
-          await module.onActivate(api);
-
-          // Store references for deactivation
+          await config.activate(api);
           extensionApis.set(id, api);
-          extensionModules.set(id, module);
-
+          extensionModules.set(id, { onDeactivate: config.deactivate });
           updateExtension(get, set, id, {
             status: "active",
             error: undefined,
           });
-
-          // Persist re-enabled state
-          await persistDisabledExtensions(get().extensions);
+          await persistDisabled(id, false);
         } catch (e) {
-          // Clean up any partial registrations made before the error
           api.cleanup();
-
           const errorMessage = e instanceof Error ? e.message : String(e);
           console.error(`Failed to activate extension "${id}":`, e);
-
           updateExtension(get, set, id, {
             status: "error",
             error: errorMessage,
           });
-
           toast.error(
             `Extension "${ext.name}" failed to activate: ${errorMessage}`,
           );
@@ -311,33 +277,10 @@ export const useExtensionHost = create<ExtensionHostState>()(
       // -------------------------------------------------------------------
 
       deactivateExtension: async (id: string) => {
-        const ext = get().extensions.get(id);
-        if (!ext || ext.status !== "active") return;
-
-        // Call onDeactivate if the extension exports it
-        const module = extensionModules.get(id);
-        if (module && typeof module.onDeactivate === "function") {
-          try {
-            await module.onDeactivate();
-          } catch (e) {
-            console.error(`Error during onDeactivate of extension "${id}":`, e);
-          }
-        }
-
-        // Clean up all registrations
-        const api = extensionApis.get(id);
-        if (api) {
-          api.cleanup();
-        }
-
-        // Remove from module-level Maps
-        extensionApis.delete(id);
-        extensionModules.delete(id);
-
+        if (get().extensions.get(id)?.status !== "active") return;
+        await unloadExtension(id);
         updateExtension(get, set, id, { status: "disabled" });
-
-        // Persist disabled state
-        await persistDisabledExtensions(get().extensions);
+        await persistDisabled(id, true);
       },
 
       // -------------------------------------------------------------------
@@ -365,7 +308,9 @@ export const useExtensionHost = create<ExtensionHostState>()(
         const extensions = get().extensions;
         for (const [id, ext] of extensions) {
           if (ext.status === "active" && !ext.builtIn) {
-            await get().deactivateExtension(id);
+            // Closing the repository, not a choice of the user to remember
+            await unloadExtension(id);
+            updateExtension(get, set, id, { status: "discovered" });
           }
         }
       },
@@ -392,13 +337,13 @@ export const useExtensionHost = create<ExtensionHostState>()(
           permissions: null,
         } as ExtensionManifest;
 
-        // Register as discovered first
+        // Not "discovered": activateAll() would pick it up and activate it twice
         const next = new Map(get().extensions);
         next.set(id, {
           id,
           name,
           version,
-          status: "discovered",
+          status: "activating",
           manifest,
           builtIn: true,
           trustLevel: "built-in" as const,
@@ -408,6 +353,11 @@ export const useExtensionHost = create<ExtensionHostState>()(
           false,
           `extension-host/register-builtin:${id}`,
         );
+
+        if ((await loadDisabledExtensions()).includes(id)) {
+          updateExtension(get, set, id, { status: "disabled" });
+          return;
+        }
 
         // Now activate through the standard API facade
         const api = new ExtensionAPI(id);

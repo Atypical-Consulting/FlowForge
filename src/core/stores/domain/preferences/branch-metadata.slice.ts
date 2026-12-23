@@ -1,5 +1,12 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
+import {
+  isString,
+  listsOf,
+  recordOf,
+} from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
+import { toast } from "@/framework/stores/toast";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
 
@@ -26,6 +33,9 @@ export interface BranchMetadataSlice {
   initMetadata: () => Promise<void>;
 }
 
+const isRecentBranch = (v: unknown): v is RecentBranchEntry =>
+  isString((v as RecentBranchEntry | null)?.name);
+
 export const createBranchMetadataSlice: StateCreator<
   PreferencesStore,
   PreferencesMiddleware,
@@ -40,18 +50,18 @@ export const createBranchMetadataSlice: StateCreator<
     const { metaPinnedBranches } = get();
     const existing = metaPinnedBranches[repoPath] ?? [];
     if (existing.includes(branchName)) return;
+    if (existing.length >= MAX_PINNED) {
+      toast.warning(
+        `Only ${MAX_PINNED} branches can be pinned. Unpin one first.`,
+      );
+      return;
+    }
     const updated = {
       ...metaPinnedBranches,
-      [repoPath]: [...existing, branchName].slice(0, MAX_PINNED),
+      [repoPath]: [...existing, branchName],
     };
-    try {
-      const store = await getStore();
-      await store.set("branch-pinned", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist pinned branches:", e);
-    }
     set({ metaPinnedBranches: updated }, false, "preferences:meta/pinBranch");
+    await savePreference("branch-pinned", updated);
   },
 
   unpinBranch: async (repoPath: string, branchName: string) => {
@@ -61,14 +71,8 @@ export const createBranchMetadataSlice: StateCreator<
       ...metaPinnedBranches,
       [repoPath]: existing.filter((b) => b !== branchName),
     };
-    try {
-      const store = await getStore();
-      await store.set("branch-pinned", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist pinned branches:", e);
-    }
     set({ metaPinnedBranches: updated }, false, "preferences:meta/unpinBranch");
+    await savePreference("branch-pinned", updated);
   },
 
   isBranchPinned: (repoPath: string, branchName: string) => {
@@ -88,14 +92,8 @@ export const createBranchMetadataSlice: StateCreator<
       ...metaRecentBranches,
       [repoPath]: [entry, ...filtered].slice(0, MAX_RECENT),
     };
-    try {
-      const store = await getStore();
-      await store.set("branch-recent", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist recent branches:", e);
-    }
     set({ metaRecentBranches: updated }, false, "preferences:meta/recordVisit");
+    await savePreference("branch-recent", updated);
   },
 
   getMetaRecentBranches: (repoPath: string) => {
@@ -105,18 +103,12 @@ export const createBranchMetadataSlice: StateCreator<
   setMetaScopePreference: async (repoPath: string, scopeId: string) => {
     const { metaScopePreference } = get();
     const updated = { ...metaScopePreference, [repoPath]: scopeId };
-    try {
-      const store = await getStore();
-      await store.set("branch-scope", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist scope preference:", e);
-    }
     set(
       { metaScopePreference: updated },
       false,
       "preferences:meta/setScopePreference",
     );
+    await savePreference("branch-scope", updated);
   },
 
   getMetaScopePreference: (repoPath: string) => {
@@ -126,14 +118,18 @@ export const createBranchMetadataSlice: StateCreator<
   initMetadata: async () => {
     try {
       const store = await getStore();
-      const metaPinnedBranches =
-        (await store.get<Record<string, string[]>>("branch-pinned")) ?? {};
-      const metaRecentBranches =
-        (await store.get<Record<string, RecentBranchEntry[]>>(
-          "branch-recent",
-        )) ?? {};
-      const metaScopePreference =
-        (await store.get<Record<string, string>>("branch-scope")) ?? {};
+      const metaPinnedBranches = listsOf(
+        await store.get("branch-pinned"),
+        isString,
+      );
+      const metaRecentBranches = listsOf(
+        await store.get("branch-recent"),
+        isRecentBranch,
+      );
+      const metaScopePreference = recordOf(
+        await store.get("branch-scope"),
+        isString,
+      );
       set(
         { metaPinnedBranches, metaRecentBranches, metaScopePreference },
         false,

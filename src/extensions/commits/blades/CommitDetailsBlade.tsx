@@ -1,10 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, Clock, Copy, GitCommit, Loader2, User } from "lucide-react";
 import { useState } from "react";
+import { fullDate } from "@/core/lib/commitDate";
+import { copyText } from "@/core/lib/copyText";
+import { useBlade } from "@/framework/layout/bladeContext";
 import { toast } from "@/framework/stores/toast";
 import { commands } from "../../../bindings";
 import { FileTreeBlade } from "../../../core/blades/_shared/FileTreeBlade";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
+import { getErrorMessage } from "../../../core/lib/errors";
+
+/** Path of the file shown in the blade opened from this one. */
+function useOpenFile(): string | undefined {
+  const props = useBlade()?.child?.props as
+    | { filePath?: string; source?: { filePath?: string } }
+    | undefined;
+  return props?.source?.filePath ?? props?.filePath;
+}
 
 interface CommitDetailsBladeProps {
   oid: string;
@@ -12,7 +24,7 @@ interface CommitDetailsBladeProps {
 
 export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
   const { openDiff } = useBladeNavigation();
-  const [selectedFile, setSelectedFile] = useState<string | undefined>();
+  const openFile = useOpenFile();
   const [copied, setCopied] = useState(false);
 
   const {
@@ -33,9 +45,13 @@ export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
   }
 
   if (error || !result || result.status === "error") {
+    const reason =
+      result?.status === "error"
+        ? getErrorMessage(result.error)
+        : error?.message;
     return (
       <div className="flex items-center justify-center h-full text-ctp-red text-sm">
-        Failed to load commit details
+        Failed to load commit details{reason && `: ${reason}`}
       </div>
     );
   }
@@ -45,24 +61,24 @@ export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
   const body = bodyLines.join("\n").trim();
 
   const handleCopySha = async () => {
-    await navigator.clipboard.writeText(details.oid);
+    if (!(await copyText(details.oid))) return;
     setCopied(true);
     toast.success("SHA copied to clipboard");
     setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleSelectFile = (filePath: string) => {
-    setSelectedFile(filePath);
-    openDiff(oid, filePath);
   };
 
   return (
     <div className="h-full overflow-y-auto p-4 space-y-4">
       {/* Commit message */}
       <div>
-        <h3 className="text-base font-medium text-ctp-text">{subject}</h3>
+        <h3 dir="auto" className="text-base font-medium text-ctp-text">
+          {subject}
+        </h3>
         {body && (
-          <p className="text-sm text-ctp-subtext0 mt-2 whitespace-pre-wrap">
+          <p
+            dir="auto"
+            className="text-sm text-ctp-subtext0 mt-2 whitespace-pre-wrap"
+          >
             {body}
           </p>
         )}
@@ -79,21 +95,21 @@ export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
 
         <div className="flex items-center gap-2 text-sm text-ctp-subtext1">
           <Clock className="w-4 h-4 shrink-0" />
-          <span>{new Date(details.authorTimestampMs).toLocaleString()}</span>
+          <span>{fullDate(details.authorTimestampMs)}</span>
         </div>
 
         <div className="flex items-center gap-2">
           <GitCommit className="w-4 h-4 shrink-0 text-ctp-overlay1" />
           <button
             onClick={handleCopySha}
-            className="font-mono text-xs text-ctp-overlay1 hover:text-ctp-text transition-colors flex items-center gap-1"
+            className="font-mono text-xs text-ctp-overlay1 hover:text-ctp-text transition-colors flex min-w-0 items-center gap-1"
             title="Copy full SHA"
           >
-            {details.oid}
+            <span className="truncate">{details.oid}</span>
             {copied ? (
-              <Check className="w-3 h-3 text-ctp-green" />
+              <Check className="w-3 h-3 shrink-0 text-ctp-green" />
             ) : (
-              <Copy className="w-3 h-3" />
+              <Copy className="w-3 h-3 shrink-0" />
             )}
           </button>
         </div>
@@ -124,8 +140,8 @@ export function CommitDetailsBlade({ oid }: CommitDetailsBladeProps) {
       {details.filesChanged.length > 0 && (
         <FileTreeBlade
           files={details.filesChanged}
-          onSelectFile={handleSelectFile}
-          selectedFile={selectedFile}
+          onSelectFile={(filePath) => openDiff(oid, filePath)}
+          selectedFile={openFile}
         />
       )}
     </div>

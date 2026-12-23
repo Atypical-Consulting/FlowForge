@@ -17,3 +17,6 @@ pub use pulls::{github_create_pull_request, github_get_pull_request, github_list
 pub use rate_limit::github_check_rate_limit;
 pub use remote::github_detect_remotes;
 pub use token::{github_get_auth_status, github_sign_out};
+
+#[cfg(test)]
+mod http_tests;

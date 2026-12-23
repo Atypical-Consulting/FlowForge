@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
 import { Users } from "lucide-react";
+import { motion } from "motion/react";
 import { useInsightsStore } from "../insightsStore";
 import type { ContributorStats } from "../types";
 import { GravatarAvatar } from "./GravatarAvatar";
@@ -51,7 +51,10 @@ export function ContributorBreakdown({ contributors, totalCommits }: Props) {
               />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between">
-                  <span className="truncate text-xs font-medium text-ctp-text">
+                  <span
+                    dir="auto"
+                    className="truncate text-xs font-medium text-ctp-text"
+                  >
                     {contributor.name}
                   </span>
                   <span className="ml-2 shrink-0 text-[10px] text-ctp-subtext0">

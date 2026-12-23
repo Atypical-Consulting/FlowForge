@@ -16,6 +16,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "insights-dashboard",
+    icon: BarChart3,
     title: "Insights",
     component: InsightsDashboardBlade,
     singleton: true,
@@ -43,22 +44,12 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     enabled: () => !!useGitOpsStore.getState().repoStatus,
   });
 
-  // 3. Contribute toolbar button
-  api.contributeToolbar({
-    id: "insights",
-    label: "Insights",
-    icon: BarChart3,
-    group: "views",
-    priority: 40,
-    when: () => !!useGitOpsStore.getState().repoStatus,
-    execute: () => openBlade("ext:git-insights:insights-dashboard", {}),
-  });
-
   // 4. Auto-refresh on repository changes
   const unlisten = await listen<{ paths: string[] }>(
     "repository-changed",
     () => {
-      if (useInsightsStore.getState().insights) {
+      const { insights, error } = useInsightsStore.getState();
+      if (insights || error) {
         useInsightsStore.getState().loadInsights();
         useInsightsStore.getState().loadBranchHealth();
       }

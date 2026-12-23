@@ -1,4 +1,14 @@
-import { AlertTriangle, Check, GitMerge, X } from "lucide-react";
+import { AlertTriangle, Check, GitMerge, Wrench } from "lucide-react";
+import { Button } from "@/core/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/core/components/ui/dialog";
+import { openBlade } from "@/framework/layout/bladeOpener";
 import type { MergeResult } from "../../../bindings";
 import { useMergeWorkflow } from "../../../core/hooks/useMergeWorkflow";
 
@@ -15,75 +25,110 @@ export function MergeDialog({
   onConfirm,
   onClose,
 }: MergeDialogProps) {
-  const { isMerging: isLoading, isAborting, abort } = useMergeWorkflow();
+  const {
+    isMerging: isLoading,
+    isAborting,
+    isConflicted,
+    state,
+    error,
+    sourceBranch: activeSourceBranch,
+    abort,
+  } = useMergeWorkflow();
 
   const handleAbort = () => {
     abort();
     onClose();
   };
 
+  const handleOpenResolver = () => {
+    openBlade("conflict-resolution", {});
+    onClose();
+  };
+
   // Show confirmation before merge
   if (!result) {
+    // The last merge of *this* branch failed: show why instead of leaving the
+    // dialog silently open.
+    const failedMessage =
+      state === "error" && activeSourceBranch === sourceBranch ? error : null;
+    // The singleton machine still tracks conflicts from a previous merge of a
+    // different branch. The Merge button stays enabled: the machine checks the
+    // repository first and refuses (with a toast) only if that merge is really
+    // still in progress.
+    const pendingConflictBranch =
+      isConflicted && activeSourceBranch && activeSourceBranch !== sourceBranch
+        ? activeSourceBranch
+        : null;
+
     return (
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-        <div className="bg-ctp-mantle border border-ctp-surface1 rounded-lg p-6 w-96">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold flex items-center gap-2">
+      <Dialog open={true} onOpenChange={onClose}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
               <GitMerge className="w-5 h-5" />
               Merge Branch
-            </h3>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 hover:bg-ctp-surface0 rounded"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+            </DialogTitle>
+          </DialogHeader>
 
-          <p className="text-ctp-subtext1 mb-4">
+          <DialogDescription className="text-ctp-subtext1 mb-4">
             Merge <strong>{sourceBranch}</strong> into current branch?
-          </p>
+          </DialogDescription>
 
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-sm text-ctp-overlay1 hover:text-ctp-text"
+          {failedMessage && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 mb-4 p-3 rounded bg-ctp-red/20 border border-ctp-red/30 text-ctp-red text-sm"
             >
+              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+              <span>Merge failed: {failedMessage}</span>
+            </div>
+          )}
+
+          {pendingConflictBranch && (
+            <div
+              role="status"
+              className="flex items-start gap-2 mb-4 p-3 rounded bg-ctp-yellow/20 border border-ctp-yellow/30 text-ctp-yellow text-sm"
+            >
+              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+              <span>
+                A previous merge of <strong>{pendingConflictBranch}</strong>{" "}
+                reported conflicts. If it is still in progress, resolve or abort
+                it first.
+              </span>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               onClick={onConfirm}
-              disabled={isLoading}
-              className="px-4 py-2 text-sm bg-ctp-blue hover:bg-ctp-blue/80 rounded disabled:opacity-50"
+              disabled={isLoading || isAborting}
+              data-autofocus
             >
-              {isLoading ? "Merging..." : "Merge"}
-            </button>
-          </div>
-        </div>
-      </div>
+              {isLoading ? "Merging..." : failedMessage ? "Retry" : "Merge"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     );
   }
 
   // Show result after merge
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-ctp-mantle border border-ctp-surface1 rounded-lg p-6 w-96">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold">Merge Result</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 hover:bg-ctp-surface0 rounded"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <Dialog open={true} onOpenChange={onClose}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Merge Result</DialogTitle>
+        </DialogHeader>
 
         {result.success && !result.hasConflicts && (
-          <div className="flex items-center gap-2 text-ctp-green mb-4">
+          <div
+            role="status"
+            className="flex items-center gap-2 text-ctp-green mb-4"
+          >
             <Check className="w-5 h-5" />
             <span>
               {result.fastForwarded ? "Fast-forwarded" : "Merged"} successfully
@@ -94,7 +139,10 @@ export function MergeDialog({
 
         {result.hasConflicts && (
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-ctp-yellow">
+            <div
+              role="alert"
+              className="flex items-center gap-2 text-ctp-yellow"
+            >
               <AlertTriangle className="w-5 h-5" />
               <span>Merge conflicts detected</span>
             </div>
@@ -109,29 +157,41 @@ export function MergeDialog({
               </ul>
             </div>
             <p className="text-sm text-ctp-overlay0">
-              Resolve conflicts manually, then stage and commit.
+              Resolve the conflicts in the conflict resolver (or manually, then
+              stage), then commit.
             </p>
-            <button
-              type="button"
-              onClick={handleAbort}
-              disabled={isAborting}
-              className="px-4 py-2 text-sm bg-ctp-red hover:bg-ctp-red/80 rounded disabled:opacity-50"
-            >
-              {isAborting ? "Aborting..." : "Abort Merge"}
-            </button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                onClick={handleOpenResolver}
+                disabled={isAborting}
+              >
+                <Wrench className="w-4 h-4" />
+                Open Conflict Resolver
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={handleAbort}
+                disabled={isAborting}
+              >
+                {isAborting ? "Aborting..." : "Abort Merge"}
+              </Button>
+            </div>
           </div>
         )}
 
-        <div className="flex justify-end mt-4">
-          <button
+        <DialogFooter className="mt-4">
+          <Button
             type="button"
+            variant="secondary"
             onClick={onClose}
-            className="px-4 py-2 text-sm bg-ctp-surface1 hover:bg-ctp-surface2 rounded"
+            data-autofocus
           >
             Close
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

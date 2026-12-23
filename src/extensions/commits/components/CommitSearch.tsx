@@ -41,7 +41,7 @@ export function CommitSearch({
           "w-full pl-7 pr-7 py-1.5 text-sm",
           "bg-ctp-surface0 border border-ctp-surface1 rounded",
           "text-ctp-text placeholder:text-ctp-overlay0",
-          "focus:outline-none focus:border-ctp-blue focus:ring-1 focus:ring-ctp-blue/50",
+          "focus:outline-none focus:border-ctp-blue focus:ring-1 focus:ring-ctp-blue",
         )}
       />
       {localValue && (
@@ -51,6 +51,7 @@ export function CommitSearch({
             setLocalValue("");
             onChange("");
           }}
+          aria-label="Clear search"
           className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 hover:bg-ctp-surface1 rounded"
         >
           <X className="w-3 h-3 text-ctp-overlay0" />

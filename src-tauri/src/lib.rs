@@ -2,6 +2,10 @@ mod extensions;
 mod git;
 mod github;
 mod gitflow;
+mod window;
+
+#[cfg(feature = "e2e")]
+pub mod e2e;
 
 use std::sync::Mutex;
 
@@ -9,12 +13,12 @@ use git::{
     RepositoryState, WatcherState,
     branch::{
         batch_delete_branches, checkout_branch, checkout_remote_branch, create_branch,
-        delete_branch, get_branch_ahead_behind, get_recent_checkouts, list_all_branches,
+        delete_branch, get_branches_ahead_behind, get_recent_checkouts, list_all_branches,
         list_branches,
     },
     browse::{list_repo_files, read_repo_file},
     changelog::generate_changelog_cmd,
-    clone::clone_repository,
+    clone::{cancel_clone, clone_repository},
     commands::{
         close_repository, get_repo_health_quick, get_repository_status, is_git_repository,
         open_in_terminal, open_repository,
@@ -32,11 +36,12 @@ use git::{
     insights::{get_repo_insights, get_branch_health},
     nuget::fetch_nuget_info,
     init::git_init,
-    graph::get_commit_graph,
-    history::{get_commit_details, get_commit_history, search_commits},
+    graph::{get_commit_graph, search_commits},
+    history::get_commit_details,
     merge::{abort_merge, get_merge_status, merge_branch},
-    conflict::{get_conflict_content, list_conflict_files, resolve_conflict_file},
-    remote::{fetch_from_remote, get_remotes, pull_from_remote, push_to_remote},
+    conflict::{get_conflict_content, list_conflict_files, resolve_conflict_file, resolve_conflict_with_side},
+    askpass::answer_question,
+    remote::{cancel_sync, fetch_from_remote, get_remotes, pull_from_remote, push_to_remote},
     staging::{
         get_staging_status, stage_all, stage_file, stage_files, stage_hunks, stage_lines,
         unstage_all, unstage_file, unstage_files, unstage_hunks, unstage_lines,
@@ -61,14 +66,20 @@ use gitflow::{
     start_feature, start_hotfix, start_release,
 };
 use specta_typescript::Typescript;
-use tauri::Manager;
-use tauri_specta::{Builder, collect_commands};
+use tauri_plugin_window_state::StateFlags;
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
+use window::{get_default_window_decorations, set_window_decorations};
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let builder = Builder::<tauri::Wry>::new().commands(collect_commands![
+fn command_builder<R: tauri::Runtime>() -> Builder<R> {
+    git::error::refuse_untested_formats();
+    Builder::<R>::new()
+        // The whole frontend consumes `{ status: "ok" | "error" }` results and
+        // a single shape per type (no `_Serialize`/`_Deserialize` split).
+        .error_handling(ErrorHandlingMode::Result)
+        .disable_serde_phases()
+        .commands(collect_commands![
         // Repository commands
-        open_repository,
+        open_repository::<R>,
         get_repository_status,
         is_git_repository,
         close_repository,
@@ -95,7 +106,6 @@ pub fn run() {
         create_commit,
         get_last_commit_message,
         // History commands
-        get_commit_history,
         get_commit_details,
         search_commits,
         // Graph commands
@@ -105,6 +115,8 @@ pub fn run() {
         fetch_from_remote,
         push_to_remote,
         pull_from_remote,
+        cancel_sync,
+        answer_question,
         // Branch commands
         list_branches,
         create_branch,
@@ -114,7 +126,7 @@ pub fn run() {
         checkout_remote_branch,
         batch_delete_branches,
         get_recent_checkouts,
-        get_branch_ahead_behind,
+        get_branches_ahead_behind,
         // Stash commands
         list_stashes,
         stash_save,
@@ -133,6 +145,7 @@ pub fn run() {
         list_conflict_files,
         get_conflict_content,
         resolve_conflict_file,
+        resolve_conflict_with_side,
         // Gitflow commands
         init_gitflow,
         start_feature,
@@ -158,6 +171,7 @@ pub fn run() {
         undo_last_operation,
         // Clone commands
         clone_repository,
+        cancel_clone,
         // Init commands
         git_init,
         // Gitignore commands
@@ -201,41 +215,82 @@ pub fn run() {
         // Welcome screen commands
         get_repo_health_quick,
         open_in_terminal,
-    ]);
+        // Window commands
+        set_window_decorations::<R>,
+        get_default_window_decorations,
+    ])
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    if let Some(code) = git::askpass::answer_as_helper() {
+        std::process::exit(code);
+    }
+    let builder = command_builder::<tauri::Wry>();
 
     #[cfg(debug_assertions)]
     {
+        // specta-typescript refuses 64-bit integers (BigInt precision) and
+        // emits `f64` as `number | null`; exported structs opt individual
+        // fields back to plain `number` with `#[specta(type = Number)]`.
         builder
             .export(Typescript::default(), "../src/bindings.ts")
             .expect("Failed to export TypeScript bindings");
-
-        // Fix tauri-specta bug: generated `export type TAURI_CHANNEL<TSend> = null`
-        // conflicts with the `Channel as TAURI_CHANNEL` import it also generates.
-        let bindings_path = std::path::Path::new("../src/bindings.ts");
-        if let Ok(content) = std::fs::read_to_string(bindings_path) {
-            let fixed = content.replace("export type TAURI_CHANNEL<TSend> = null\n", "");
-            std::fs::write(bindings_path, fixed).ok();
-        }
     }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        // Decorations are decided at startup (tiling compositor detection) and by
+        // the `window.decorations` preference; the plugin must not persist and
+        // replay a stale value on top of that decision.
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(StateFlags::all() - StateFlags::DECORATIONS)
+                .build(),
+        )
         .manage(RepositoryState::new())
         .manage(Mutex::new(WatcherState::new()))
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
-            builder.mount_events(app);
+            builder.mount_events(app)?;
+            git::download::ask_in(app.handle().clone());
 
             // Show window after setup to prevent flash
-            if let Some(window) = app.get_webview_window("main") {
-                window.show().ok();
-            }
+            let window = window::open_main(app)?;
+            window::apply_startup_decorations(&window);
+            window.show().ok();
 
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `src/bindings.ts` is generated at app startup, so nothing else notices
+    /// when a command or type changes without the file being regenerated.
+    #[test]
+    fn committed_bindings_are_up_to_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("bindings.ts");
+        command_builder::<tauri::Wry>()
+            .export(Typescript::default(), &out)
+            .unwrap();
+        let committed = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts");
+        let generated = std::fs::read_to_string(&out).unwrap();
+
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(committed, generated).unwrap();
+            return;
+        }
+        assert!(
+            generated == std::fs::read_to_string(committed).unwrap(),
+            "src/bindings.ts is stale; run `UPDATE_BINDINGS=1 cargo test committed_bindings`"
+        );
+    }
 }

@@ -26,47 +26,81 @@
  * and .latte class for light mode, bypassing the system preference.
  */
 
-/* React Flow Controls - Theme-aware */
-.react-flow__controls {
-  background: var(--catppuccin-color-mantle);
-  border: 1px solid var(--catppuccin-color-surface0);
-  border-radius: 6px;
-  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+/*
+ * Secondary text uses overlay0/overlay1, which Catppuccin draws for lines and
+ * not for reading: 2.3:1 on the Latte background, 3.4:1 on Mocha. Latte's hues
+ * are for fills too, down to 2:1 as text. Keep the hue, and darken (lighten) to
+ * at least 4.5:1: the greys on surface0, the hues on crust and on a tint of
+ * themselves (bg-ctp-red/20). Checked by src/index.css.test.ts.
+ */
+.latte {
+  --catppuccin-color-text: #4a4d67;
+  --catppuccin-color-subtext1: #55586e;
+  --catppuccin-color-subtext0: #55586e;
+  --catppuccin-color-overlay1: #55586c;
+  --catppuccin-color-overlay0: #55586c;
+  --catppuccin-color-green: #29671c;
+  --catppuccin-color-yellow: #7e5010;
+  --catppuccin-color-peach: #9b3901;
+  --catppuccin-color-red: #ac0c2f;
+  --catppuccin-color-blue: #094cd2;
+  --catppuccin-color-mauve: #6e12e5;
+  --catppuccin-color-teal: #106469;
+  --catppuccin-color-sapphire: #146371;
+
+  /* Edge of a field, body of a switch that is off: 3:1 on surface0 and base */
+  --control-edge: #6e7187;
+
+  /* Lanes of the commit graph (src/extensions/topology/lib/graphLayout.ts):
+     main, develop, then the others in turn. Catppuccin's hues, moved apart and
+     to at least 4.3:1 on the background. */
+  --graph-lane-0: #1e66f5;
+  --graph-lane-1: #2f7d1f;
+  --graph-lane-2: #c44700;
+  --graph-lane-3: #8839ef;
+  --graph-lane-4: #8f6400;
+  --graph-lane-5: #0f7a80;
+  --graph-lane-6: #d20f39;
+  --graph-lane-7: #c02a96;
+}
+.mocha {
+  --catppuccin-color-overlay0: #959bb5;
+  --catppuccin-color-overlay1: #959bb5;
+
+  --control-edge: #787d95;
+
+  --graph-lane-0: #89b4fa;
+  --graph-lane-1: #a6e3a1;
+  --graph-lane-2: #fab387;
+  --graph-lane-3: #cba6f7;
+  --graph-lane-4: #f5d77a;
+  --graph-lane-5: #5fd3c4;
+  --graph-lane-6: #f3708f;
+  --graph-lane-7: #f49fdc;
 }
 
-.react-flow__controls-button {
-  background: var(--catppuccin-color-mantle);
-  border-bottom: 1px solid var(--catppuccin-color-surface0);
-  fill: var(--catppuccin-color-subtext0);
-  width: 28px;
-  height: 28px;
-}
-
-.react-flow__controls-button:hover {
-  background: var(--catppuccin-color-surface0);
-  fill: var(--catppuccin-color-text);
-}
-
-.react-flow__controls-button:last-child {
-  border-bottom: none;
-}
-
-/* React Flow Attribution - Theme-aware */
-.react-flow__attribution {
-  background: var(--catppuccin-color-mantle);
-  border: 1px solid var(--catppuccin-color-surface0);
-  border-radius: 4px;
-  padding: 2px 6px;
-  font-size: 10px;
-}
-
-.react-flow__attribution a {
-  color: var(--catppuccin-color-overlay0);
-  text-decoration: none;
-}
-
-.react-flow__attribution a:hover {
-  color: var(--catppuccin-color-subtext0);
+/*
+ * highlight.js (@catppuccin/highlightjs variables build) reads --ctp-* variables.
+ * Alias them to the flavour-switched Catppuccin variables so code blocks follow
+ * the active theme (Latte in light mode, Mocha in dark mode).
+ */
+:root {
+  --ctp-base: var(--catppuccin-color-base);
+  --ctp-text: var(--catppuccin-color-text);
+  --ctp-subtext0: var(--catppuccin-color-subtext0);
+  --ctp-subtext1: var(--catppuccin-color-subtext1);
+  --ctp-overlay2: var(--catppuccin-color-overlay2);
+  --ctp-red: var(--catppuccin-color-red);
+  --ctp-peach: var(--catppuccin-color-peach);
+  --ctp-yellow: var(--catppuccin-color-yellow);
+  --ctp-green: var(--catppuccin-color-green);
+  --ctp-teal: var(--catppuccin-color-teal);
+  --ctp-sky: var(--catppuccin-color-sky);
+  --ctp-sapphire: var(--catppuccin-color-sapphire);
+  --ctp-blue: var(--catppuccin-color-blue);
+  --ctp-mauve: var(--catppuccin-color-mauve);
+  --ctp-pink: var(--catppuccin-color-pink);
+  --ctp-flamingo: var(--catppuccin-color-flamingo);
 }
 
 @keyframes dirty-pulse {
@@ -98,6 +132,19 @@
   100% {
     background-color: transparent;
   }
+}
+
+/* Chromium draws its focus ring in the blue of these buttons: keep it apart. */
+.bg-ctp-blue:focus-visible {
+  outline-offset: 2px;
+}
+
+/*
+ * Fields share the colour of their edge with cards and dividers, which may be
+ * faint. The edge of a field shows where to type.
+ */
+:is(input, select, textarea).border-ctp-surface1:not(:focus) {
+  border-color: var(--control-edge);
 }
 
 /* Hunk staging gutter controls */

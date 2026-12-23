@@ -18,6 +18,19 @@ pub struct InitResult {
     pub initial_branch: String,
 }
 
+/// Branch to start on: "main" unless a name was given. libgit2 would write any
+/// text into HEAD, leaving a repository that git refuses to open.
+fn initial_branch(requested: Option<String>) -> Result<String, GitError> {
+    let name = requested.unwrap_or_default().trim().to_string();
+    if name.is_empty() {
+        Ok("main".to_string())
+    } else if git2::Branch::name_is_valid(&name)? {
+        Ok(name)
+    } else {
+        Err(GitError::InvalidBranchName(name))
+    }
+}
+
 /// Initialize a new Git repository at the specified path.
 ///
 /// Validates the path exists and is a directory that is not already a git repository,
@@ -27,7 +40,6 @@ pub struct InitResult {
 /// * `path` - Directory where the repository will be initialized
 /// * `default_branch` - Optional initial branch name (defaults to "main")
 #[tauri::command]
-#[specta::specta]
 pub async fn git_init(
     path: String,
     default_branch: Option<String>,
@@ -55,12 +67,12 @@ pub async fn git_init(
         )));
     }
 
-    let branch = default_branch.unwrap_or_else(|| "main".to_string());
+    let branch = initial_branch(default_branch)?;
     let branch_clone = branch.clone();
 
     let repo_path = tokio::task::spawn_blocking(move || {
         let mut opts = git2::RepositoryInitOptions::new();
-        opts.initial_head(&branch_clone);
+        opts.initial_head(&branch_clone)?;
 
         git2::Repository::init_opts(&path_buf, &opts)
             .map_err(|e| GitError::OperationFailed(format!("Failed to initialize repository: {}", e)))?;
@@ -74,4 +86,18 @@ pub async fn git_init(
         repo_path,
         initial_branch: branch,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_branch_is_validated() {
+        let branch = |name: &str| initial_branch(Some(name.to_string()));
+        assert_eq!(initial_branch(None).unwrap(), "main");
+        assert_eq!(branch(" ").unwrap(), "main");
+        assert_eq!(branch("feat/x").unwrap(), "feat/x");
+        assert!(matches!(branch("my branch"), Err(GitError::InvalidBranchName(_))));
+    }
 }

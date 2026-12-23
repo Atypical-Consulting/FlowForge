@@ -1,7 +1,7 @@
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Search } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef } from "react";
-import type { CommandCategory } from "../commandRegistry";
+import { useGitOpsStore as useRepositoryStore } from "@/core/stores/domain/git-ops";
 import { getOrderedCategories, useCommandRegistry } from "../commandRegistry";
 import { searchCommands } from "../fuzzySearch";
 import { usePaletteStore as useCommandPaletteStore } from "../paletteStore";
@@ -23,36 +23,39 @@ export function CommandPalette() {
 
   // Subscribe to commands Map -- re-renders on any register/unregister
   const commandsMap = useCommandRegistry((s) => s.items);
+  // enabled() predicates read the repository store imperatively (most are
+  // `() => !!repoStatus`), so repoStatus must invalidate the enabled list.
+  const repoStatus = useRepositoryStore((s) => s.repoStatus);
 
+  // Re-evaluate enabled() whenever the registry, the repository or the
+  // open state changes. Opening the palette is a dependency on purpose: it
+  // guarantees a fresh evaluation for predicates that read state this
+  // component cannot subscribe to (e.g. an extension's own store).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: repoStatus and isOpen are read imperatively by the enabled() callbacks; they must invalidate the memo.
   const enabledCommands = useMemo(
     () =>
       Array.from(commandsMap.values()).filter((cmd) =>
         cmd.enabled ? cmd.enabled() : true,
       ),
-    [commandsMap],
+    [commandsMap, repoStatus, isOpen],
   );
-  const results = useMemo(
-    () => searchCommands(query, enabledCommands),
-    [query, enabledCommands],
-  );
-
-  // Group by category when query is empty
-  const groupedResults = useMemo(() => {
-    if (query.trim()) return null;
-    const groups = new Map<CommandCategory, typeof results>();
-    for (const item of results) {
-      const cat = item.command.category;
-      if (!groups.has(cat)) groups.set(cat, []);
-      groups.get(cat)?.push(item);
-    }
-    // Sort groups by category order (core first, then extension alphabetically)
-    return getOrderedCategories()
-      .filter((cat) => groups.has(cat as CommandCategory))
-      .map((cat) => ({
-        category: cat,
-        items: groups.get(cat)!,
-      }));
-  }, [results, query]);
+  // Group by category when query is empty (core first, then extension
+  // alphabetically). `results` must follow the displayed order: selection,
+  // Enter and clicks all index into it.
+  const { results, groupedResults } = useMemo(() => {
+    const scored = searchCommands(query, enabledCommands);
+    if (query.trim()) return { results: scored, groupedResults: null };
+    const groups = getOrderedCategories()
+      .map((category) => ({
+        category,
+        items: scored.filter((item) => item.command.category === category),
+      }))
+      .filter((group) => group.items.length > 0);
+    return {
+      results: groups.flatMap((group) => group.items),
+      groupedResults: groups,
+    };
+  }, [query, enabledCommands]);
 
   // Clamp selectedIndex when results list shrinks (e.g., extension disabled while palette open)
   useEffect(() => {
@@ -84,6 +87,14 @@ export function CommandPalette() {
     el?.scrollIntoView({ block: "nearest" });
   }, [selectedIndex, isOpen]);
 
+  const run = (index: number) => {
+    // First, for a dialog that opens to know where the focus goes back to
+    previousFocusRef.current?.focus();
+    previousFocusRef.current = null;
+    results[index].command.action();
+    close();
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     switch (e.key) {
       case "ArrowDown":
@@ -102,10 +113,7 @@ export function CommandPalette() {
         break;
       case "Enter":
         e.preventDefault();
-        if (results[selectedIndex]) {
-          results[selectedIndex].command.action();
-          close();
-        }
+        if (results[selectedIndex]) run(selectedIndex);
         break;
       case "Escape":
         e.preventDefault();
@@ -116,11 +124,6 @@ export function CommandPalette() {
         e.preventDefault();
         break;
     }
-  };
-
-  const handleItemClick = (index: number) => {
-    results[index].command.action();
-    close();
   };
 
   if (!isOpen) return null;
@@ -176,8 +179,11 @@ export function CommandPalette() {
               </div>
 
               {/* Results list */}
-              <ul
+              <div
                 id="command-palette-list"
+                role="listbox"
+                // A click beside a command must not take the keys from the input.
+                onMouseDown={(e) => e.preventDefault()}
                 aria-label="Commands"
                 className="max-h-80 overflow-y-auto py-1"
               >
@@ -185,56 +191,61 @@ export function CommandPalette() {
                   groupedResults ? (
                     // Grouped by category when no query
                     groupedResults.map((group) => (
-                      <li key={group.category} role="presentation">
+                      <div key={group.category} role="presentation">
                         <div className="text-xs text-ctp-overlay0 uppercase tracking-wider px-3 pt-2 pb-1">
                           {group.category}
                         </div>
-                        <ul role="group" aria-label={group.category}>
+                        <div role="group" aria-label={group.category}>
                           {group.items.map((scored) => {
                             const currentIndex = flatIndex++;
                             return (
-                              <li
+                              <div
                                 key={scored.command.id}
                                 id={`cmd-${scored.command.id}`}
+                                role="option"
                                 aria-selected={currentIndex === selectedIndex}
                               >
                                 <CommandPaletteItem
                                   command={scored.command}
                                   isSelected={currentIndex === selectedIndex}
                                   matchedRanges={scored.matchedRanges}
-                                  onClick={() => handleItemClick(currentIndex)}
+                                  onClick={() => run(currentIndex)}
                                   index={currentIndex}
                                 />
-                              </li>
+                              </div>
                             );
                           })}
-                        </ul>
-                      </li>
+                        </div>
+                      </div>
                     ))
                   ) : (
                     // Flat results when query is active
                     results.map((scored, i) => (
-                      <li
+                      <div
                         key={scored.command.id}
                         id={`cmd-${scored.command.id}`}
+                        role="option"
                         aria-selected={i === selectedIndex}
                       >
                         <CommandPaletteItem
                           command={scored.command}
                           isSelected={i === selectedIndex}
                           matchedRanges={scored.matchedRanges}
-                          onClick={() => handleItemClick(i)}
+                          onClick={() => run(i)}
                           index={i}
                         />
-                      </li>
+                      </div>
                     ))
                   )
                 ) : (
-                  <li className="px-4 py-8 text-center text-sm text-ctp-overlay0">
+                  <div
+                    role="presentation"
+                    className="px-4 py-8 text-center text-sm text-ctp-overlay0"
+                  >
                     No matching commands
-                  </li>
+                  </div>
                 )}
-              </ul>
+              </div>
 
               {/* Screen reader result count */}
               <div aria-live="polite" className="sr-only">

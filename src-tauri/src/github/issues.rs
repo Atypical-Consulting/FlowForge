@@ -18,7 +18,6 @@ use super::types::{
 /// both issues and PRs). The `state` parameter can be "open", "closed",
 /// or "all".
 #[tauri::command]
-#[specta::specta]
 pub async fn github_list_issues(
     owner: String,
     repo: String,
@@ -46,10 +45,7 @@ pub async fn github_list_issues(
         .and_then(|v| v.to_str().ok())
         .map(String::from);
 
-    let mut issues: Vec<GitHubIssue> = resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(format!("Failed to parse issue list: {}", e)))?;
+    let mut issues: Vec<GitHubIssue> = client::read_json(resp).await?;
 
     // CRITICAL: Filter out pull requests -- GitHub issues API returns PRs too.
     // PRs have a non-null `pull_request` field in the response.
@@ -101,7 +97,6 @@ pub async fn github_list_issues(
 /// Makes two API calls: one for the issue detail and one for
 /// all comments on the issue.
 #[tauri::command]
-#[specta::specta]
 pub async fn github_get_issue(
     owner: String,
     repo: String,
@@ -110,18 +105,11 @@ pub async fn github_get_issue(
     // Fetch issue detail
     let issue_path = format!("/repos/{}/{}/issues/{}", owner, repo, number);
     let issue_resp = client::github_get(&issue_path).await?;
-    let issue: GitHubIssue = issue_resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(format!("Failed to parse issue detail: {}", e)))?;
+    let issue: GitHubIssue = client::read_json(issue_resp).await?;
 
     // Fetch comments
     let comments_path = format!("/repos/{}/{}/issues/{}/comments", owner, repo, number);
-    let comments_resp = client::github_get(&comments_path).await?;
-    let raw_comments: Vec<GitHubComment> = comments_resp
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(format!("Failed to parse issue comments: {}", e)))?;
+    let raw_comments: Vec<GitHubComment> = client::github_get_all(&comments_path).await?;
 
     let comments: Vec<CommentInfo> = raw_comments
         .into_iter()

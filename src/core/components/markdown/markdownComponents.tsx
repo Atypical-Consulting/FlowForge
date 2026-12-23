@@ -84,7 +84,7 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     ),
     th: ({ children, ...props }) => (
       <th
-        className="px-3 py-2 text-left font-medium border border-ctp-surface1"
+        className="px-3 py-2 text-start font-medium border border-ctp-surface1"
         {...props}
       >
         {children}
@@ -110,7 +110,8 @@ export function createMarkdownComponents(currentFilePath: string): Components {
       return (
         <div className="relative group my-3">
           <pre
-            className="bg-ctp-crust rounded-md p-4 overflow-x-auto text-sm"
+            // A fence without a language gets no hljs class: undo the inline style
+            className="bg-ctp-crust text-ctp-text rounded-md p-4 overflow-x-auto text-sm [&>code:not(.hljs)]:bg-transparent [&>code:not(.hljs)]:p-0 [&>code:not(.hljs)]:text-inherit [&>code:not(.hljs)]:text-sm"
             {...props}
           >
             {children}
@@ -144,7 +145,7 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     // Blockquote
     blockquote: ({ children, ...props }) => (
       <blockquote
-        className="border-l-4 border-ctp-blue pl-4 my-3 text-ctp-subtext0 italic"
+        className="border-s-4 border-ctp-blue ps-4 my-3 text-ctp-subtext0 italic"
         {...props}
       >
         {children}
@@ -154,7 +155,7 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     // Lists
     ul: ({ children, ...props }) => (
       <ul
-        className="list-disc pl-6 mb-3 space-y-1 text-sm text-ctp-text"
+        className="list-disc ps-6 mb-3 space-y-1 text-sm text-ctp-text"
         {...props}
       >
         {children}
@@ -162,7 +163,7 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     ),
     ol: ({ children, ...props }) => (
       <ol
-        className="list-decimal pl-6 mb-3 space-y-1 text-sm text-ctp-text"
+        className="list-decimal ps-6 mb-3 space-y-1 text-sm text-ctp-text"
         {...props}
       >
         {children}
@@ -175,20 +176,46 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     ),
 
     // Task list items (GFM)
-    input: ({ type, checked, ...props }) => {
+    input: ({ type, checked, node: _, ...props }) => {
       if (type === "checkbox") {
         return (
           <input
             type="checkbox"
             checked={checked}
             readOnly
-            className="mr-2 accent-ctp-blue align-middle"
+            aria-label={checked ? "Done" : "To do"}
+            className="me-2 accent-ctp-blue align-middle"
             {...props}
           />
         );
       }
       return <input type={type} {...props} />;
     },
+
+    // Raw HTML
+    details: ({ children, ...props }) => (
+      <details className="text-sm text-ctp-text mb-3" {...props}>
+        {children}
+      </details>
+    ),
+    summary: ({ children, ...props }) => (
+      <summary className="cursor-pointer mb-2" {...props}>
+        {children}
+      </summary>
+    ),
+    div: ({ children, ...props }) => (
+      <div className="text-sm text-ctp-text" {...props}>
+        {children}
+      </div>
+    ),
+    kbd: ({ children, ...props }) => (
+      <kbd
+        className="bg-ctp-surface0 text-ctp-text border border-ctp-surface2 px-1.5 py-0.5 rounded text-xs font-mono"
+        {...props}
+      >
+        {children}
+      </kbd>
+    ),
 
     // Horizontal rule
     hr: (props) => <hr className="my-6 border-ctp-surface1" {...props} />,
@@ -215,6 +242,8 @@ export function createMarkdownComponents(currentFilePath: string): Components {
     // Images — custom handler
     img: ({ src, alt, ...props }) => (
       <MarkdownImage
+        // Loading, error and opt-in state belong to one source
+        key={`${currentFilePath}:${src}`}
         src={src}
         alt={alt}
         currentFilePath={currentFilePath}

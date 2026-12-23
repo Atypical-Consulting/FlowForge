@@ -1,6 +1,6 @@
-import { open } from "@tauri-apps/plugin-dialog";
-import { motion } from "framer-motion";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AlertCircle, FolderOpen, GitFork } from "lucide-react";
+import { motion } from "motion/react";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
 import {
@@ -8,10 +8,11 @@ import {
   staggerContainer,
   staggerItem,
 } from "@/framework/theme/animations";
-import appIcon from "../../../../src-tauri/icons/icon.png";
 import { commands } from "../../../bindings";
+import logo from "../../../core/assets/logo.png";
 import { Button } from "../../../core/components/ui/button";
 import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
+import { pickFolder } from "../../../core/lib/pickFolder";
 import { modKeyLabel } from "../../../core/lib/platform";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
 import { CloneForm } from "../../../extensions/repository/components/CloneForm";
@@ -45,29 +46,45 @@ export function WelcomeContent() {
     }
   }, [showInitRepo, initRepoRegistration]);
 
+  /**
+   * Open `path` as a repository, or offer to initialize it.
+   *
+   * The init banner is offered only when the backend positively reports
+   * "no repository here" (`isRepo.data === false`). If the pre-check fails
+   * for any other reason (permission denied, libgit2 ownership validation,
+   * corrupt metadata, ...) we attempt the real open so the underlying reason
+   * surfaces in the store's `repoError` instead of offering to `git init` an
+   * existing repository.
+   */
+  const openOrOfferInit = useCallback(
+    async (path: string) => {
+      const isRepo = await commands.isGitRepository(path);
+      if (isRepo.status === "ok" && !isRepo.data) {
+        setPendingInitPath(path);
+        return;
+      }
+      if (isRepo.status === "error") {
+        console.error("Could not inspect repository:", isRepo.error);
+      }
+      if (!(await openRepository(path))) return;
+      await addRecentRepo(path);
+    },
+    [openRepository, addRecentRepo],
+  );
+
   const openDialog = useCallback(async () => {
     try {
       clearError();
       setPendingInitPath(null);
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: "Open Git Repository",
-      });
+      const selected = await pickFolder("Open Git Repository");
 
-      if (selected && typeof selected === "string") {
-        const isRepo = await commands.isGitRepository(selected);
-        if (isRepo.status === "ok" && isRepo.data) {
-          await openRepository(selected);
-          await addRecentRepo(selected);
-        } else {
-          setPendingInitPath(selected);
-        }
+      if (selected) {
+        await openOrOfferInit(selected);
       }
     } catch (e) {
       console.error("Failed to open repository:", e);
     }
-  }, [openRepository, addRecentRepo, clearError]);
+  }, [openOrOfferInit, clearError]);
 
   // Listen for keyboard shortcut event
   useEffect(() => {
@@ -85,56 +102,26 @@ export function WelcomeContent() {
       document.removeEventListener("clone-repository-dialog", handler);
   }, []);
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(true);
-  }, []);
+  // Tauri handles file drops itself: the DOM drop event has no file path
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent(
+      async ({ payload }) => {
+        if (payload.type === "over") return;
+        setIsDragOver(payload.type === "enter");
+        if (payload.type !== "drop" || !payload.paths[0]) return;
 
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-  }, []);
-
-  const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setIsDragOver(false);
-      clearError();
-
-      const items = e.dataTransfer.items;
-      if (!items || items.length === 0) return;
-
-      // Try to get the path from the dropped item
-      const item = items[0];
-      if (item.kind !== "file") return;
-
-      const file = item.getAsFile();
-      if (!file) return;
-
-      // In Tauri, dropped files have a path property
-      const path = (file as File & { path?: string }).path;
-      if (!path) {
-        console.error("Could not get path from dropped item");
-        return;
-      }
-
-      try {
-        const isRepo = await commands.isGitRepository(path);
-        if (isRepo.status === "ok" && isRepo.data) {
-          await openRepository(path);
-          await addRecentRepo(path);
-        } else {
-          setPendingInitPath(path);
+        clearError();
+        try {
+          await openOrOfferInit(payload.paths[0]);
+        } catch (e) {
+          console.error("Failed to open dropped repository:", e);
         }
-      } catch (e) {
-        console.error("Failed to open dropped repository:", e);
-      }
-    },
-    [openRepository, addRecentRepo, clearError],
-  );
+      },
+    );
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+  }, [openOrOfferInit, clearError]);
 
   // Show Init Repo blade in standalone mode
   if (showInitRepo && pendingInitPath) {
@@ -161,7 +148,7 @@ export function WelcomeContent() {
             directoryPath={pendingInitPath}
             onCancel={() => setShowInitRepo(false)}
             onComplete={async (path: string) => {
-              await openRepository(path);
+              if (!(await openRepository(path))) return;
               await addRecentRepo(path);
               setShowInitRepo(false);
               setPendingInitPath(null);
@@ -174,12 +161,9 @@ export function WelcomeContent() {
 
   return (
     <div
-      className={`relative flex flex-col items-center justify-center min-h-[calc(100vh-3.5rem)] p-8 transition-colors ${
+      className={`relative h-[calc(100vh-3.5rem)] transition-colors ${
         isDragOver ? "bg-ctp-blue/10" : ""
       }`}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
     >
       {/* Animated background */}
       <AnimatedGradientBg />
@@ -197,108 +181,110 @@ export function WelcomeContent() {
         </motion.div>
       )}
 
-      {/* Content with stagger animation */}
-      <motion.div
-        variants={staggerContainer}
-        initial="hidden"
-        animate="show"
-        className="relative z-10 max-w-md w-full space-y-8"
-      >
-        {/* Main action */}
-        <motion.div variants={staggerItem} className="text-center space-y-4">
-          <div className="inline-flex rounded-full bg-ctp-surface0/50 backdrop-blur-sm overflow-hidden">
-            <img src={appIcon} alt="FlowForge" className="w-16 h-16" />
-          </div>
-          <h2 className="text-2xl font-bold text-ctp-text">
-            Welcome to FlowForge
-          </h2>
-          <p className="text-ctp-subtext0">
-            Open a repository to start forging your workflow.
-          </p>
-        </motion.div>
-
+      {/* Content with stagger animation, scrolled in a low window */}
+      <div className="relative h-full overflow-y-auto flex flex-col items-center p-8">
         <motion.div
-          variants={staggerItem}
-          className="flex flex-col items-center gap-3"
+          variants={staggerContainer}
+          initial="hidden"
+          animate="show"
+          className="z-10 my-auto max-w-md w-full space-y-8"
         >
-          {showCloneForm ? (
-            <div className="w-full max-w-sm bg-ctp-surface0/50 backdrop-blur-sm rounded-lg p-4">
-              <CloneForm onCancel={() => setShowCloneForm(false)} />
-            </div>
-          ) : (
-            <>
-              <Button
-                size="lg"
-                onClick={openDialog}
-                disabled={isLoading}
-                className="gap-2"
-              >
-                <FolderOpen className="w-5 h-5" />
-                {isLoading ? "Opening..." : "Open Repository"}
-              </Button>
-              <Button
-                size="lg"
-                variant="outline"
-                onClick={() => setShowCloneForm(true)}
-                className="gap-2"
-              >
-                <GitFork className="w-5 h-5" />
-                Clone Repository
-              </Button>
-              <p className="text-xs text-ctp-subtext0">
-                or press{" "}
-                <kbd className="px-1.5 py-0.5 bg-ctp-surface0 rounded text-ctp-subtext1 font-mono text-xs">
-                  {modKeyLabel}+O
-                </kbd>
-              </p>
-            </>
-          )}
-        </motion.div>
-
-        {/* Error display */}
-        {error && (
-          <motion.div
-            variants={fadeInUp}
-            initial="hidden"
-            animate="show"
-            className="flex items-start gap-3 p-4 bg-ctp-red/10 border border-ctp-red/30 rounded-lg"
-          >
-            <AlertCircle className="w-5 h-5 text-ctp-red shrink-0 mt-0.5" />
-            <div>
-              <div className="text-sm font-medium text-ctp-red">
-                Failed to open repository
-              </div>
-              <div className="text-sm text-ctp-red/80 mt-1">{error}</div>
-            </div>
+          {/* Main action */}
+          <motion.div variants={staggerItem} className="text-center space-y-4">
+            <img src={logo} alt="FlowForge" className="w-16 h-16 mx-auto" />
+            <h2 className="text-2xl font-bold text-ctp-text">
+              Welcome to FlowForge
+            </h2>
+            <p className="text-ctp-subtext0">
+              Open a repository to start forging your workflow.
+            </p>
           </motion.div>
-        )}
 
-        {pendingInitPath &&
-          !error &&
-          !showInitRepo &&
-          (initRepoRegistration ? (
-            <GitInitBanner
-              path={pendingInitPath}
-              onDismiss={() => setPendingInitPath(null)}
-              onSetup={() => setShowInitRepo(true)}
-            />
-          ) : (
-            <GitInitFallbackBanner
-              path={pendingInitPath}
-              onDismiss={() => setPendingInitPath(null)}
-              onComplete={async (path) => {
-                await openRepository(path);
-                await addRecentRepo(path);
-                setPendingInitPath(null);
-              }}
-            />
-          ))}
+          <motion.div
+            variants={staggerItem}
+            className="flex flex-col items-center gap-3"
+          >
+            {showCloneForm ? (
+              <div className="w-full max-w-sm bg-ctp-surface0/50 backdrop-blur-sm rounded-lg p-4">
+                <CloneForm onCancel={() => setShowCloneForm(false)} />
+              </div>
+            ) : (
+              <>
+                <Button
+                  size="lg"
+                  onClick={openDialog}
+                  disabled={isLoading}
+                  className="gap-2"
+                >
+                  <FolderOpen className="w-5 h-5" />
+                  {isLoading ? "Opening..." : "Open Repository"}
+                </Button>
+                <Button
+                  size="lg"
+                  variant="outline"
+                  onClick={() => setShowCloneForm(true)}
+                  className="gap-2"
+                >
+                  <GitFork className="w-5 h-5" />
+                  Clone Repository
+                </Button>
+                <p className="text-xs text-ctp-subtext0">
+                  or press{" "}
+                  <kbd className="px-1.5 py-0.5 bg-ctp-surface0 rounded text-ctp-subtext1 font-mono text-xs">
+                    {modKeyLabel}+O
+                  </kbd>
+                </p>
+              </>
+            )}
+          </motion.div>
 
-        {/* Recent repos */}
-        <motion.div variants={staggerItem}>
-          <RecentRepos />
+          {/* Error display */}
+          {error && (
+            <motion.div
+              variants={fadeInUp}
+              initial="hidden"
+              animate="show"
+              className="flex items-start gap-3 p-4 bg-ctp-red/10 border border-ctp-red/30 rounded-lg"
+            >
+              <AlertCircle className="w-5 h-5 text-ctp-red shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-medium text-ctp-red">
+                  Failed to open repository
+                </div>
+                <div className="text-sm text-ctp-red/80 mt-1 [overflow-wrap:anywhere]">
+                  {error}
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {pendingInitPath &&
+            !error &&
+            !showInitRepo &&
+            (initRepoRegistration ? (
+              <GitInitBanner
+                path={pendingInitPath}
+                onDismiss={() => setPendingInitPath(null)}
+                onSetup={() => setShowInitRepo(true)}
+              />
+            ) : (
+              <GitInitFallbackBanner
+                path={pendingInitPath}
+                onDismiss={() => setPendingInitPath(null)}
+                onComplete={async (path) => {
+                  if (!(await openRepository(path))) return;
+                  await addRecentRepo(path);
+                  setPendingInitPath(null);
+                }}
+              />
+            ))}
+
+          {/* Recent repos */}
+          <motion.div variants={staggerItem}>
+            <RecentRepos />
+          </motion.div>
         </motion.div>
-      </motion.div>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { FileText } from "lucide-react";
+import { FileText, GitCommitHorizontal } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { openBlade } from "@/framework/layout/bladeOpener";
@@ -23,6 +23,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Register blade types with coreOverride to preserve existing blade type names
   api.registerBlade({
     type: "conventional-commit",
+    icon: GitCommitHorizontal,
     title: "Conventional Commit",
     component: ConventionalCommitBlade,
     lazy: true,
@@ -32,24 +33,12 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "changelog",
+    icon: FileText,
     title: "Generate Changelog",
     component: ChangelogBlade,
     lazy: true,
     singleton: true,
     coreOverride: true,
-  });
-
-  // Contribute toolbar action for changelog
-  api.contributeToolbar({
-    id: "changelog",
-    label: "Changelog",
-    icon: FileText,
-    group: "views",
-    priority: 30,
-    when: () => !!useRepositoryStore.getState().repoStatus,
-    execute: () => {
-      openBlade("changelog", {} as Record<string, never>);
-    },
   });
 
   // Register command palette entries

@@ -33,7 +33,7 @@ export function BranchBulkActions({
   }
 
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 bg-ctp-surface0/50 rounded-md mx-2 mb-2">
+    <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 bg-ctp-surface0/50 rounded-md mx-2 mb-2">
       <button
         type="button"
         onClick={onSelectAllMerged}

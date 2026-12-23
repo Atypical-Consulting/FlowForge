@@ -1,7 +1,8 @@
-import { motion } from "framer-motion";
 import { FolderGit2, GitBranch } from "lucide-react";
+import { motion } from "motion/react";
 import { fadeInUp } from "@/framework/theme/animations";
 import { Button } from "../../../core/components/ui/button";
+import { pathBaseName } from "../../../core/lib/utils";
 
 interface GitInitBannerProps {
   path: string;
@@ -14,7 +15,7 @@ export function GitInitBanner({
   onDismiss,
   onSetup,
 }: GitInitBannerProps) {
-  const folderName = path.split("/").pop() || path.split("\\").pop() || path;
+  const folderName = pathBaseName(path);
 
   return (
     <motion.div

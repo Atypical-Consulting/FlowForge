@@ -1,4 +1,6 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
+import { withDefaults } from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
@@ -15,12 +17,6 @@ const defaultDiffPreferences: DiffPreferences = {
   contextLines: 3,
 };
 
-function mergeDiffPreferences(
-  saved: Partial<DiffPreferences>,
-): DiffPreferences {
-  return { ...defaultDiffPreferences, ...saved };
-}
-
 export interface DiffSlice {
   diffPreferences: DiffPreferences;
   setDiffViewMode: (mode: "inline" | "side-by-side") => Promise<void>;
@@ -33,62 +29,33 @@ export const createDiffSlice: StateCreator<
   PreferencesMiddleware,
   [],
   DiffSlice
-> = (set, get) => ({
-  diffPreferences: defaultDiffPreferences,
+> = (set, get) => {
+  const update = async (change: Partial<DiffPreferences>, action: string) => {
+    // Before saving, or a second change would start from the old values.
+    const diffPreferences = { ...get().diffPreferences, ...change };
+    set({ diffPreferences }, false, `preferences:diff/${action}`);
+    await savePreference("diff-preferences", diffPreferences);
+  };
 
-  setDiffViewMode: async (mode) => {
-    try {
-      const store = await getStore();
-      const newPrefs: DiffPreferences = {
-        ...get().diffPreferences,
-        viewMode: mode,
-      };
+  return {
+    diffPreferences: defaultDiffPreferences,
 
-      await store.set("diff-preferences", newPrefs);
-      await store.save();
+    setDiffViewMode: (viewMode) => update({ viewMode }, "setViewMode"),
 
-      set({ diffPreferences: newPrefs }, false, "preferences:diff/setViewMode");
-    } catch (e) {
-      console.error("Failed to update diff view mode:", e);
-    }
-  },
+    setDiffCollapseUnchanged: (collapseUnchanged) =>
+      update({ collapseUnchanged }, "setCollapseUnchanged"),
 
-  setDiffCollapseUnchanged: async (collapse) => {
-    try {
-      const store = await getStore();
-      const newPrefs: DiffPreferences = {
-        ...get().diffPreferences,
-        collapseUnchanged: collapse,
-      };
-
-      await store.set("diff-preferences", newPrefs);
-      await store.save();
-
-      set(
-        { diffPreferences: newPrefs },
-        false,
-        "preferences:diff/setCollapseUnchanged",
-      );
-    } catch (e) {
-      console.error("Failed to update diff collapse setting:", e);
-    }
-  },
-
-  initDiffPreferences: async () => {
-    try {
-      const store = await getStore();
-      const saved =
-        await store.get<Partial<DiffPreferences>>("diff-preferences");
-
-      if (saved) {
-        set(
-          { diffPreferences: mergeDiffPreferences(saved) },
-          false,
-          "preferences:diff/init",
-        );
+    initDiffPreferences: async () => {
+      try {
+        const store = await getStore();
+        const saved = await store.get("diff-preferences");
+        const diffPreferences = withDefaults(saved, defaultDiffPreferences);
+        if (diffPreferences.viewMode !== "side-by-side")
+          diffPreferences.viewMode = "inline";
+        set({ diffPreferences }, false, "preferences:diff/init");
+      } catch (e) {
+        console.error("Failed to initialize diff preferences:", e);
       }
-    } catch (e) {
-      console.error("Failed to initialize diff preferences:", e);
-    }
-  },
-});
+    },
+  };
+};

@@ -1,7 +1,10 @@
 import type { StateCreator } from "zustand";
+import { toast } from "@/framework/stores/toast";
 import type { UndoInfo } from "../../../../bindings";
 import { commands } from "../../../../bindings";
+import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 export interface UndoSlice {
@@ -25,8 +28,10 @@ export const createUndoSlice: StateCreator<
 
   loadUndoInfo: async () => {
     set({ undoIsLoading: true }, undefined, "gitOps:undo/load");
+    const isSameRepository = trackRepository(get, "undo");
     try {
       const result = await commands.getUndoInfo();
+      if (!isSameRepository()) return;
       if (result.status === "ok") {
         set(
           { undoInfo: result.data, undoIsLoading: false },
@@ -55,9 +60,10 @@ export const createUndoSlice: StateCreator<
         return true;
       }
       set({ undoIsUndoing: false });
+      toast.error(`Undo failed: ${getErrorMessage(result.error)}`);
       return false;
     } catch (e) {
-      console.error("Failed to undo:", e);
+      toast.error(`Undo failed: ${e instanceof Error ? e.message : String(e)}`);
       set({ undoIsUndoing: false });
       return false;
     }

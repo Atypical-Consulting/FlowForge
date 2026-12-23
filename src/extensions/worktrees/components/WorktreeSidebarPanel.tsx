@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { CreateWorktreeDialog } from "./CreateWorktreeDialog";
 import { DeleteWorktreeDialog } from "./DeleteWorktreeDialog";
 import { WorktreePanel } from "./WorktreePanel";
@@ -18,7 +19,11 @@ export function WorktreeSidebarPanel() {
   return (
     <>
       <WorktreePanel onOpenDeleteDialog={setDeleteTarget} />
-      <CreateWorktreeDialog open={showCreate} onOpenChange={setShowCreate} />
+      {/* Portalled: a closed sidebar section hides everything inside it. */}
+      {createPortal(
+        <CreateWorktreeDialog open={showCreate} onOpenChange={setShowCreate} />,
+        document.body,
+      )}
       <DeleteWorktreeDialog
         worktreeName={deleteTarget}
         onOpenChange={(open) => !open && setDeleteTarget(null)}

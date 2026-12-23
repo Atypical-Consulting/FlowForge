@@ -1,6 +1,13 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, FolderGit } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "@/framework/lib/utils";
 import { useRecentRepos } from "../../../core/hooks/useRecentRepos";
 import { useGitOpsStore as useRepositoryStore } from "../../../core/stores/domain/git-ops";
@@ -27,6 +34,9 @@ interface RepoSwitcherProps {
 
 export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
   const status = useRepositoryStore((s) => s.repoStatus);
@@ -74,6 +84,7 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
   useEffect(() => {
     setHighlightedIndex(-1);
     if (isOpen) {
+      listRef.current?.focus();
       refreshRecentRepos();
     }
   }, [isOpen, refreshRecentRepos]);
@@ -96,47 +107,46 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
     return () => document.removeEventListener("click", handleClickOutside);
   }, [isOpen, closePanels]);
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (!isOpen) {
-        if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          toggleRepoDropdown();
-        }
-        return;
-      }
-
+  // While the list is open its keys are read from the document: WebKit does not
+  // focus a button on click, so the trigger may not have the focus. Capturing
+  // also keeps the global Escape shortcut from closing the current blade.
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
       switch (e.key) {
         case "Escape":
-          e.preventDefault();
           closePanels();
+          triggerRef.current?.focus();
           break;
         case "ArrowDown":
-          e.preventDefault();
           setHighlightedIndex((i) => Math.min(i + 1, allItems.length - 1));
           break;
         case "ArrowUp":
-          e.preventDefault();
           setHighlightedIndex((i) => Math.max(i - 1, 0));
           break;
         case "Enter":
-          e.preventDefault();
-          if (highlightedIndex >= 0 && allItems[highlightedIndex]) {
-            onSelectRepo(allItems[highlightedIndex].path);
-            closePanels();
-          }
+          // A focused button (pin, trigger) handles its own.
+          if ((e.target as HTMLElement).closest("button")) return;
+          if (!allItems[highlightedIndex]) return;
+          onSelectRepo(allItems[highlightedIndex].path);
+          closePanels();
           break;
+        default:
+          return;
       }
-    },
-    [
-      isOpen,
-      allItems,
-      highlightedIndex,
-      toggleRepoDropdown,
-      closePanels,
-      onSelectRepo,
-    ],
-  );
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => document.removeEventListener("keydown", handleKeyDown, true);
+  }, [isOpen, allItems, highlightedIndex, closePanels, onSelectRepo]);
+
+  const handleTriggerKeyDown = (e: React.KeyboardEvent) => {
+    if (!isOpen && e.key === "ArrowDown") {
+      e.preventDefault();
+      toggleRepoDropdown();
+    }
+  };
 
   const handleSelectRepo = useCallback(
     (path: string) => {
@@ -160,11 +170,12 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={toggleRepoDropdown}
-        onKeyDown={handleKeyDown}
+        onKeyDown={handleTriggerKeyDown}
         className={cn(
-          "group flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors",
+          "group flex max-w-full items-center gap-2 px-2 py-1.5 rounded-md transition-colors",
           "hover:bg-ctp-surface0",
           isOpen && "bg-ctp-surface0",
         )}
@@ -172,15 +183,17 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
         aria-haspopup="listbox"
         aria-label={`Repository: ${currentName}`}
       >
-        <FolderGit className="w-4 h-4 text-ctp-subtext0" />
-        <span className="text-sm text-ctp-subtext1 font-medium">
+        <FolderGit className="w-4 h-4 shrink-0 text-ctp-subtext0" />
+        <span
+          className="text-sm text-ctp-subtext1 font-medium truncate"
+          title={currentName}
+        >
           {currentName}
         </span>
         <ChevronDown
           className={cn(
-            "w-3.5 h-3.5 text-ctp-overlay0 transition-all",
-            "opacity-0 group-hover:opacity-100",
-            isOpen && "opacity-100 rotate-180",
+            "w-3.5 h-3.5 shrink-0 text-ctp-subtext0 transition-transform",
+            isOpen && "rotate-180",
           )}
         />
       </button>
@@ -192,8 +205,15 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
             initial="hidden"
             animate="show"
             exit="exit"
-            className="absolute top-full left-0 z-40 mt-1 w-full min-w-[320px] max-w-100 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-lg"
+            className="absolute top-full left-0 z-40 mt-1 w-full min-w-[320px] max-w-100 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-lg outline-none"
+            ref={listRef}
+            tabIndex={-1}
             role="listbox"
+            aria-activedescendant={
+              highlightedIndex >= 0
+                ? `${listId}-${highlightedIndex}`
+                : undefined
+            }
             aria-label="Repository list"
           >
             <div className="max-h-100 overflow-y-auto p-1">
@@ -205,6 +225,7 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
                   {pinnedRepos.map((repo, idx) => (
                     <RepoSwitcherItem
                       key={repo.path}
+                      id={`${listId}-${idx}`}
                       repo={repo}
                       isPinned={true}
                       isCurrent={repo.path === currentPath}
@@ -228,6 +249,7 @@ export function RepoSwitcher({ onSelectRepo }: RepoSwitcherProps) {
                   {recentRepoItems.map((repo, idx) => (
                     <RepoSwitcherItem
                       key={repo.path}
+                      id={`${listId}-${pinnedRepos.length + idx}`}
                       repo={repo}
                       isPinned={false}
                       isCurrent={repo.path === currentPath}

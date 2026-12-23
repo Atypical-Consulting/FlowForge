@@ -1,15 +1,31 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, Circle, GitBranch } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ToggleSwitch } from "@/core/components/ui/ToggleSwitch";
 import { cn } from "@/framework/lib/utils";
 import type { BranchInfo } from "../../../bindings";
 import {
+  chunksOf,
+  LazyRows,
+  ROWS_PER_CHUNK,
+} from "../../../core/blades/_shared/LazyRows";
+import {
+  selectCurrentBranchName,
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useRepositoryStore,
 } from "../../../core/stores/domain/git-ops";
 import { usePreferencesStore as useNavigationStore } from "../../../core/stores/domain/preferences";
 import { BranchSwitcherItem } from "./BranchSwitcherItem";
 import { SwitcherSearch } from "./SwitcherSearch";
+
+const ROW_HEIGHT = 36;
 
 const slideDown = {
   hidden: { opacity: 0, y: -8 },
@@ -31,7 +47,9 @@ interface BranchSwitcherProps {
 
 export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [searchQuery, setSearchQuery] = useState("");
   const [includeRemote, setIncludeRemote] = useState(false);
@@ -45,7 +63,9 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
     getNavRecentBranches: getRecentBranches,
   } = useNavigationStore();
 
-  const currentBranch = status?.branchName ?? "";
+  // Live current branch: HEAD of the loaded branch list, falling back to the
+  // repository status (same source as the sidebar branch list).
+  const currentBranch = useBranchStore(selectCurrentBranchName);
   const isDirty = status?.isDirty ?? false;
   const repoPath = status?.repoPath ?? "";
 
@@ -56,6 +76,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
       loadAllBranches(true);
       setSearchQuery("");
       setHighlightedIndex(-1);
+      searchRef.current?.focus();
     }
   }, [isOpen, loadAllBranches]);
 
@@ -118,7 +139,10 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
       switch (e.key) {
         case "Escape":
           e.preventDefault();
+          // Or the global shortcut closes the blade beneath as well.
+          e.stopPropagation();
           closePanels();
+          triggerRef.current?.focus();
           break;
         case "ArrowDown":
           e.preventDefault();
@@ -129,6 +153,8 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
           setHighlightedIndex((i) => Math.max(i - 1, 0));
           break;
         case "Enter":
+          // A focused button (remote toggle, clear, trigger) handles its own.
+          if ((e.target as HTMLElement).closest("button")) return;
           e.preventDefault();
           if (highlightedIndex >= 0 && allItems[highlightedIndex]) {
             const item = allItems[highlightedIndex];
@@ -156,19 +182,26 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
     [onSelectBranch, closePanels],
   );
 
-  const handleToggleRemote = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-    setIncludeRemote((prev) => !prev);
+  const handleSearch = useCallback((query: string) => {
+    setSearchQuery(query);
+    // The old index points at another branch (or none) in the new list.
+    setHighlightedIndex(query ? 0 : -1);
+  }, []);
+
+  const handleToggleRemote = useCallback((isOn: boolean) => {
+    setIncludeRemote(isOn);
+    setHighlightedIndex(-1);
   }, []);
 
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={toggleBranchDropdown}
         onKeyDown={handleKeyDown}
         className={cn(
-          "group flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors",
+          "group flex max-w-full items-center gap-2 px-2 py-1.5 rounded-md transition-colors",
           "hover:bg-ctp-surface0",
           isOpen && "bg-ctp-surface0",
         )}
@@ -176,18 +209,27 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
         aria-haspopup="listbox"
         aria-label={`Branch: ${currentBranch}`}
       >
-        <GitBranch className="w-4 h-4 text-ctp-subtext0" />
-        <span className="text-sm text-ctp-subtext1 font-mono font-medium">
+        <GitBranch className="w-4 h-4 shrink-0 text-ctp-subtext0" />
+        <span
+          className="text-sm text-ctp-subtext1 font-mono font-medium truncate"
+          title={currentBranch || undefined}
+        >
           {currentBranch || "No branch"}
         </span>
         {isDirty && (
-          <Circle className="w-2 h-2 fill-ctp-yellow text-ctp-yellow shrink-0 motion-safe:animate-dirty-pulse" />
+          <span
+            role="img"
+            className="shrink-0"
+            title="Uncommitted changes"
+            aria-label="Uncommitted changes"
+          >
+            <Circle className="w-2 h-2 fill-ctp-yellow text-ctp-yellow motion-safe:animate-dirty-pulse" />
+          </span>
         )}
         <ChevronDown
           className={cn(
-            "w-3.5 h-3.5 text-ctp-overlay0 transition-all",
-            "opacity-0 group-hover:opacity-100",
-            isOpen && "opacity-100 rotate-180",
+            "w-3.5 h-3.5 shrink-0 text-ctp-subtext0 transition-transform",
+            isOpen && "rotate-180",
           )}
         />
       </button>
@@ -199,15 +241,19 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
             initial="hidden"
             animate="show"
             exit="exit"
-            className="absolute top-full left-0 z-40 mt-1 w-full min-w-[320px] max-w-100 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-lg"
-            role="listbox"
-            aria-label="Branch list"
+            className="absolute top-full left-0 max-md:left-auto max-md:right-0 z-40 mt-1 w-full min-w-[320px] max-w-100 bg-ctp-mantle border border-ctp-surface0 rounded-lg shadow-lg"
             onKeyDown={handleKeyDown}
           >
             <SwitcherSearch
               value={searchQuery}
-              onChange={setSearchQuery}
+              onChange={handleSearch}
               inputRef={searchRef}
+              listId={listId}
+              activeId={
+                highlightedIndex >= 0
+                  ? `${listId}-${highlightedIndex}`
+                  : undefined
+              }
             />
 
             {/* Remote toggle */}
@@ -215,27 +261,19 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
               <span className="text-xs text-ctp-overlay0">
                 Show remote branches
               </span>
-              <button
-                type="button"
-                onClick={handleToggleRemote}
-                className={cn(
-                  "w-9 h-5 rounded-full transition-colors relative shrink-0",
-                  includeRemote ? "bg-ctp-blue" : "bg-ctp-surface1",
-                )}
-                role="switch"
-                aria-checked={includeRemote}
+              <ToggleSwitch
+                checked={includeRemote}
+                onChange={handleToggleRemote}
                 aria-label="Toggle remote branches"
-              >
-                <span
-                  className={cn(
-                    "absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-ctp-text transition-transform",
-                    includeRemote ? "translate-x-4" : "translate-x-0",
-                  )}
-                />
-              </button>
+              />
             </div>
 
-            <div className="max-h-95 overflow-y-auto p-1">
+            <div
+              id={listId}
+              role="listbox"
+              aria-label="Branch list"
+              className="max-h-95 overflow-y-auto p-1"
+            >
               {/* Recent branches section */}
               {recentBranches.length > 0 && (
                 <div>
@@ -245,6 +283,7 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
                   {recentBranches.map((branch, idx) => (
                     <BranchSwitcherItem
                       key={`recent-${branch.name}`}
+                      id={`${listId}-${idx}`}
                       branch={branch}
                       isCurrent={branch.name === currentBranch}
                       isHighlighted={highlightedIndex === idx}
@@ -259,22 +298,39 @@ export function BranchSwitcher({ onSelectBranch }: BranchSwitcherProps) {
               <div className="px-3 py-1.5 text-xs font-semibold text-ctp-overlay0 uppercase tracking-wider">
                 {includeRemote ? "All branches" : "Local branches"}
               </div>
-              {filteredBranches.map((branch, idx) => (
-                <BranchSwitcherItem
-                  key={branch.name}
-                  branch={branch}
-                  isCurrent={branch.name === currentBranch}
-                  isHighlighted={
-                    highlightedIndex === recentBranches.length + idx
-                  }
-                  onSelect={() => handleSelectBranch(branch)}
-                />
-              ))}
+              {chunksOf(filteredBranches).map((chunk, i) => {
+                const start = recentBranches.length + i * ROWS_PER_CHUNK;
+                return (
+                  <LazyRows
+                    key={start}
+                    height={chunk.length * ROW_HEIGHT}
+                    isNeeded={
+                      highlightedIndex >= start &&
+                      highlightedIndex < start + ROWS_PER_CHUNK
+                    }
+                  >
+                    {() =>
+                      chunk.map((branch, idx) => (
+                        <BranchSwitcherItem
+                          key={branch.name}
+                          id={`${listId}-${start + idx}`}
+                          branch={branch}
+                          isCurrent={branch.name === currentBranch}
+                          isHighlighted={highlightedIndex === start + idx}
+                          onSelect={() => handleSelectBranch(branch)}
+                        />
+                      ))
+                    }
+                  </LazyRows>
+                );
+              })}
 
               {/* No results */}
               {filteredBranches.length === 0 && (
                 <div className="px-3 py-4 text-center text-sm text-ctp-overlay0">
-                  No branches match &ldquo;{searchQuery}&rdquo;
+                  {searchQuery
+                    ? `No branches match “${searchQuery}”`
+                    : "No branches yet"}
                 </div>
               )}
             </div>

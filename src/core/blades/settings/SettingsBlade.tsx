@@ -95,7 +95,9 @@ export function SettingsBlade() {
         return;
       }
 
-      setCategory(settingsTabs[nextIndex].id);
+      const { id } = settingsTabs[nextIndex];
+      setCategory(id);
+      document.getElementById(`settings-tab-${id}`)?.focus();
     },
     [activeCategory, setCategory],
   );
@@ -116,7 +118,11 @@ export function SettingsBlade() {
               role="tab"
               id={`settings-tab-${tab.id}`}
               aria-selected={activeCategory === tab.id}
-              aria-controls={`settings-panel-${tab.id}`}
+              aria-controls={
+                activeCategory === tab.id
+                  ? `settings-panel-${tab.id}`
+                  : undefined
+              }
               tabIndex={activeCategory === tab.id ? 0 : -1}
               onClick={() => setCategory(tab.id)}
               className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm transition-colors w-full ${

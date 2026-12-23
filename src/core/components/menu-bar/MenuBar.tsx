@@ -4,13 +4,34 @@ import {
   getCommandById,
 } from "@/framework/command-palette/commandRegistry";
 import { MenuBarItem } from "./MenuBarItem";
-import type { MenuItemDef } from "./menu-definitions";
+import type { MenuEntryDef, MenuItemDef } from "./menu-definitions";
 import { menuDefinitions } from "./menu-definitions";
 import { useMenuBar } from "./useMenuBar";
+import { useMenuCommands } from "./useMenuCommands";
 
-const menuIds = menuDefinitions.map((m) => m.id);
+/** The entries that apply, without a divider at either end or two in a row. */
+function applicable(
+  items: MenuEntryDef[],
+  isEnabled: (commandId: string) => boolean,
+): MenuEntryDef[] {
+  return items
+    .filter((item) => item.type === "divider" || isEnabled(item.commandId))
+    .filter(
+      (item, i, all) =>
+        item.type === "action" ||
+        (i > 0 && all[i - 1].type === "action" && i < all.length - 1),
+    )
+    .filter((item, i, all) => item.type === "action" || i < all.length - 1);
+}
 
 export function MenuBar() {
+  const resolveCommand = useMenuCommands();
+  const menus = menuDefinitions
+    .map((menu) => ({
+      ...menu,
+      items: applicable(menu.items, (id) => !resolveCommand(id).disabled),
+    }))
+    .filter((menu) => menu.items.length > 0);
   const {
     activeMenu,
     highlightedIndex,
@@ -21,7 +42,7 @@ export function MenuBar() {
     handleItemKeyDown,
     handleTriggerMouseEnter,
     setHighlightedIndex,
-  } = useMenuBar(menuIds);
+  } = useMenuBar(menus.map((m) => m.id));
 
   const handleItemClick = useCallback(
     (item: MenuItemDef) => {
@@ -38,9 +59,9 @@ export function MenuBar() {
     <nav
       ref={containerRef}
       aria-label="Application menu"
-      className="flex items-center"
+      className="flex shrink-0 items-center"
     >
-      {menuDefinitions.map((menu, idx) => (
+      {menus.map((menu, idx) => (
         <MenuBarItem
           key={menu.id}
           label={menu.label}

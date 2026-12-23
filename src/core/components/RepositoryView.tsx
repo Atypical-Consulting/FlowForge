@@ -1,18 +1,13 @@
-import { Archive, GitBranch, Plus, Tag } from "lucide-react";
+import { useSelector } from "@xstate/react";
+import { Archive, GitBranch, Tag } from "lucide-react";
 import type { ErrorInfo, ReactNode } from "react";
-import {
-  Component,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { Component, useCallback, useEffect, useMemo, useState } from "react";
 import type { Layout } from "react-resizable-panels";
-import { useGroupRef, usePanelRef } from "react-resizable-panels";
-import { getPresetById } from "@/framework/layout/layoutPresets";
+import { useGroupRef } from "react-resizable-panels";
+import { useNavigationActorRef } from "@/framework/layout/navigation/context";
 import {
   getVisiblePanels,
+  type SidebarPanelConfig,
   useSidebarPanelRegistry,
 } from "@/framework/layout/sidebarPanelRegistry";
 import { BranchList } from "../../extensions/branches/components/BranchList";
@@ -21,8 +16,11 @@ import { TagList } from "../../extensions/tags/components/TagList";
 import { BladeContainer } from "../blades/_shared";
 import { useGitOpsStore as useRepositoryStore } from "../stores/domain/git-ops";
 import { usePreferencesStore } from "../stores/domain/preferences";
+import { useUIStore } from "../stores/domain/ui-state";
 import { CommitForm } from "./commit/CommitForm";
+import { CommitFormSlotContext } from "./commit/CommitFormSlot";
 import { ResizablePanel, ResizablePanelLayout, ResizeHandle } from "./layout";
+import { SidebarSection } from "./sidebar";
 
 // Minimal error boundary for extension panels (react-error-boundary not in deps)
 class ExtensionPanelErrorBoundary extends Component<
@@ -70,139 +68,102 @@ function DynamicSidebarPanels() {
   return (
     <>
       {visiblePanels.map((panel) => (
-        <details
-          key={panel.id}
-          open={panel.defaultOpen}
-          className="border-b border-ctp-surface0"
-        >
-          <summary className="p-3 cursor-pointer hover:bg-ctp-surface0/50 flex items-center gap-2 select-none sticky top-0 z-10 bg-ctp-base/70 backdrop-blur-lg border-b border-ctp-surface0/50">
-            <panel.icon className="w-4 h-4" />
-            <span className="font-semibold text-sm flex-1">{panel.title}</span>
-            {panel.badge &&
-              (() => {
-                const value = panel.badge?.();
-                if (value == null || value === 0 || value === "") return null;
-                return (
-                  <span className="bg-ctp-blue text-ctp-base text-[10px] font-medium px-1.5 min-w-[18px] text-center rounded-full">
-                    {value}
-                  </span>
-                );
-              })()}
-            {panel.renderAction?.()}
-          </summary>
-          <ExtensionPanelErrorBoundary>
-            <panel.component />
-          </ExtensionPanelErrorBoundary>
-        </details>
+        <ExtensionSidebarSection key={panel.id} panel={panel} />
       ))}
     </>
   );
 }
 
+function ExtensionSidebarSection({ panel }: { panel: SidebarPanelConfig }) {
+  // `badge` is invoked during render so it may subscribe to stores via hooks.
+  const badge = panel.badge?.();
+
+  return (
+    <SidebarSection
+      id={panel.id}
+      title={panel.title}
+      icon={panel.icon}
+      count={badge}
+      defaultOpen={panel.defaultOpen ?? false}
+      renderAction={panel.renderAction}
+    >
+      <ExtensionPanelErrorBoundary>
+        <panel.component />
+      </ExtensionPanelErrorBoundary>
+    </SidebarSection>
+  );
+}
+
 export function RepositoryView() {
   const status = useRepositoryStore((s) => s.repoStatus);
+  const localBranchCount = useRepositoryStore((s) =>
+    s.branchesLoaded ? s.branchAllList.filter((b) => !b.isRemote).length : null,
+  );
+  const stashCount = useRepositoryStore((s) =>
+    s.stashesLoaded ? s.stashList.length : null,
+  );
+  const tagCount = useRepositoryStore((s) =>
+    s.tagsLoaded ? s.tagList.length : null,
+  );
+  const [commitFormSlot, setCommitFormSlot] = useState<HTMLElement | null>(
+    null,
+  );
   const [showBranchDialog, setShowBranchDialog] = useState(false);
   const [showStashDialog, setShowStashDialog] = useState(false);
   const [showTagDialog, setShowTagDialog] = useState(false);
 
-  // Imperative refs for programmatic layout control
+  // Imperative ref for programmatic layout control
   const groupRef = useGroupRef();
-  const sidebarRef = usePanelRef();
 
   // Layout store subscriptions
   const layoutState = usePreferencesStore((s) => s.layoutState);
   const setPanelSizes = usePreferencesStore((s) => s.setPanelSizes);
+  const setBladeWidth = usePreferencesStore((s) => s.setBladeWidth);
 
-  // Guard to prevent onLayoutChanged from marking preset changes as "custom"
-  const isApplyingPreset = useRef(false);
+  const isDiffExpanded = useUIStore((s) => s.stagingDiffExpanded);
 
-  // Apply preset changes via imperative API
+  // The store decides the layout: apply it whenever it changes.
+  const { panelSizes, focusedPanel } = layoutState;
+  const sidebarHidden =
+    focusedPanel === "blades" ||
+    layoutState.hiddenPanels.includes("sidebar") ||
+    isDiffExpanded;
   useEffect(() => {
-    if (layoutState.activePreset === "custom") return;
-    const preset = getPresetById(layoutState.activePreset);
-    if (!preset || !groupRef.current) return;
+    groupRef.current?.setLayout(
+      sidebarHidden ? { sidebar: 0, blades: 100 } : panelSizes,
+    );
+  }, [panelSizes, sidebarHidden, groupRef]);
 
-    isApplyingPreset.current = true;
-    groupRef.current.setLayout(preset.layout);
-
-    // Handle sidebar collapse/expand for focus preset
-    if (!preset.visiblePanels.includes("sidebar")) {
-      sidebarRef.current?.collapse();
-    } else if (sidebarRef.current?.isCollapsed()) {
-      sidebarRef.current?.expand();
-    }
-
-    queueMicrotask(() => {
-      isApplyingPreset.current = false;
-    });
-  }, [layoutState.activePreset, groupRef, sidebarRef]);
-
-  // Handle focus mode
+  // Expanding is for the blade that was open: over once back at the root blade,
+  // or in another repository.
+  const rootOnlyId = useSelector(useNavigationActorRef(), (s) =>
+    s.context.bladeStack.length === 1 ? s.context.bladeStack[0].id : null,
+  );
   useEffect(() => {
-    if (layoutState.focusedPanel === "blades") {
-      // Maximize blades: collapse sidebar
-      isApplyingPreset.current = true;
-      sidebarRef.current?.collapse();
-      groupRef.current?.setLayout({ sidebar: 0, blades: 100 });
-      queueMicrotask(() => {
-        isApplyingPreset.current = false;
-      });
-    } else if (layoutState.focusedPanel === null) {
-      // Restore to active preset's layout
-      const preset = getPresetById(layoutState.activePreset);
-      isApplyingPreset.current = true;
-      if (preset && groupRef.current) {
-        groupRef.current.setLayout(preset.layout);
-        if (preset.visiblePanels.includes("sidebar")) {
-          sidebarRef.current?.expand();
-        }
-      } else {
-        // custom: restore saved sizes
-        groupRef.current?.setLayout(layoutState.panelSizes);
-        if (!layoutState.hiddenPanels.includes("sidebar")) {
-          sidebarRef.current?.expand();
-        }
-      }
-      queueMicrotask(() => {
-        isApplyingPreset.current = false;
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    layoutState.focusedPanel,
-    groupRef.current,
-    layoutState.activePreset,
-    layoutState.hiddenPanels.includes,
-    layoutState.panelSizes,
-    sidebarRef.current?.collapse,
-    sidebarRef.current?.expand,
-  ]);
+    if (rootOnlyId) usePreferencesStore.getState().exitFocusMode();
+  }, [rootOnlyId]);
 
-  // Handle sidebar toggle via hiddenPanels
-  useEffect(() => {
-    const sidebarHidden = layoutState.hiddenPanels.includes("sidebar");
-    if (sidebarHidden) {
-      sidebarRef.current?.collapse();
-    } else if (sidebarRef.current?.isCollapsed()) {
-      sidebarRef.current?.expand();
-    }
-  }, [layoutState.hiddenPanels, sidebarRef]);
-
-  // Persist manual resize via onLayoutChanged
+  // Remember a resize only when it comes from the user. The library also calls
+  // back on mount and after setLayout().
   const handleLayoutChanged = useCallback(
-    (layout: Layout) => {
-      // Don't mark as "custom" when we're programmatically applying a preset
-      if (isApplyingPreset.current) return;
-      setPanelSizes(layout as Record<string, number>);
+    (layout: Layout, meta: { isUserInteraction: boolean }) => {
+      if (meta.isUserInteraction) setPanelSizes(layout);
     },
     [setPanelSizes],
   );
 
-  // Listen for create-branch-dialog event from command palette
+  // The dialogs of the sidebar, when asked for by the command palette
   useEffect(() => {
-    const handler = () => setShowBranchDialog(true);
-    document.addEventListener("create-branch-dialog", handler);
-    return () => document.removeEventListener("create-branch-dialog", handler);
+    const dialogs = [
+      ["create-branch-dialog", () => setShowBranchDialog(true)],
+      ["save-stash-dialog", () => setShowStashDialog(true)],
+      ["create-tag-dialog", () => setShowTagDialog(true)],
+    ] as const;
+    for (const [event, show] of dialogs) document.addEventListener(event, show);
+    return () => {
+      for (const [event, show] of dialogs)
+        document.removeEventListener(event, show);
+    };
   }, []);
 
   if (!status) return null;
@@ -220,7 +181,6 @@ export function RepositoryView() {
         defaultSize={20}
         minSize={15}
         maxSize={30}
-        panelRef={sidebarRef}
         collapsible
         collapsedSize={0}
       >
@@ -228,82 +188,60 @@ export function RepositoryView() {
           {/* Scrollable sections container */}
           <div className="flex-1 overflow-y-auto">
             {/* Branches section */}
-            <details open className="border-b border-ctp-surface0">
-              <summary className="p-3 cursor-pointer hover:bg-ctp-surface0/50 flex items-center gap-2 select-none sticky top-0 z-10 bg-ctp-base/70 backdrop-blur-lg border-b border-ctp-surface0/50">
-                <GitBranch className="w-4 h-4" />
-                <span className="font-semibold text-sm flex-1">Branches</span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setShowBranchDialog(true);
-                  }}
-                  className="p-1 hover:bg-ctp-surface1 rounded text-ctp-subtext0 hover:text-ctp-text"
-                  title="Create new branch"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </summary>
+            <SidebarSection
+              id="branches"
+              title="Branches"
+              icon={GitBranch}
+              count={localBranchCount}
+              defaultOpen
+              action={{
+                title: "Create new branch",
+                onClick: () => setShowBranchDialog(true),
+              }}
+            >
               <BranchList
                 showCreateDialog={showBranchDialog}
                 onCloseCreateDialog={() => setShowBranchDialog(false)}
               />
-            </details>
+            </SidebarSection>
 
             {/* Stash section */}
-            <details className="border-b border-ctp-surface0">
-              <summary className="p-3 cursor-pointer hover:bg-ctp-surface0/50 flex items-center gap-2 select-none sticky top-0 z-10 bg-ctp-base/70 backdrop-blur-lg border-b border-ctp-surface0/50">
-                <Archive className="w-4 h-4" />
-                <span className="font-semibold text-sm flex-1">Stashes</span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setShowStashDialog(true);
-                  }}
-                  className="p-1 hover:bg-ctp-surface1 rounded text-ctp-subtext0 hover:text-ctp-text"
-                  title="Save new stash"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </summary>
+            <SidebarSection
+              id="stashes"
+              title="Stashes"
+              icon={Archive}
+              count={stashCount}
+              action={{
+                title: "Save new stash",
+                onClick: () => setShowStashDialog(true),
+              }}
+            >
               <StashList
                 showSaveDialog={showStashDialog}
                 onCloseSaveDialog={() => setShowStashDialog(false)}
               />
-            </details>
+            </SidebarSection>
 
             {/* Tags section */}
-            <details className="border-b border-ctp-surface0">
-              <summary className="p-3 cursor-pointer hover:bg-ctp-surface0/50 flex items-center gap-2 select-none sticky top-0 z-10 bg-ctp-base/70 backdrop-blur-lg border-b border-ctp-surface0/50">
-                <Tag className="w-4 h-4" />
-                <span className="font-semibold text-sm flex-1">Tags</span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setShowTagDialog(true);
-                  }}
-                  className="p-1 hover:bg-ctp-surface1 rounded text-ctp-subtext0 hover:text-ctp-text"
-                  title="Create new tag"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </summary>
+            <SidebarSection
+              id="tags"
+              title="Tags"
+              icon={Tag}
+              count={tagCount}
+              action={{
+                title: "Create new tag",
+                onClick: () => setShowTagDialog(true),
+              }}
+            >
               <TagList
                 showCreateDialog={showTagDialog}
                 onCloseCreateDialog={() => setShowTagDialog(false)}
                 onOpenCreateDialog={() => setShowTagDialog(true)}
               />
-            </details>
+            </SidebarSection>
 
             {/* Extension-contributed sidebar panels */}
             <DynamicSidebarPanels />
-          </div>
-
-          {/* Commit form at bottom of left panel */}
-          <div className="shrink-0 border-t border-ctp-surface0">
-            <CommitForm />
           </div>
         </div>
       </ResizablePanel>
@@ -312,21 +250,26 @@ export function RepositoryView() {
 
       {/* Main area - Blade Container */}
       <ResizablePanel id="blades" defaultSize={80}>
-        <BladeContainer
-          isFocusMode={layoutState.focusedPanel !== null}
-          onToggleFocusMode={() => {
-            const {
-              layoutState: ls,
-              enterFocusMode,
-              exitFocusMode,
-            } = usePreferencesStore.getState();
-            if (ls.focusedPanel) {
-              exitFocusMode();
-            } else {
-              enterFocusMode("blades");
-            }
-          }}
-        />
+        <CommitForm slot={commitFormSlot} />
+        <CommitFormSlotContext.Provider value={setCommitFormSlot}>
+          <BladeContainer
+            isFocusMode={layoutState.focusedPanel !== null}
+            bladeWidths={layoutState.bladeWidths}
+            onBladeResize={setBladeWidth}
+            onToggleFocusMode={() => {
+              const {
+                layoutState: ls,
+                enterFocusMode,
+                exitFocusMode,
+              } = usePreferencesStore.getState();
+              if (ls.focusedPanel) {
+                exitFocusMode();
+              } else {
+                enterFocusMode("blades");
+              }
+            }}
+          />
+        </CommitFormSlotContext.Provider>
       </ResizablePanel>
     </ResizablePanelLayout>
   );

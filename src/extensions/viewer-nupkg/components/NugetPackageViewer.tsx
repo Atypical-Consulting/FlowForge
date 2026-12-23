@@ -7,6 +7,7 @@ import {
   Package,
   User,
 } from "lucide-react";
+import { shortDate } from "@/core/lib/commitDate";
 import { commands } from "../../../bindings";
 import { GithubIcon } from "../../../core/components/icons/GithubIcon";
 import type { ViewerProps } from "../../../core/components/viewers/ViewerRegistry";
@@ -35,6 +36,9 @@ export function NugetPackageViewer({ file }: ViewerProps) {
     queryFn: async () => {
       if (!parsed) return null;
       const result = await commands.fetchNugetInfo(parsed.id);
+      // Not an error: private and local packages are not on NuGet.org
+      if (result.status === "error" && result.error.type === "NotFound")
+        return null;
       if (result.status === "error") throw new Error(result.error.type);
       return result.data;
     },
@@ -61,7 +65,7 @@ export function NugetPackageViewer({ file }: ViewerProps) {
   }
 
   return (
-    <div className="flex-1 flex flex-col overflow-hidden">
+    <div className="h-full flex flex-col overflow-hidden">
       {/* Header */}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-ctp-surface0 bg-ctp-crust">
         <Package className="w-4 h-4 text-ctp-mauve" />
@@ -118,7 +122,7 @@ export function NugetPackageViewer({ file }: ViewerProps) {
                     Published
                   </div>
                   <div className="text-ctp-text font-medium">
-                    {new Date(packageInfo.published).toLocaleDateString()}
+                    {shortDate(Date.parse(packageInfo.published))}
                   </div>
                 </div>
               )}

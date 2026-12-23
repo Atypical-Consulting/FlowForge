@@ -1,3 +1,4 @@
+import { Settings } from "lucide-react";
 import { lazy } from "react";
 import { registerBlade } from "@/framework/layout/bladeRegistry";
 
@@ -7,6 +8,7 @@ const SettingsBlade = lazy(() =>
 
 registerBlade({
   type: "settings",
+  icon: Settings,
   defaultTitle: "Settings",
   component: SettingsBlade,
   lazy: true,

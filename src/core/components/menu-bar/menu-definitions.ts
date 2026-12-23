@@ -1,24 +1,19 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  ArrowDown,
-  ArrowUp,
-  CloudDownload,
-  FileCheck,
+  BarChart3,
+  CircleDot,
   FileText,
   FolderOpen,
   FolderPlus,
-  FolderSearch,
-  GitBranch,
-  GitCommitHorizontal,
+  FolderTree,
   GitFork,
-  History,
-  LayoutGrid,
+  GitPullRequest,
+  GitPullRequestCreate,
   Maximize2,
   PanelLeft,
   Puzzle,
   RefreshCw,
   RotateCcw,
-  Search,
   Settings,
   Sun,
   X,
@@ -29,7 +24,10 @@ export interface MenuItemDef {
   id: string;
   label: string;
   icon?: LucideIcon;
-  shortcut?: string;
+  /**
+   * Command this entry executes. Its registered shortcut is the hint shown
+   * next to the label -- menus never hard-code shortcut strings.
+   */
   commandId: string;
 }
 
@@ -46,6 +44,12 @@ export interface MenuDef {
   items: MenuEntryDef[];
 }
 
+/**
+ * Few entries, and none that another visible control already offers: the header
+ * has Changes, History, the branches, the sync buttons and the palette; the
+ * sidebar has New Branch; the staging panel has its Stage buttons. The palette
+ * has everything. Entries whose command does not apply are not shown.
+ */
 export const menuDefinitions: MenuDef[] = [
   {
     id: "file",
@@ -56,7 +60,6 @@ export const menuDefinitions: MenuDef[] = [
         id: "file-new-repo",
         label: "New Repository...",
         icon: FolderPlus,
-        shortcut: "mod+n",
         commandId: "ext:init-repo:init-repository",
       },
       {
@@ -64,33 +67,37 @@ export const menuDefinitions: MenuDef[] = [
         id: "file-open-repo",
         label: "Open Repository...",
         icon: FolderOpen,
-        shortcut: "mod+o",
-        commandId: "open-repository",
+        commandId: "ext:repository:open-repository",
       },
       {
         type: "action",
         id: "file-clone-repo",
         label: "Clone Repository...",
         icon: GitFork,
-        shortcut: "mod+shift+o",
-        commandId: "clone-repository",
+        commandId: "ext:repository:clone-repository",
       },
       { type: "divider", id: "file-div-1" },
+      {
+        type: "action",
+        id: "file-extensions",
+        label: "Extensions",
+        icon: Puzzle,
+        commandId: "open-extension-manager",
+      },
+      {
+        type: "action",
+        id: "file-settings",
+        label: "Settings",
+        icon: Settings,
+        commandId: "open-settings",
+      },
+      { type: "divider", id: "file-div-2" },
       {
         type: "action",
         id: "file-close-repo",
         label: "Close Repository",
         icon: X,
-        commandId: "close-repository",
-      },
-      { type: "divider", id: "file-div-2" },
-      {
-        type: "action",
-        id: "file-settings",
-        label: "Preferences...",
-        icon: Settings,
-        shortcut: "mod+,",
-        commandId: "open-settings",
+        commandId: "ext:repository:close-repository",
       },
     ],
   },
@@ -100,88 +107,17 @@ export const menuDefinitions: MenuDef[] = [
     items: [
       {
         type: "action",
-        id: "view-changes",
-        label: "Changes",
-        icon: FileText,
-        shortcut: "mod+1",
-        commandId: "show-changes",
-      },
-      {
-        type: "action",
-        id: "view-history",
-        label: "History",
-        icon: History,
-        shortcut: "mod+2",
-        commandId: "show-history",
-      },
-      {
-        type: "action",
-        id: "view-branches",
-        label: "Show Branches",
-        icon: GitBranch,
-        shortcut: "mod+b",
-        commandId: "show-branches",
-      },
-      { type: "divider", id: "view-div-1" },
-      {
-        type: "action",
-        id: "view-command-palette",
-        label: "Command Palette",
-        icon: Search,
-        shortcut: "mod+k",
-        commandId: "command-palette",
-      },
-      {
-        type: "action",
-        id: "view-theme",
-        label: "Toggle Theme",
-        icon: Sun,
-        commandId: "toggle-theme",
-      },
-      {
-        type: "action",
-        id: "view-extensions",
-        label: "Extension Manager",
-        icon: Puzzle,
-        commandId: "open-extension-manager",
-      },
-      { type: "divider", id: "view-div-layout" },
-      {
-        type: "action",
-        id: "view-layout-review",
-        label: "Layout: Review",
-        icon: LayoutGrid,
-        commandId: "layout-preset-review",
-      },
-      {
-        type: "action",
-        id: "view-layout-commit",
-        label: "Layout: Commit",
-        icon: GitCommitHorizontal,
-        commandId: "layout-preset-commit",
-      },
-      {
-        type: "action",
-        id: "view-layout-explore",
-        label: "Layout: Explore",
-        icon: FolderSearch,
-        commandId: "layout-preset-explore",
-      },
-      {
-        type: "action",
-        id: "view-layout-focus",
-        label: "Layout: Focus",
-        icon: Maximize2,
-        commandId: "layout-preset-focus",
-      },
-      { type: "divider", id: "view-div-panels" },
-      {
-        type: "action",
         id: "view-toggle-sidebar",
         label: "Toggle Sidebar",
         icon: PanelLeft,
-        shortcut: "mod+\\",
         commandId: "toggle-sidebar",
+      },
+      {
+        type: "action",
+        id: "view-expand",
+        label: "Expand or Restore Blade",
+        icon: Maximize2,
+        commandId: "toggle-focus-mode",
       },
       {
         type: "action",
@@ -189,6 +125,14 @@ export const menuDefinitions: MenuDef[] = [
         label: "Reset Layout",
         icon: RotateCcw,
         commandId: "reset-layout",
+      },
+      { type: "divider", id: "view-div-1" },
+      {
+        type: "action",
+        id: "view-theme",
+        label: "Toggle Theme",
+        icon: Sun,
+        commandId: "toggle-theme",
       },
     ],
   },
@@ -198,44 +142,46 @@ export const menuDefinitions: MenuDef[] = [
     items: [
       {
         type: "action",
-        id: "repo-fetch",
-        label: "Fetch",
-        icon: CloudDownload,
-        shortcut: "mod+shift+f",
-        commandId: "fetch",
+        id: "repo-browse",
+        label: "Browse Files",
+        icon: FolderTree,
+        commandId: "ext:repository:browse-files",
       },
       {
         type: "action",
-        id: "repo-pull",
-        label: "Pull",
-        icon: ArrowDown,
-        shortcut: "mod+shift+l",
-        commandId: "pull",
+        id: "repo-insights",
+        label: "Insights",
+        icon: BarChart3,
+        commandId: "ext:git-insights:show-insights",
       },
       {
         type: "action",
-        id: "repo-push",
-        label: "Push",
-        icon: ArrowUp,
-        shortcut: "mod+shift+u",
-        commandId: "push",
+        id: "repo-changelog",
+        label: "Generate Changelog",
+        icon: FileText,
+        commandId: "ext:conventional-commits:generate-changelog",
       },
       { type: "divider", id: "repo-div-1" },
       {
         type: "action",
-        id: "repo-stage-all",
-        label: "Stage All",
-        icon: FileCheck,
-        shortcut: "mod+shift+a",
-        commandId: "stage-all",
+        id: "repo-prs",
+        label: "Pull Requests",
+        icon: GitPullRequest,
+        commandId: "ext:github:open-pull-requests",
       },
       {
         type: "action",
-        id: "repo-toggle-amend",
-        label: "Toggle Amend",
-        icon: RotateCcw,
-        shortcut: "mod+shift+m",
-        commandId: "toggle-amend",
+        id: "repo-issues",
+        label: "Issues",
+        icon: CircleDot,
+        commandId: "ext:github:open-issues",
+      },
+      {
+        type: "action",
+        id: "repo-create-pr",
+        label: "Create Pull Request",
+        icon: GitPullRequestCreate,
+        commandId: "ext:github:create-pull-request",
       },
       { type: "divider", id: "repo-div-2" },
       {
@@ -243,21 +189,14 @@ export const menuDefinitions: MenuDef[] = [
         id: "repo-refresh",
         label: "Refresh All",
         icon: RefreshCw,
-        commandId: "refresh-all",
+        commandId: "ext:repository:refresh-all",
       },
-    ],
-  },
-  {
-    id: "branch",
-    label: "Branch",
-    items: [
       {
         type: "action",
-        id: "branch-new",
-        label: "New Branch...",
-        icon: GitBranch,
-        shortcut: "mod+shift+n",
-        commandId: "create-branch",
+        id: "repo-reveal",
+        label: "Reveal in File Manager",
+        icon: FolderOpen,
+        commandId: "ext:repository:reveal",
       },
     ],
   },

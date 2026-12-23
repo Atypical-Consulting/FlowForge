@@ -1,8 +1,13 @@
 import type { StateCreator } from "zustand";
-import type { GitflowConfig, GitflowStatus } from "../../../../bindings";
+import type {
+  GitflowConfig,
+  GitflowInitResult,
+  GitflowStatus,
+} from "../../../../bindings";
 import { commands } from "../../../../bindings";
 import { getErrorMessage } from "../../../lib/errors";
 import type { GitOpsStore } from "./index";
+import { trackFailure, trackRepository } from "./trackRepository";
 import type { GitOpsMiddleware } from "./types";
 
 // Gitflow operations (start/finish/abort) moved to src/extensions/gitflow/machines/
@@ -13,10 +18,15 @@ export interface GitflowSlice {
   gitflowError: string | null;
 
   refreshGitflow: () => Promise<void>;
+  /**
+   * Initialize Gitflow. Resolves with the init result on success (so callers
+   * can tell whether HEAD actually moved) or `null` on failure, in which case
+   * `gitflowError` holds a user-facing message.
+   */
   initGitflow: (
     config: GitflowConfig,
     pushDevelop: boolean,
-  ) => Promise<boolean>;
+  ) => Promise<GitflowInitResult | null>;
   clearGitflowError: () => void;
 }
 
@@ -36,7 +46,9 @@ export const createGitflowSlice: StateCreator<
       undefined,
       "gitOps:gitflow/refresh",
     );
+    const isSameRepository = trackRepository(get, "gitflow");
     const result = await commands.getGitflowStatus();
+    if (!isSameRepository()) return;
     if (result.status === "ok") {
       set(
         { gitflowStatus: result.data, gitflowIsLoading: false },
@@ -57,16 +69,18 @@ export const createGitflowSlice: StateCreator<
       undefined,
       "gitOps:gitflow/init",
     );
+    const belongsElsewhere = trackFailure(get);
     const result = await commands.initGitflow(config, pushDevelop);
     if (result.status === "ok") {
       await get().refreshGitflow();
-      return true;
+      return result.data;
     }
+    if (belongsElsewhere(result.error)) return null;
     set({
       gitflowError: getErrorMessage(result.error),
       gitflowIsLoading: false,
     });
-    return false;
+    return null;
   },
 
   clearGitflowError: () =>

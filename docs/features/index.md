@@ -11,16 +11,16 @@ Start, finish, and manage **feature**, **release**, and **hotfix** branches thro
 View file diffs, stage individual files or hunks, write commit messages, and amend previous commits — all from a unified panel. [Learn more &rarr;](/features/staging)
 
 ### Branch Management
-Create, checkout, rename, merge, and delete branches. Pin frequently used branches and track recent activity. [Learn more &rarr;](/features/branches)
+Create, checkout, merge, and delete branches. Pin frequently used branches and track recent activity. [Learn more &rarr;](/features/branches)
 
-### Commit Topology
-Visualize your repository's commit graph in an interactive node-based view. Select commits to inspect details, navigate history, and understand branch relationships at a glance.
+### Commit History
+One table with a commit per row, beside the graph of its branches and merges. It shows the branches, remotes and tags of each commit, in all branches or only the current one. Search it, read it with the keyboard, and right-click a commit to copy it, switch to its branch, or start a branch or a tag there.
 
 ### Push, Pull & Fetch
 Sync with remotes using dedicated toolbar actions or keyboard shortcuts. Progress indicators keep you informed during network operations.
 
 ### Stash Support
-Save and restore work-in-progress changes with Git stash. Name your stashes for easy identification and apply or drop them as needed.
+Save and restore work-in-progress changes with Git stash. Name your stashes for easy identification and apply or drop them as needed, from the sidebar or from the history, where each stash is above the commit it was made on.
 
 ### Repository Initialization
 Create new Git repositories from any folder with guided `.gitignore` template selection, project type auto-detection, and optional initial commit generation. [Learn more &rarr;](/features/init-repo)
@@ -35,7 +35,7 @@ Before finishing a Gitflow branch, an advisory checklist reminds you of common p
 Connect your local repository to GitHub without leaving FlowForge. Browse and create pull requests, view issues, and manage your GitHub account — all from dedicated blades. Sign in securely via GitHub's Device Flow. [Learn more &rarr;](/features/github-integration)
 
 ### Content Viewers
-Preview Markdown files, source code (via Monaco editor), and 3D models (`.gltf`/`.glb`) directly in FlowForge. Ships as a toggleable built-in extension — when disabled, file previews fall back to plain text display.
+Preview Markdown files, images, source code (via Monaco editor), NuGet packages, and 3D models (`.gltf`/`.glb`) directly in FlowForge. Each viewer is a toggleable built-in extension — when it is disabled, its files fall back to plain text display.
 
 ### Extension Platform
-FlowForge v1.6.0 features a fully extensible platform with four independently toggleable built-in extensions: **GitHub**, **Gitflow**, **Conventional Commits**, and **Content Viewers**. Extensions can contribute context menus, sidebar panels, status bar widgets, toolbar actions, and git operation hooks. Sandbox infrastructure (trust levels, Worker prototype) prepares for future third-party extension safety. [Learn about the API &rarr;](/extension-api)
+Most of FlowForge is made of built-in extensions you can turn on and off, such as **GitHub**, **Gitflow**, **Conventional Commits**, **Worktrees**, and one extension per file viewer. Extensions can contribute context menus, sidebar panels, status bar widgets, toolbar actions, and git operation hooks. Only built-in extensions run for now: FlowForge does not load the code of an extension found in a repository. [Learn about the API &rarr;](/extension-api)

@@ -1,5 +1,12 @@
 import type { StateCreator } from "zustand";
+import { savePreference } from "@/framework/stores/persistence/save";
+import {
+  isString,
+  listOf,
+  listsOf,
+} from "@/framework/stores/persistence/shape";
 import { getStore } from "@/framework/stores/persistence/tauri";
+import { isRecentRepo } from "../../../hooks/useRecentRepos";
 import type { PreferencesStore } from "./index";
 import type { PreferencesMiddleware } from "./types";
 
@@ -13,7 +20,6 @@ export interface NavigationSlice {
   // Persisted state
   navPinnedRepoPaths: string[];
   navRecentBranchesPerRepo: Record<string, string[]>;
-  navLastActiveBranchPerRepo: Record<string, string>;
 
   // Actions -- panel
   toggleNavRepoDropdown: () => void;
@@ -30,11 +36,6 @@ export interface NavigationSlice {
   getNavRecentBranches: (repoPath: string) => string[];
 
   // Actions -- last active branch
-  setNavLastActiveBranch: (
-    repoPath: string,
-    branchName: string,
-  ) => Promise<void>;
-  getNavLastActiveBranch: (repoPath: string) => string | undefined;
 
   // Initialization
   initNavigation: () => Promise<void>;
@@ -50,7 +51,6 @@ export const createNavigationSlice: StateCreator<
   navBranchDropdownOpen: false,
   navPinnedRepoPaths: [],
   navRecentBranchesPerRepo: {},
-  navLastActiveBranchPerRepo: {},
 
   toggleNavRepoDropdown: () => {
     const { navRepoDropdownOpen } = get();
@@ -88,27 +88,15 @@ export const createNavigationSlice: StateCreator<
     const { navPinnedRepoPaths } = get();
     if (navPinnedRepoPaths.includes(path)) return;
     const updated = [...navPinnedRepoPaths, path];
-    try {
-      const store = await getStore();
-      await store.set("nav-pinned-repos", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist pinned repos:", e);
-    }
     set({ navPinnedRepoPaths: updated }, false, "preferences:nav/pinRepo");
+    await savePreference("nav-pinned-repos", updated);
   },
 
   unpinRepo: async (path: string) => {
     const { navPinnedRepoPaths } = get();
     const updated = navPinnedRepoPaths.filter((p) => p !== path);
-    try {
-      const store = await getStore();
-      await store.set("nav-pinned-repos", updated);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist pinned repos:", e);
-    }
     set({ navPinnedRepoPaths: updated }, false, "preferences:nav/unpinRepo");
+    await savePreference("nav-pinned-repos", updated);
   },
 
   isRepoPinned: (path: string) => {
@@ -121,61 +109,52 @@ export const createNavigationSlice: StateCreator<
     const filtered = existing.filter((b) => b !== branchName);
     const updated = [branchName, ...filtered].slice(0, MAX_RECENT_BRANCHES);
     const newMap = { ...navRecentBranchesPerRepo, [repoPath]: updated };
-    try {
-      const store = await getStore();
-      await store.set("nav-recent-branches", newMap);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist recent branches:", e);
-    }
     set(
       { navRecentBranchesPerRepo: newMap },
       false,
       "preferences:nav/addRecentBranch",
     );
+    await savePreference("nav-recent-branches", newMap);
   },
 
   getNavRecentBranches: (repoPath: string) => {
     return get().navRecentBranchesPerRepo[repoPath] || [];
   },
 
-  setNavLastActiveBranch: async (repoPath: string, branchName: string) => {
-    const { navLastActiveBranchPerRepo } = get();
-    const newMap = { ...navLastActiveBranchPerRepo, [repoPath]: branchName };
-    try {
-      const store = await getStore();
-      await store.set("nav-last-active-branch", newMap);
-      await store.save();
-    } catch (e) {
-      console.error("Failed to persist last active branch:", e);
-    }
-    set(
-      { navLastActiveBranchPerRepo: newMap },
-      false,
-      "preferences:nav/setLastActiveBranch",
-    );
-  },
-
-  getNavLastActiveBranch: (repoPath: string) => {
-    return get().navLastActiveBranchPerRepo[repoPath];
-  },
-
   initNavigation: async () => {
     try {
       const store = await getStore();
-      const navPinnedRepoPaths =
-        (await store.get<string[]>("nav-pinned-repos")) || [];
-      const navRecentBranchesPerRepo =
-        (await store.get<Record<string, string[]>>("nav-recent-branches")) ||
-        {};
-      const navLastActiveBranchPerRepo =
-        (await store.get<Record<string, string>>("nav-last-active-branch")) ||
-        {};
+      let navPinnedRepoPaths = listOf(
+        await store.get("nav-pinned-repos"),
+        isString,
+      );
+      // The welcome page used to keep pins of its own, on the recent entries.
+      const recents = listOf(
+        await store.get("recent-repositories"),
+        isRecentRepo,
+      );
+      if (recents.some((r) => r.isPinned)) {
+        navPinnedRepoPaths = [
+          ...new Set([
+            ...navPinnedRepoPaths,
+            ...recents.filter((r) => r.isPinned).map((r) => r.path),
+          ]),
+        ];
+        await store.set("nav-pinned-repos", navPinnedRepoPaths);
+        await store.set(
+          "recent-repositories",
+          recents.map(({ isPinned: _, ...recent }) => recent),
+        );
+        await store.save();
+      }
+      const navRecentBranchesPerRepo = listsOf(
+        await store.get("nav-recent-branches"),
+        isString,
+      );
       set(
         {
           navPinnedRepoPaths,
           navRecentBranchesPerRepo,
-          navLastActiveBranchPerRepo,
         },
         false,
         "preferences:nav/init",

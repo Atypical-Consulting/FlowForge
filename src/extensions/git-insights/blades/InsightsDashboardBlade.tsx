@@ -1,6 +1,7 @@
-import { motion } from "framer-motion";
 import { Activity, BarChart3, GitBranch, Users } from "lucide-react";
+import { motion } from "motion/react";
 import type { ComponentType } from "react";
+import { BladeContentError } from "@/core/blades/_shared";
 import { BranchHealthOverview } from "../components/BranchHealthOverview";
 import { CommitActivityChart } from "../components/CommitActivityChart";
 import { ContributorBreakdown } from "../components/ContributorBreakdown";
@@ -8,22 +9,20 @@ import { RepoStatsCards } from "../components/RepoStatsCards";
 import { TimeRangeSelector } from "../components/TimeRangeSelector";
 import { useInsightsData } from "../hooks/useInsightsData";
 import { useInsightsStore } from "../insightsStore";
+import { countActiveBranches } from "../lib/branchStats";
 
 export function InsightsDashboardBlade() {
-  const { insights, branchHealth, isLoading, error } = useInsightsData();
+  const {
+    insights,
+    branchHealth,
+    branchHealthError,
+    isLoading,
+    error,
+    loadInsights,
+    loadBranchHealth,
+  } = useInsightsData();
   const timeRange = useInsightsStore((s) => s.timeRange);
   const setTimeRange = useInsightsStore((s) => s.setTimeRange);
-
-  if (error) {
-    return (
-      <div className="flex h-full items-center justify-center text-ctp-red">
-        <div className="text-center">
-          <BarChart3 className="mx-auto mb-2 h-8 w-8 opacity-50" />
-          <p className="text-sm">{error}</p>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -39,54 +38,74 @@ export function InsightsDashboardBlade() {
       </div>
 
       {/* Dashboard content */}
-      <div className="flex-1 overflow-y-auto p-5">
-        <motion.div
-          className="flex flex-col gap-5"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.2 }}
-        >
-          {/* Row 1: Stats cards */}
-          <RepoStatsCards
-            insights={insights}
-            branchCount={branchHealth.length}
-            isLoading={isLoading}
-          />
-
-          {/* Row 2: Commit activity chart (full width) */}
-          <DashboardCard
-            title="Commit Activity"
-            icon={Activity}
-            isLoading={isLoading}
+      {error ? (
+        <BladeContentError
+          message="Failed to load the insights"
+          detail={error}
+          onRetry={() => {
+            loadInsights();
+            loadBranchHealth();
+          }}
+        />
+      ) : (
+        <div className="flex-1 overflow-y-auto p-5">
+          <motion.div
+            className="flex flex-col gap-5"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.2 }}
           >
-            {insights && <CommitActivityChart data={insights.dailyCommits} />}
-          </DashboardCard>
+            {/* Row 1: Stats cards */}
+            <RepoStatsCards
+              insights={insights}
+              branchCount={
+                branchHealth && countActiveBranches(branchHealth, timeRange)
+              }
+              timeRange={timeRange}
+              isLoading={isLoading}
+            />
 
-          {/* Row 3: Contributors + Branch Health */}
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+            {/* Row 2: Commit activity chart (full width) */}
             <DashboardCard
-              title="Contributors"
-              icon={Users}
+              title="Commit Activity"
+              icon={Activity}
               isLoading={isLoading}
             >
-              {insights && (
-                <ContributorBreakdown
-                  contributors={insights.contributors}
-                  totalCommits={insights.totalCommits}
-                />
-              )}
+              {insights && <CommitActivityChart data={insights.dailyCommits} />}
             </DashboardCard>
 
-            <DashboardCard
-              title="Branch Health"
-              icon={GitBranch}
-              isLoading={isLoading}
-            >
-              <BranchHealthOverview branches={branchHealth} />
-            </DashboardCard>
-          </div>
-        </motion.div>
-      </div>
+            {/* Row 3: Contributors + Branch Health */}
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+              <DashboardCard
+                title="Contributors"
+                icon={Users}
+                isLoading={isLoading}
+              >
+                {insights && (
+                  <ContributorBreakdown
+                    contributors={insights.contributors}
+                    totalCommits={insights.totalCommits}
+                  />
+                )}
+              </DashboardCard>
+
+              <DashboardCard
+                title="Branch Health"
+                icon={GitBranch}
+                isLoading={!branchHealth && !branchHealthError}
+              >
+                {branchHealth ? (
+                  <BranchHealthOverview branches={branchHealth} />
+                ) : (
+                  <p role="alert" className="text-xs text-ctp-red">
+                    Could not read the branches: {branchHealthError}
+                  </p>
+                )}
+              </DashboardCard>
+            </div>
+          </motion.div>
+        </div>
+      )}
     </div>
   );
 }

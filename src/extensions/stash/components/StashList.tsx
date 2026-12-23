@@ -1,7 +1,10 @@
 import { Archive } from "lucide-react";
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
+import { SidebarListStatus } from "@/core/components/sidebar/SidebarListStatus";
 import { EmptyState } from "@/core/components/ui/EmptyState";
 import { useGitOpsStore as useStashStore } from "@/core/stores/domain/git-ops";
+import { stashActions } from "../stashActions";
 import { StashDialog } from "./StashDialog";
 import { StashItem } from "./StashItem";
 
@@ -17,11 +20,9 @@ export function StashList({
   const {
     stashList: stashes,
     stashIsLoading: isLoading,
+    stashesLoaded: isLoaded,
     stashError: error,
     loadStashes,
-    applyStash,
-    popStash,
-    dropStash,
     clearStashError: clearError,
   } = useStashStore();
 
@@ -29,45 +30,46 @@ export function StashList({
     loadStashes();
   }, [loadStashes]);
 
-  const handleDrop = async (index: number) => {
-    if (window.confirm("Drop this stash? This cannot be undone.")) {
-      await dropStash(index);
-    }
-  };
-
   return (
     <div className="flex flex-col">
-      {error && (
-        <div className="p-3 bg-ctp-red/20 text-ctp-red text-sm">
-          {error}
-          <button type="button" onClick={clearError} className="ml-2 underline">
-            dismiss
-          </button>
-        </div>
-      )}
+      <SidebarListStatus
+        name="stashes"
+        error={error}
+        isLoading={isLoading}
+        isLoaded={isLoaded}
+        onRetry={loadStashes}
+        onDismiss={clearError}
+      />
 
       <div className="p-2 space-y-1">
-        {stashes.length === 0 ? (
+        {stashes.length === 0 && isLoaded ? (
           <EmptyState
             icon={<Archive className="w-full h-full" />}
             title="Nothing stashed!"
             description="Stash changes when you need a clean working tree without committing."
           />
         ) : (
-          stashes.map((stash) => (
-            <StashItem
-              key={stash.oid}
-              stash={stash}
-              onApply={() => applyStash(stash.index)}
-              onPop={() => popStash(stash.index)}
-              onDrop={() => handleDrop(stash.index)}
-              disabled={isLoading}
-            />
-          ))
+          stashes.map((stash) => {
+            const { apply, pop, drop } = stashActions(stash.oid);
+            return (
+              <StashItem
+                key={stash.oid}
+                stash={stash}
+                onApply={apply}
+                onPop={pop}
+                onDrop={drop}
+              />
+            );
+          })
         )}
       </div>
 
-      {showSaveDialog && <StashDialog onClose={onCloseSaveDialog} />}
+      {/* Portalled: a closed sidebar section hides everything inside it. */}
+      {showSaveDialog &&
+        createPortal(
+          <StashDialog onClose={onCloseSaveDialog} />,
+          document.body,
+        )}
     </div>
   );
 }

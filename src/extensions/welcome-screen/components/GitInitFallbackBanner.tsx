@@ -1,9 +1,11 @@
-import { motion } from "framer-motion";
 import { FolderGit2, GitBranch, Info, Loader2 } from "lucide-react";
+import { motion } from "motion/react";
 import { useState } from "react";
 import { fadeInUp } from "@/framework/theme/animations";
 import { commands } from "../../../bindings";
 import { Button } from "../../../core/components/ui/button";
+import { getErrorMessage } from "../../../core/lib/errors";
+import { pathBaseName } from "../../../core/lib/utils";
 
 interface GitInitFallbackBannerProps {
   path: string;
@@ -16,7 +18,7 @@ export function GitInitFallbackBanner({
   onDismiss,
   onComplete,
 }: GitInitFallbackBannerProps) {
-  const folderName = path.split("/").pop() || path.split("\\").pop() || path;
+  const folderName = pathBaseName(path);
 
   const [isInitializing, setIsInitializing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,9 +27,11 @@ export function GitInitFallbackBanner({
     setIsInitializing(true);
     setError(null);
     try {
-      const result = await commands.gitInit(path, "main");
+      const config = await commands.getGitGlobalConfig();
+      const branch = config.status === "ok" && config.data.defaultBranch;
+      const result = await commands.gitInit(path, branch || "main");
       if (result.status === "error") {
-        setError(String(result.error));
+        setError(getErrorMessage(result.error));
         return;
       }
       onComplete(path);

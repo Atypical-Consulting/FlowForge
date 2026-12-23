@@ -1,5 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
+import { copyText } from "@/core/lib/copyText";
 import { cn } from "@/framework/lib/utils";
 import { CommitTypeIcon } from "../../../../commits/components/CommitTypeIcon";
 import type { ConventionalCommitType } from "../../../lib/commit-type-theme";
@@ -13,7 +14,7 @@ export function ChangelogPreview({ changelog }: ChangelogPreviewProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(changelog.markdown);
+    if (!(await copyText(changelog.markdown))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

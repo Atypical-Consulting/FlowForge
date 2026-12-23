@@ -2,16 +2,17 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import type { FileChange } from "../../../../bindings";
 import { FileItem } from "./FileItem";
+import { chunksOf, LazyRows } from "./LazyRows";
 
 interface FileListProps {
   title: string;
   files: FileChange[];
   section: "staged" | "unstaged" | "untracked";
   defaultExpanded?: boolean;
-  onStageAll?: () => void;
-  onUnstageAll?: () => void;
-  onBulkStage?: (paths: string[]) => void;
-  onBulkUnstage?: (paths: string[]) => void;
+  /** What the button of the header says: it takes every file of the list. */
+  actionLabel: string;
+  /** Stages, or unstages in the staged section, the given files */
+  onAction: (files: FileChange[]) => void;
   partiallyStagedPaths?: Set<string>;
 }
 
@@ -20,10 +21,8 @@ export function FileList({
   files,
   section,
   defaultExpanded = true,
-  onStageAll,
-  onUnstageAll,
-  onBulkStage,
-  onBulkUnstage,
+  actionLabel,
+  onAction,
   partiallyStagedPaths,
 }: FileListProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
@@ -41,72 +40,56 @@ export function FileList({
     });
   }, []);
 
+  // Ticked files may have been staged, reverted or filtered out since.
+  const selected = files.filter((f) => selectedPaths.has(f.path));
+
   const handleSelectAll = useCallback(() => {
-    if (selectedPaths.size === files.length) {
+    if (selected.length === files.length) {
       setSelectedPaths(new Set());
     } else {
       setSelectedPaths(new Set(files.map((f) => f.path)));
     }
-  }, [selectedPaths.size, files]);
+  }, [selected.length, files]);
 
   const handleBulkAction = useCallback(() => {
-    const paths = Array.from(selectedPaths);
-    if (paths.length === 0) return;
-    if (section === "staged") {
-      onBulkUnstage?.(paths);
-    } else {
-      onBulkStage?.(paths);
-    }
+    onAction(selected);
     setSelectedPaths(new Set());
-  }, [selectedPaths, section, onBulkStage, onBulkUnstage]);
+  }, [selected, onAction]);
 
   if (files.length === 0) return null;
 
-  const allSelected = selectedPaths.size === files.length;
-  const someSelected = selectedPaths.size > 0;
+  const allSelected = selected.length === files.length;
+  const someSelected = selected.length > 0;
 
   return (
     <div className="mb-2">
-      <button
-        type="button"
-        className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-ctp-surface0/30 w-full text-left"
-        onClick={() => setExpanded(!expanded)}
-      >
-        {expanded ? (
-          <ChevronDown className="w-4 h-4 text-ctp-overlay1" />
-        ) : (
-          <ChevronRight className="w-4 h-4 text-ctp-overlay1" />
-        )}
-        <span className="text-sm font-medium text-ctp-subtext1">{title}</span>
-        <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded">
-          {files.length}
-        </span>
+      <div className="flex items-center gap-2 pr-3 hover:bg-ctp-surface0/30">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-3 cursor-pointer text-left"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? (
+            <ChevronDown className="w-4 h-4 text-ctp-overlay1" />
+          ) : (
+            <ChevronRight className="w-4 h-4 text-ctp-overlay1" />
+          )}
+          <span className="text-sm font-medium text-ctp-subtext1">{title}</span>
+          <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded">
+            {files.length}
+          </span>
+        </button>
 
-        {section === "staged" && onUnstageAll && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onUnstageAll();
-            }}
-            className="ml-auto text-xs text-ctp-overlay1 hover:text-ctp-text"
-          >
-            Unstage All
-          </button>
-        )}
-        {section !== "staged" && onStageAll && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onStageAll();
-            }}
-            className="ml-auto text-xs text-ctp-overlay1 hover:text-ctp-text"
-          >
-            Stage All
-          </button>
-        )}
-      </button>
+        <button
+          type="button"
+          onClick={() => onAction(files)}
+          className="text-xs text-ctp-subtext0 hover:text-ctp-text"
+          title={`${actionLabel} files`}
+        >
+          {actionLabel}
+        </button>
+      </div>
 
       {expanded && (
         <div className="border-l border-ctp-surface0 ml-3">
@@ -139,20 +122,27 @@ export function FileList({
                 }`}
               >
                 {section === "staged"
-                  ? `Unstage Selected (${selectedPaths.size})`
-                  : `Stage Selected (${selectedPaths.size})`}
+                  ? `Unstage selected (${selected.length})`
+                  : `Stage selected (${selected.length})`}
               </button>
             )}
           </div>
-          {files.map((file) => (
-            <FileItem
-              key={file.path}
-              file={file}
-              section={section}
-              checked={selectedPaths.has(file.path)}
-              onCheckChange={handleCheckChange}
-              isPartiallyStaged={partiallyStagedPaths?.has(file.path)}
-            />
+          {chunksOf(files).map((chunk, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the list
+            <LazyRows key={i} files={chunk} rowHeight={32}>
+              {() =>
+                chunk.map((file) => (
+                  <FileItem
+                    key={file.path}
+                    file={file}
+                    section={section}
+                    checked={selectedPaths.has(file.path)}
+                    onCheckChange={handleCheckChange}
+                    isPartiallyStaged={partiallyStagedPaths?.has(file.path)}
+                  />
+                ))
+              }
+            </LazyRows>
           ))}
         </div>
       )}

@@ -23,17 +23,21 @@ import { useToolbarOverflow } from "./useToolbarOverflow";
  */
 export function Toolbar() {
   // Subscribe to registry changes for reactivity
-  const _actions = useToolbarRegistry((s) => s.items);
-  const _visibilityTick = useToolbarRegistry((s) => s.visibilityTick);
+  const actions = useToolbarRegistry((s) => s.items);
+  const visibilityTick = useToolbarRegistry((s) => s.visibilityTick);
   const hiddenActions = usePreferencesStore(
     (s) => s.settingsData.toolbar?.hiddenActions ?? [],
   );
-  // Subscribe to repoStatus so when() conditions re-evaluate on repo change
-  const _repoStatus = useRepositoryStore((s) => s.repoStatus);
-
-  const { containerRef, visibleCount } = useToolbarOverflow();
+  // when() and status() read the git store imperatively (repository open, undo
+  // available, commits to push): re-evaluate them whenever that store changes.
+  const content = useRepositoryStore(() =>
+    Array.from(actions.values(), (a) =>
+      a.when?.() === false ? "" : `${a.id} ${a.status?.().label ?? ""}`,
+    ).join(),
+  );
 
   // Build the flattened ordered action list
+  // biome-ignore lint/correctness/useExhaustiveDependencies: actions/visibilityTick/content are intentional recompute triggers — getGroupedToolbarActions() reads the registry and evaluates when() imperatively.
   const { orderedActions, groupBoundaries } = useMemo(() => {
     const grouped = getGroupedToolbarActions();
     const ordered: ToolbarAction[] = [];
@@ -49,8 +53,12 @@ export function Toolbar() {
     }
 
     return { orderedActions: ordered, groupBoundaries: boundaries };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- repoStatus + visibilityTick trigger when() re-eval
-  }, [hiddenActions]);
+  }, [hiddenActions, actions, visibilityTick, content]);
+
+  const { containerRef, visibleCount } = useToolbarOverflow(
+    orderedActions,
+    content,
+  );
 
   // Split into inline and overflowed
   const inlineActions = orderedActions.slice(0, visibleCount);
@@ -75,7 +83,11 @@ export function Toolbar() {
       aria-label="Main toolbar"
       aria-orientation="horizontal"
       onKeyDown={handleKeyDown}
-      className="flex items-center gap-1"
+      // Width comes from the header (flex-1 min-w-0), never from the content:
+      // overflow measurement relies on it (see useToolbarOverflow). The minimum
+      // is what the actions were measured to need, within reason; only the
+      // overflow trigger in a small window.
+      className="flex flex-1 min-w-12 md:min-w-[min(var(--toolbar-width,18rem),16rem)] lg:min-w-[min(var(--toolbar-width,18rem),22rem)] xl:min-w-[min(var(--toolbar-width,18rem),32rem)] h-full items-center justify-end gap-1"
     >
       {groupBoundaries.map(({ group, startIndex }, groupIdx) => {
         // Determine which actions from this group are still inline
@@ -101,7 +113,7 @@ export function Toolbar() {
             {groupInline.map((action, i) => {
               const itemIndex = startGlobal + i;
 
-              // Custom widget rendering (used by ThemeToggle, extension badges, etc.)
+              // Custom widget rendering (used by status and extension badges, etc.)
               if (action.renderCustom) {
                 return (
                   <div key={action.id} data-toolbar-item>
@@ -122,12 +134,7 @@ export function Toolbar() {
         );
       })}
 
-      {overflowedActions.length > 0 && (
-        <ToolbarOverflowMenu
-          actions={overflowedActions}
-          count={overflowedActions.length}
-        />
-      )}
+      <ToolbarOverflowMenu actions={overflowedActions} />
     </div>
   );
 }

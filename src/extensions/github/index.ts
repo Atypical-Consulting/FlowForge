@@ -34,6 +34,16 @@ let IssueListBlade: React.ComponentType<any> | null = null;
 let IssueDetailBlade: React.ComponentType<any> | null = null;
 let CreatePullRequestBlade: React.ComponentType<any> | null = null;
 
+/** What GitHub has is only asked for, and shown, while signed in. */
+function whileSignedIn(Blade: React.ComponentType<any>) {
+  return function SignedInBlade(props: Record<string, unknown>) {
+    const isAuthenticated = useGitHubStore((s) => s.isAuthenticated);
+    return isAuthenticated
+      ? createElement(Blade, props)
+      : createElement(GitHubAccountBlade!);
+  };
+}
+
 async function ensureComponents(): Promise<void> {
   if (!GitHubAuthBlade) {
     const authMod = await import("./blades/GitHubAuthBlade");
@@ -76,6 +86,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
   // Register blades
   api.registerBlade({
     type: "sign-in",
+    icon: GithubIcon,
     title: "GitHub Sign In",
     component: GitHubAuthBlade!,
     singleton: true,
@@ -85,6 +96,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "account",
+    icon: GithubIcon,
     title: "GitHub Account",
     component: GitHubAccountBlade!,
     singleton: true,
@@ -94,8 +106,9 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "pull-requests",
+    icon: GitPullRequest,
     title: "Pull Requests",
-    component: PullRequestListBlade!,
+    component: whileSignedIn(PullRequestListBlade!),
     singleton: true,
     wrapInPanel: true,
     showBack: true,
@@ -103,8 +116,9 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "pull-request",
+    icon: GitPullRequest,
     title: "Pull Request",
-    component: PullRequestDetailBlade!,
+    component: whileSignedIn(PullRequestDetailBlade!),
     singleton: false,
     wrapInPanel: true,
     showBack: true,
@@ -112,8 +126,9 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "issues",
+    icon: CircleDot,
     title: "Issues",
-    component: IssueListBlade!,
+    component: whileSignedIn(IssueListBlade!),
     singleton: true,
     wrapInPanel: true,
     showBack: true,
@@ -121,8 +136,9 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "issue",
+    icon: CircleDot,
     title: "Issue",
-    component: IssueDetailBlade!,
+    component: whileSignedIn(IssueDetailBlade!),
     singleton: false,
     wrapInPanel: true,
     showBack: true,
@@ -130,6 +146,7 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "create-pr",
+    icon: GitPullRequestCreate,
     title: "Create Pull Request",
     component: CreatePullRequestBlade!,
     singleton: true,
@@ -145,6 +162,15 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     icon: GithubIcon,
     action: () => openBlade("ext:github:sign-in", {}),
     enabled: () => !useGitHubStore.getState().isAuthenticated,
+  });
+
+  api.registerCommand({
+    id: "account",
+    title: "GitHub Account",
+    category: "GitHub",
+    icon: GithubIcon,
+    action: () => openBlade("ext:github:account", {}),
+    enabled: () => useGitHubStore.getState().isAuthenticated,
   });
 
   api.registerCommand({
@@ -230,71 +256,6 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
       createElement(GitHubStatusButton!, { tabIndex }),
   });
 
-  api.contributeToolbar({
-    id: "open-pull-requests",
-    label: "Pull Requests",
-    icon: GitPullRequest,
-    group: "views",
-    priority: 50,
-    when: () => {
-      const { isAuthenticated, detectedRemotes } = useGitHubStore.getState();
-      return isAuthenticated && detectedRemotes.length > 0;
-    },
-    execute: () => {
-      const remote = getSelectedRemote();
-      if (remote)
-        openBlade("ext:github:pull-requests", {
-          owner: remote.owner,
-          repo: remote.repo,
-        });
-    },
-  });
-
-  api.contributeToolbar({
-    id: "open-issues",
-    label: "Issues",
-    icon: CircleDot,
-    group: "views",
-    priority: 45,
-    when: () => {
-      const { isAuthenticated, detectedRemotes } = useGitHubStore.getState();
-      return isAuthenticated && detectedRemotes.length > 0;
-    },
-    execute: () => {
-      const remote = getSelectedRemote();
-      if (remote)
-        openBlade("ext:github:issues", {
-          owner: remote.owner,
-          repo: remote.repo,
-        });
-    },
-  });
-
-  api.contributeToolbar({
-    id: "create-pr",
-    label: "Create Pull Request",
-    icon: GitPullRequestCreate,
-    group: "views",
-    priority: 55,
-    when: () => {
-      const { isAuthenticated, detectedRemotes } = useGitHubStore.getState();
-      const repo = useRepositoryStore.getState();
-      return (
-        isAuthenticated &&
-        detectedRemotes.length > 0 &&
-        !!repo.repoStatus?.branchName
-      );
-    },
-    execute: () => {
-      const remote = getSelectedRemote();
-      if (remote)
-        openBlade("ext:github:create-pr", {
-          owner: remote.owner,
-          repo: remote.repo,
-        });
-    },
-  });
-
   // Restore session from keychain on startup
   useGitHubStore.getState().checkAuth();
 
@@ -307,15 +268,31 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
       prevRepoPath = currentPath;
       // Clear cached GitHub data from previous repo
       queryClient.removeQueries({ queryKey: ["ext:github"] });
-      if (currentPath) {
-        // Repo opened -- detect remotes
-        useGitHubStore.getState().detectRemotes();
-      } else {
-        // Repo closed -- clear remotes
-        useGitHubStore.getState().resetRemotes();
-      }
+      // The previous repository's remotes and selection are void from here
+      useGitHubStore.getState().resetRemotes();
+      if (currentPath) useGitHubStore.getState().detectRemotes();
     }
   });
+
+  // Every answer used up some of the quota: keep the figures shown (and the
+  // low-quota warning) in step. Asking for them is free.
+  const unsubQuota = queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.action.type === "success" &&
+      event.query.queryKey[0] === "ext:github"
+    )
+      useGitHubStore.getState().checkRateLimit();
+  });
+  api.onDispose(unsubQuota);
+
+  // A remote may have been added in a terminal while the app was open
+  const onFocus = () => {
+    if (useRepositoryStore.getState().repoStatus)
+      useGitHubStore.getState().detectRemotes();
+  };
+  window.addEventListener("focus", onFocus);
+  api.onDispose(() => window.removeEventListener("focus", onFocus));
 
   // Refresh toolbar visibility when auth or remotes change
   unsubGitHubWatch = useGitHubStore.subscribe((state, prevState) => {

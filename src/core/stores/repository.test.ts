@@ -1,3 +1,4 @@
+import { useToastStore } from "@/framework/stores/toast";
 import { createRepoStatus, err, ok } from "../test-utils/mocks/tauri-commands";
 import { useGitOpsStore as useRepositoryStore } from "./domain/git-ops";
 
@@ -52,6 +53,31 @@ describe("useRepositoryStore", () => {
     expect(state.repoStatus).toBeNull();
     expect(state.repoIsLoading).toBe(false);
     expect(state.repoError).toBeTruthy();
+  });
+
+  it("keeps the open repository when another one cannot be opened", async () => {
+    await useRepositoryStore.getState().openRepository("/test/repo");
+    mockCommands.openRepository.mockResolvedValueOnce(
+      err({ type: "PathNotFound", message: "/gone" }),
+    );
+
+    expect(await useRepositoryStore.getState().switchToWorktree("/gone")).toBe(
+      false,
+    );
+
+    const state = useRepositoryStore.getState();
+    expect(state.repoStatus?.repoPath).toBe("/test/repo");
+    expect(state.repoIsLoading).toBe(false);
+    expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+      "Could not switch to this worktree: Path '/gone' does not exist",
+    ]);
+  });
+
+  it("keeps the same status object when a refresh changes nothing", async () => {
+    await useRepositoryStore.getState().openRepository("/test/repo");
+    const before = useRepositoryStore.getState().repoStatus;
+    await useRepositoryStore.getState().refreshRepoStatus();
+    expect(useRepositoryStore.getState().repoStatus).toBe(before);
   });
 
   it("resets state between tests (auto-reset verification)", () => {

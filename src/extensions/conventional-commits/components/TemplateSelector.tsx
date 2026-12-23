@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   Bug,
@@ -8,6 +7,7 @@ import {
   Sparkles,
   Workflow,
 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/framework/lib/utils";
 import { BUILTIN_TEMPLATES } from "../lib/commit-templates";
 import type { CommitTemplate } from "../store";
@@ -76,7 +76,7 @@ export function TemplateSelector({
           exit={{ opacity: 0 }}
           className="flex items-center gap-1.5 text-xs text-ctp-overlay1"
         >
-          <span className="px-2 py-0.5 rounded-full bg-ctp-surface1 text-ctp-subtext0">
+          <span className="px-2 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text">
             Template:{" "}
             {BUILTIN_TEMPLATES.find((t) => t.id === activeTemplateId)?.label}
           </span>

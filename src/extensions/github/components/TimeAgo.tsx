@@ -2,11 +2,11 @@
  * Relative timestamp display for GitHub dates.
  *
  * Computes and displays a human-readable relative time string
- * from an ISO 8601 date. Does NOT use setInterval for updates --
- * the timestamp is re-rendered when the parent re-renders
- * (e.g., from a TanStack Query refetch), avoiding unnecessary timers.
+ * from an ISO 8601 date.
  */
 
+import { useMinute } from "@/core/hooks/useMinute";
+import { fullDate } from "@/core/lib/commitDate";
 import { cn } from "@/framework/lib/utils";
 
 interface TimeAgoProps {
@@ -41,13 +41,14 @@ function computeRelativeTime(dateStr: string): string {
 }
 
 export function TimeAgo({ date, className }: TimeAgoProps) {
+  useMinute();
   const relativeText = computeRelativeTime(date);
 
   return (
     <time
       dateTime={date}
-      title={new Date(date).toLocaleString()}
-      className={cn("text-xs text-ctp-overlay0", className)}
+      title={fullDate(Date.parse(date))}
+      className={cn("whitespace-nowrap text-xs text-ctp-overlay0", className)}
     >
       {relativeText}
     </time>

@@ -1,8 +1,8 @@
-import { FileText, History, Search } from "lucide-react";
+import { FileText, History, PenLine, Search } from "lucide-react";
 import { registerCommand } from "@/framework/command-palette/commandRegistry";
 import { usePaletteStore as useCommandPaletteStore } from "@/framework/command-palette/paletteStore";
-import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { showHistory } from "../lib/historyNavigation";
 import { useGitOpsStore as useRepositoryStore } from "../stores/domain/git-ops";
 
 registerCommand({
@@ -20,7 +20,7 @@ registerCommand({
 registerCommand({
   id: "show-changes",
   title: "Show Changes",
-  description: "Switch to the staging (changes) view",
+  description: "See, stage and compare the uncommitted changes",
   category: "Navigation",
   shortcut: "mod+1",
   icon: FileText,
@@ -31,20 +31,26 @@ registerCommand({
 });
 
 registerCommand({
+  id: "write-commit-message",
+  title: "Write Commit Message",
+  description: "Go to the message of the next commit, in Changes",
+  category: "Navigation",
+  icon: PenLine,
+  action: () => {
+    document.dispatchEvent(new CustomEvent("focus-commit-message"));
+  },
+  enabled: () => !!useRepositoryStore.getState().repoStatus,
+});
+
+registerCommand({
   id: "show-history",
   title: "Show History",
-  description: "Switch to the topology (history) view",
+  description: "Show the commits and their branches",
   category: "Navigation",
   shortcut: "mod+2",
   icon: History,
   action: () => {
-    const hasTopology = useBladeRegistry.getState().items.has("topology-graph");
-    if (hasTopology) {
-      getNavigationActor().send({
-        type: "SWITCH_WORKFLOW",
-        workflow: "topology",
-      });
-    }
+    showHistory();
   },
   enabled: () => !!useRepositoryStore.getState().repoStatus,
 });

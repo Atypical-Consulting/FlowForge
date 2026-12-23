@@ -6,7 +6,9 @@ Open Settings with **Cmd/Ctrl + ,** or through the command palette. Settings are
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| Default tab | The tab shown when opening a repository (`changes`, `history`, or `topology`). | `changes` |
+| Default view | The view shown when opening a repository: Changes or History (`changes` or `history`). | `changes` |
+
+The history itself remembers the width of its columns, and whether it shows all branches or the current one.
 
 ## Git
 
@@ -29,8 +31,8 @@ Configure your global Git identity used for commits:
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| Editor | External editor command for opening files. | _(empty)_ |
-| Terminal | External terminal command for opening the repository folder. | _(empty)_ |
+| External editor | Pick one from the list or enter a custom path. Nothing uses it yet: it is kept for a future version. | _(empty)_ |
+| External terminal | Terminal used by **Open in terminal** on a recent repository of the welcome page: pick one from the list or enter a custom path. Empty, it is the one of the system. | _(empty)_ |
 
 ## Review
 
@@ -46,4 +48,10 @@ Each section supports adding custom items, deleting items, and resetting to defa
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| Theme | Choose between Catppuccin flavors: Latte, Frappe, Macchiato, or Mocha. | `mocha` |
+| Theme | **Light** (Catppuccin Latte), **Dark** (Catppuccin Mocha), or **System** to follow your operating system. | System |
+| Window title bar | Whether FlowForge shows its own title bar. **Auto** hides it on Linux tiling compositors. | Auto |
+| Pictures of the authors | The pictures in the history and the insights come from [gravatar.com](https://gravatar.com), which gets a hash of the email address of each author shown. Turned off, FlowForge shows initials and sends nothing. | On |
+
+## Toolbar
+
+Choose which actions appear in the toolbar. All of them stay in the command palette.

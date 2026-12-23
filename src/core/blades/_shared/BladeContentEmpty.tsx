@@ -19,7 +19,7 @@ export function BladeContentEmpty({
   detail,
 }: BladeContentEmptyProps) {
   return (
-    <div className="flex-1 flex flex-col items-center justify-center gap-3 text-ctp-subtext0">
+    <div className="flex-1 h-full flex flex-col items-center justify-center gap-3 text-ctp-subtext0">
       <Icon className="w-10 h-10 text-ctp-overlay0" />
       <p className="text-sm">{message}</p>
       {detail && <p className="text-xs text-ctp-overlay0">{detail}</p>}

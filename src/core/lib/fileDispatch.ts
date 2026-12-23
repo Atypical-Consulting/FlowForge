@@ -67,7 +67,9 @@ const BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
 ]);
 
 function getExtension(filePath: string): string {
-  return filePath.split(".").pop()?.toLowerCase() ?? "";
+  const name = filePath.split("/").pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  return dot === -1 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
 /**
@@ -87,7 +89,7 @@ export function bladeTypeForFile(
 
   // Context-aware fallback
   if (context === "browse") {
-    return "viewer-plaintext";
+    return "viewer-code";
   }
 
   return "diff"; // Staging/commit context defaults to diff view

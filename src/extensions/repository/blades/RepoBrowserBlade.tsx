@@ -1,15 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
+import { useBlade } from "@/framework/layout/bladeContext";
 import { getBladeRegistration } from "@/framework/layout/bladeRegistry";
 import type { RepoFileEntry } from "../../../bindings";
 import { commands } from "../../../bindings";
 import { BladeContentEmpty } from "../../../core/blades/_shared/BladeContentEmpty";
 import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
 import { BladeContentLoading } from "../../../core/blades/_shared/BladeContentLoading";
+import {
+  chunksOf,
+  LazyRows,
+  ROWS_PER_CHUNK,
+} from "../../../core/blades/_shared/LazyRows";
 import { FileTypeIcon } from "../../../core/components/icons/FileTypeIcon";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { bladeTypeForFile } from "../../../core/lib/fileDispatch";
+import { orThrow } from "../../../core/lib/orThrow";
+import { useGitOpsStore } from "../../../core/stores/domain/git-ops";
+import { formatBytes } from "../lib/formatBytes";
+
+const ROW_HEIGHT = 32;
 
 interface RepoBrowserBladeProps {
   path?: string;
@@ -17,6 +28,10 @@ interface RepoBrowserBladeProps {
 
 export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
   const { pushBlade, replaceBlade } = useBladeNavigation();
+  const repoPath = useGitOpsStore((s) => s.repoStatus?.repoPath);
+  const openPath = useBlade()?.child?.props as
+    | { filePath?: string }
+    | undefined;
   const [focusedIndex, setFocusedIndex] = useState(0);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -26,26 +41,17 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
     error,
     refetch,
   } = useQuery({
-    queryKey: ["repoFiles", path],
-    queryFn: async () => {
-      const result = await commands.listRepoFiles(path);
-      if (result.status === "ok") {
-        return result.data;
-      }
-      throw new Error("Failed to load directory contents");
-    },
-    staleTime: 30_000,
+    queryKey: ["repoFiles", repoPath, path],
+    queryFn: () => orThrow(commands.listRepoFiles(path)),
+    // Commits and checkouts change the tree: always re-read on mount
+    staleTime: 0,
   });
 
-  // Reset focus when path changes
-  useEffect(() => {
-    setFocusedIndex(0);
-  }, []);
-
-  // Focus the item when focusedIndex changes
+  // Focus the current item when it changes and once the directory has loaded
+  // biome-ignore lint/correctness/useExhaustiveDependencies: isLoading is the trigger, the rows only exist after it
   useEffect(() => {
     itemRefs.current[focusedIndex]?.focus();
-  }, [focusedIndex]);
+  }, [focusedIndex, isLoading]);
 
   const navigateToDirectory = useCallback(
     (dirPath: string) => {
@@ -148,18 +154,37 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
           onKeyDown={handleKeyDown}
           tabIndex={0}
         >
-          {entries.map((entry, index) => (
-            <FileRow
-              key={entry.path}
-              entry={entry}
-              isFocused={index === focusedIndex}
-              onClick={() => openFile(entry)}
-              onFocus={() => setFocusedIndex(index)}
-              ref={(el) => {
-                itemRefs.current[index] = el;
-              }}
-            />
-          ))}
+          {chunksOf(entries).map((chunk, i) => {
+            const start = i * ROWS_PER_CHUNK;
+            return (
+              <LazyRows
+                key={start}
+                height={chunk.length * ROW_HEIGHT}
+                isNeeded={
+                  focusedIndex >= start && focusedIndex < start + ROWS_PER_CHUNK
+                }
+              >
+                {() =>
+                  chunk.map((entry, j) => {
+                    const index = start + j;
+                    return (
+                      <FileRow
+                        key={entry.path}
+                        entry={entry}
+                        isFocused={index === focusedIndex}
+                        isOpen={entry.path === openPath?.filePath}
+                        onClick={() => openFile(entry)}
+                        onFocus={() => setFocusedIndex(index)}
+                        ref={(el) => {
+                          itemRefs.current[index] = el;
+                        }}
+                      />
+                    );
+                  })
+                }
+              </LazyRows>
+            );
+          })}
         </div>
       )}
     </div>
@@ -171,12 +196,13 @@ export function RepoBrowserBlade({ path = "" }: RepoBrowserBladeProps) {
 interface FileRowProps {
   entry: RepoFileEntry;
   isFocused: boolean;
+  isOpen: boolean;
   onClick: () => void;
   onFocus: () => void;
 }
 
 const FileRow = forwardRef<HTMLButtonElement, FileRowProps>(function FileRow(
-  { entry, isFocused, onClick, onFocus },
+  { entry, isFocused, isOpen, onClick, onFocus },
   ref,
 ) {
   return (
@@ -184,15 +210,15 @@ const FileRow = forwardRef<HTMLButtonElement, FileRowProps>(function FileRow(
       ref={ref}
       type="button"
       role="option"
-      aria-selected={false}
+      aria-selected={isOpen}
       onClick={onClick}
       onFocus={onFocus}
       tabIndex={isFocused ? 0 : -1}
       className={`
           w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-sm
           hover:bg-ctp-surface0/50 transition-colors
-          focus:bg-ctp-surface0/50 focus:outline-none focus:ring-1 focus:ring-ctp-blue/50 focus:ring-inset
-          ${isFocused ? "bg-ctp-surface0/30" : ""}
+          focus:bg-ctp-surface0/50 focus:outline-none focus:ring-1 focus:ring-ctp-blue focus:ring-inset
+          ${isOpen ? "bg-ctp-blue/20" : isFocused ? "bg-ctp-surface0/30" : ""}
         `}
     >
       <FileTypeIcon path={entry.name} isDirectory={entry.isDir} />
@@ -202,15 +228,9 @@ const FileRow = forwardRef<HTMLButtonElement, FileRowProps>(function FileRow(
       </span>
       {!entry.isDir && entry.size > 0 && (
         <span className="text-xs text-ctp-overlay0 tabular-nums shrink-0">
-          {formatFileSize(entry.size)}
+          {formatBytes(entry.size)}
         </span>
       )}
     </button>
   );
 });
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}

@@ -1,3 +1,4 @@
+import { copyText } from "@/core/lib/copyText";
 /**
  * Device code display for the GitHub OAuth Device Flow.
  *
@@ -38,14 +39,9 @@ export function DeviceCodeDisplay({
   }, [expiresAt]);
 
   const handleCopy = async () => {
-    try {
-      // Use navigator.clipboard (works in Tauri webview and browsers)
-      await navigator.clipboard.writeText(userCode);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Silently fail if clipboard is unavailable
-    }
+    if (!(await copyText(userCode))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
 
   const handleOpenBrowser = async () => {

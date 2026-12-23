@@ -1,14 +1,19 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileCheck, FolderTree, List } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { FileChange } from "../../../../bindings";
+import { useCallback, useEffect, useMemo } from "react";
 import { commands } from "../../../../bindings";
 import { Button } from "../../../components/ui/button";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Skeleton } from "../../../components/ui/Skeleton";
-import { formatShortcut } from "../../../hooks/useKeyboardShortcuts";
+import { getErrorMessage } from "../../../lib/errors";
 import { cn } from "../../../lib/utils";
 import { useUIStore as useStagingStore } from "../../../stores/domain/ui-state";
+import { useStagingActions } from "../hooks/useStagingActions";
+import {
+  isConflicted,
+  listedFiles,
+  sectionActionLabel,
+} from "../utils/listedFiles";
 import { FileList } from "./FileList";
 import { FileTreeSearch } from "./FileTreeSearch";
 import { FileTreeView } from "./FileTreeView";
@@ -21,12 +26,21 @@ export function StagingPanel() {
     stagingSelectedFile: selectedFile,
     stagingSelectedSection: selectedSection,
     selectFile,
-    stagingFileListScrollTop: fileListScrollTop,
     setStagingFileListScrollTop: setFileListScrollTop,
+    stagingFilter: searchFilter,
+    setStagingFilter: setSearchFilter,
+    stagingConflictsOnly: showConflictsOnly,
+    setStagingConflictsOnly: setShowConflictsOnly,
   } = useStagingStore();
-  const [searchFilter, setSearchFilter] = useState("");
-  const [showConflictsOnly, setShowConflictsOnly] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  // On the element, not on the panel: it only exists once the status is there.
+  const keepScroll = useCallback(
+    (list: HTMLDivElement | null) => {
+      if (!list) return;
+      list.scrollTop = useStagingStore.getState().stagingFileListScrollTop;
+      return () => setFileListScrollTop(list.scrollTop);
+    },
+    [setFileListScrollTop],
+  );
 
   const {
     data: result,
@@ -38,29 +52,11 @@ export function StagingPanel() {
     refetchInterval: 2000,
   });
 
-  const stageAllMutation = useMutation({
-    mutationFn: () => commands.stageAll(),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
-
-  const unstageAllMutation = useMutation({
-    mutationFn: () => commands.unstageAll(),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
-
-  const stageFolderMutation = useMutation({
-    mutationFn: (paths: string[]) => commands.stageFiles(paths),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
-
-  const unstageFolderMutation = useMutation({
-    mutationFn: (paths: string[]) => commands.unstageFiles(paths),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] }),
-  });
+  // Section-level and folder-level actions always stage/unstage an explicit
+  // file list so a section's button never touches files outside that
+  // section (e.g. staging "Changes" must not sweep in untracked files). The
+  // global stage-everything action lives in the toolbar/shortcut, not here.
+  const { stageFiles, unstageFiles } = useStagingActions();
 
   // Auto-select first file when data loads and no selection exists
   useEffect(() => {
@@ -76,7 +72,8 @@ export function StagingPanel() {
     }
   }, [result, selectedFile, selectFile]);
 
-  // Reconcile selected file after stage/unstage (file moves between sections)
+  // Reconcile selected file with the fresh status: follow the file when it
+  // moves between sections, and clear the selection when it disappears.
   const _stagedLen = result?.status === "ok" ? result.data.staged.length : 0;
   const _unstagedLen =
     result?.status === "ok" ? result.data.unstaged.length : 0;
@@ -111,47 +108,22 @@ export function StagingPanel() {
       selectFile(inUnstaged, "unstaged");
     } else if (inUntracked) {
       selectFile(inUntracked, "untracked");
+    } else {
+      // The selected file no longer has any changes (committed, discarded,
+      // stashed, branch switched, external edit...). Clear the selection so
+      // the diff preview does not keep showing a diff that no longer exists,
+      // and drop its cached diff so a future selection refetches fresh data.
+      selectFile(null);
+      queryClient.removeQueries({ queryKey: ["fileDiff", filePath] });
+      queryClient.removeQueries({ queryKey: ["fileDiffHunks", filePath] });
     }
-  }, [result, selectFile, selectedFile, selectedSection]);
-
-  // Restore scroll position on mount
-  useEffect(() => {
-    if (scrollRef.current && fileListScrollTop > 0) {
-      scrollRef.current.scrollTop = fileListScrollTop;
-    }
-  }, [fileListScrollTop]);
-
-  // Save scroll position on unmount
-  useEffect(() => {
-    const el = scrollRef.current;
-    return () => {
-      if (el) {
-        setFileListScrollTop(el.scrollTop);
-      }
-    };
-  }, [setFileListScrollTop]);
+  }, [result, selectFile, selectedFile, selectedSection, queryClient]);
 
   const rawStatus = result?.status === "ok" ? result.data : null;
 
-  // Count conflicted files across all sections
-  const conflictCount = useMemo(() => {
-    if (!rawStatus) return 0;
-    return (
-      rawStatus.staged.filter((f) => f.status === "conflicted").length +
-      rawStatus.unstaged.filter((f) => f.status === "conflicted").length
-    );
-  }, [rawStatus]);
-
-  // Apply conflicts filter
-  const filteredStatus = useMemo(() => {
-    if (!rawStatus) return null;
-    if (!showConflictsOnly) return rawStatus;
-    return {
-      staged: rawStatus.staged.filter((f) => f.status === "conflicted"),
-      unstaged: rawStatus.unstaged.filter((f) => f.status === "conflicted"),
-      untracked: [] as FileChange[],
-    };
-  }, [rawStatus, showConflictsOnly]);
+  const conflictCount = rawStatus
+    ? [...rawStatus.staged, ...rawStatus.unstaged].filter(isConflicted).length
+    : 0;
 
   // Compute set of partially staged file paths (appear in both staged and unstaged)
   const partiallyStagedPaths = useMemo(() => {
@@ -185,15 +157,25 @@ export function StagingPanel() {
     );
   }
 
-  if (!rawStatus || !filteredStatus) {
+  if (!rawStatus) {
     return (
       <div className="p-4 text-ctp-red text-sm">
-        {result?.status === "error" ? String(result.error) : "No data"}
+        {result?.status === "error" ? getErrorMessage(result.error) : "No data"}
       </div>
     );
   }
 
-  const status = filteredStatus;
+  const sections = [
+    { title: "Staged Changes", section: "staged", onAction: unstageFiles },
+    { title: "Changes", section: "unstaged", onAction: stageFiles },
+    { title: "Untracked Files", section: "untracked", onAction: stageFiles },
+  ] as const;
+  const isFiltered = searchFilter !== "" || showConflictsOnly;
+
+  // Every action below works on what is listed, nothing else.
+  const status = listedFiles(rawStatus, searchFilter, showConflictsOnly);
+  const hasListedFiles =
+    status.staged.length + status.unstaged.length + status.untracked.length > 0;
 
   const hasChanges =
     rawStatus.staged.length > 0 ||
@@ -240,6 +222,7 @@ export function StagingPanel() {
           <div className="flex items-center gap-1 bg-ctp-surface0 rounded p-0.5">
             <Button
               variant={viewMode === "tree" ? "secondary" : "ghost"}
+              aria-pressed={viewMode === "tree"}
               size="sm"
               onClick={() => setViewMode("tree")}
               title="Tree view"
@@ -249,6 +232,7 @@ export function StagingPanel() {
             </Button>
             <Button
               variant={viewMode === "flat" ? "secondary" : "ghost"}
+              aria-pressed={viewMode === "flat"}
               size="sm"
               onClick={() => setViewMode("flat")}
               title="Flat list"
@@ -261,118 +245,56 @@ export function StagingPanel() {
       </div>
 
       {/* File lists */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
-        {viewMode === "tree" ? (
-          <>
-            {status.staged.length > 0 && (
-              <div className="mb-2">
-                <div className="flex items-center justify-between px-3 py-2 text-sm font-medium text-ctp-subtext1">
-                  <span>
-                    Staged Changes{" "}
-                    <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded ml-1">
-                      {status.staged.length}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => unstageAllMutation.mutate()}
-                    className="text-xs text-ctp-subtext0 hover:text-ctp-text"
-                  >
-                    Unstage All
-                  </button>
-                </div>
-                <FileTreeView
-                  files={status.staged}
-                  section="staged"
-                  filter={searchFilter}
-                  onStageFolder={(paths) => unstageFolderMutation.mutate(paths)}
-                  partiallyStagedPaths={partiallyStagedPaths}
-                />
-              </div>
-            )}
-            {status.unstaged.length > 0 && (
-              <div className="mb-2">
-                <div className="flex items-center justify-between px-3 py-2 text-sm font-medium text-ctp-subtext1">
-                  <span>
-                    Changes{" "}
-                    <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded ml-1">
-                      {status.unstaged.length}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => stageAllMutation.mutate()}
-                    className="text-xs text-ctp-subtext0 hover:text-ctp-text"
-                    title={`Stage All (${formatShortcut("mod+shift+A")})`}
-                  >
-                    Stage All
-                  </button>
-                </div>
-                <FileTreeView
-                  files={status.unstaged}
-                  section="unstaged"
-                  filter={searchFilter}
-                  onStageFolder={(paths) => stageFolderMutation.mutate(paths)}
-                  partiallyStagedPaths={partiallyStagedPaths}
-                />
-              </div>
-            )}
-            {status.untracked.length > 0 && (
-              <div className="mb-2">
-                <div className="flex items-center justify-between px-3 py-2 text-sm font-medium text-ctp-subtext1">
-                  <span>
-                    Untracked Files{" "}
-                    <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded ml-1">
-                      {status.untracked.length}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => stageAllMutation.mutate()}
-                    className="text-xs text-ctp-subtext0 hover:text-ctp-text"
-                    title={`Stage All (${formatShortcut("mod+shift+A")})`}
-                  >
-                    Stage All
-                  </button>
-                </div>
-                <FileTreeView
-                  files={status.untracked}
-                  section="untracked"
-                  filter={searchFilter}
-                  onStageFolder={(paths) => stageFolderMutation.mutate(paths)}
-                  partiallyStagedPaths={partiallyStagedPaths}
-                />
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            <FileList
-              title="Staged Changes"
-              files={status.staged}
-              section="staged"
-              onUnstageAll={() => unstageAllMutation.mutate()}
-              onBulkUnstage={(paths) => unstageFolderMutation.mutate(paths)}
-              partiallyStagedPaths={partiallyStagedPaths}
-            />
-            <FileList
-              title="Changes"
-              files={status.unstaged}
-              section="unstaged"
-              onStageAll={() => stageAllMutation.mutate()}
-              onBulkStage={(paths) => stageFolderMutation.mutate(paths)}
-              partiallyStagedPaths={partiallyStagedPaths}
-            />
-            <FileList
-              title="Untracked Files"
-              files={status.untracked}
-              section="untracked"
-              onStageAll={() => stageAllMutation.mutate()}
-              onBulkStage={(paths) => stageFolderMutation.mutate(paths)}
-              partiallyStagedPaths={partiallyStagedPaths}
-            />
-          </>
+      <div ref={keepScroll} className="flex-1 overflow-y-auto">
+        {!hasListedFiles && (
+          <div className="px-4 py-2 text-sm text-ctp-overlay0">
+            No files matching "{searchFilter}"
+          </div>
         )}
+        {sections.map(({ title, section, onAction }) => {
+          const files = status[section];
+          if (files.length === 0) return null;
+          const actionLabel = sectionActionLabel(section, isFiltered);
+          if (viewMode === "flat") {
+            return (
+              <FileList
+                key={section}
+                title={title}
+                files={files}
+                section={section}
+                actionLabel={actionLabel}
+                onAction={onAction}
+                partiallyStagedPaths={partiallyStagedPaths}
+              />
+            );
+          }
+          return (
+            <div key={section} className="mb-2">
+              <div className="flex items-center justify-between px-3 py-2 text-sm font-medium text-ctp-subtext1">
+                <span>
+                  {title}{" "}
+                  <span className="text-xs text-ctp-overlay0 bg-ctp-surface0 px-1.5 py-0.5 rounded ml-1">
+                    {files.length}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onAction(files)}
+                  className="text-xs text-ctp-subtext0 hover:text-ctp-text"
+                  title={`${actionLabel} files`}
+                >
+                  {actionLabel}
+                </button>
+              </div>
+              <FileTreeView
+                files={files}
+                section={section}
+                onStageFolder={onAction}
+                partiallyStagedPaths={partiallyStagedPaths}
+              />
+            </div>
+          );
+        })}
       </div>
     </div>
   );

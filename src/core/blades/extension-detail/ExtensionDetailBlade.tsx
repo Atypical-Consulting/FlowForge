@@ -20,15 +20,18 @@ import { useContextMenuRegistry } from "@/framework/extension-system/contextMenu
 import { useExtensionHost } from "@/framework/extension-system/ExtensionHost";
 import { useStatusBarRegistry } from "@/framework/extension-system/statusBarRegistry";
 import { useToolbarRegistry } from "@/framework/extension-system/toolbarRegistry";
-import type { TrustLevel } from "@/framework/extension-system/types";
 import { getAllBladeTypes } from "@/framework/layout/bladeRegistry";
 import { useSidebarPanelRegistry } from "@/framework/layout/sidebarPanelRegistry";
-import { toast } from "@/framework/stores/toast";
 import { getExtensionReadme } from "../../../extensions/extensionReadme";
 import { MarkdownRenderer } from "../../components/markdown/MarkdownRenderer";
 import { Button } from "../../components/ui/button";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
+import { useBladeNavigation } from "../../hooks/useBladeNavigation";
 import { cn } from "../../lib/utils";
+import {
+  toggleExtension,
+  uninstallExtension,
+} from "../extension-manager/extensionActions";
 
 interface ExtensionDetailBladeProps {
   extensionId: string;
@@ -61,18 +64,12 @@ const STATUS_STYLES: Record<string, { label: string; className: string }> = {
   },
 };
 
-const TRUST_STYLES: Record<TrustLevel, { label: string; className: string }> = {
-  "built-in": { label: "Built-in", className: "text-ctp-green" },
-  "user-trusted": { label: "User Trusted", className: "text-ctp-blue" },
-  sandboxed: { label: "Sandboxed", className: "text-ctp-yellow" },
-};
-
 export function ExtensionDetailBlade({
   extensionId,
 }: ExtensionDetailBladeProps) {
   const [isToggling, setIsToggling] = useState(false);
-  const { extensions, activateExtension, deactivateExtension } =
-    useExtensionHost();
+  const { goBack } = useBladeNavigation();
+  const { extensions } = useExtensionHost();
   const toolbarActions = useToolbarRegistry((s) => s.items);
   const contextMenuItems = useContextMenuRegistry((s) => s.items);
   const sidebarPanels = useSidebarPanelRegistry((s) => s.items);
@@ -93,8 +90,6 @@ export function ExtensionDetailBlade({
   const isBuiltIn = extension.builtIn === true;
   const statusStyle =
     STATUS_STYLES[extension.status] ?? STATUS_STYLES.discovered;
-  const trustStyle =
-    TRUST_STYLES[extension.trustLevel] ?? TRUST_STYLES.sandboxed;
 
   // Gather live contributions from registries
   const extSource = `ext:${extensionId}`;
@@ -136,21 +131,8 @@ export function ExtensionDetailBlade({
 
   const handleToggle = async () => {
     setIsToggling(true);
-    try {
-      if (isActive) {
-        await deactivateExtension(extensionId);
-        toast.info(`${extension.name} disabled`);
-      } else {
-        await activateExtension(extensionId);
-        toast.success(`${extension.name} enabled`);
-      }
-    } catch (e) {
-      toast.error(
-        `Failed to toggle: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    } finally {
-      setIsToggling(false);
-    }
+    await toggleExtension(extension);
+    setIsToggling(false);
   };
 
   return (
@@ -199,20 +181,10 @@ export function ExtensionDetailBlade({
         </span>
 
         {isBuiltIn && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-subtext0 font-medium border border-ctp-surface2">
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text font-medium border border-ctp-surface2">
             Built-in
           </span>
         )}
-
-        <span
-          className={cn(
-            "flex items-center gap-1 text-xs",
-            trustStyle.className,
-          )}
-        >
-          <Shield className="w-3 h-3" />
-          {trustStyle.label}
-        </span>
 
         <span className="text-xs text-ctp-overlay0 flex items-center gap-1">
           <Info className="w-3 h-3" />
@@ -226,9 +198,7 @@ export function ExtensionDetailBlade({
           <div className="flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 text-ctp-red shrink-0 mt-0.5" />
             <div>
-              <p className="text-sm font-medium text-ctp-red">
-                Activation Error
-              </p>
+              <p className="text-sm font-medium text-ctp-red">Not running</p>
               <p className="text-xs text-ctp-red/80 mt-1">{extension.error}</p>
             </div>
           </div>
@@ -275,7 +245,11 @@ export function ExtensionDetailBlade({
               <ContributionGroup
                 icon={Layers}
                 label="Context Menu Items"
-                items={registeredContextMenu.map((i) => i.label)}
+                items={registeredContextMenu.map((i) =>
+                  typeof i.label === "function"
+                    ? i.label({ location: i.location })
+                    : i.label,
+                )}
               />
             )}
             {registeredSidebar.length > 0 && (
@@ -371,6 +345,9 @@ export function ExtensionDetailBlade({
           <Button
             variant="ghost"
             size="sm"
+            onClick={async () => {
+              if (await uninstallExtension(extensionId)) goBack();
+            }}
             className="text-ctp-red hover:text-ctp-red hover:bg-ctp-red/10 gap-1.5"
             aria-label={`Uninstall ${extension.name}`}
           >

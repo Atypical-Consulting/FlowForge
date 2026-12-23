@@ -14,9 +14,12 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "FlowForge",
         "width": 1200,
         "height": 800,
+        "minWidth": 560,
+        "minHeight": 400,
         "resizable": true,
         "fullscreen": false,
         "visible": true
@@ -58,6 +61,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "DeveloperTool",
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",
@@ -65,6 +69,10 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "linux": {
+      "deb": { "depends": ["git"] },
+      "appimage": { "files": { "/usr/bin/xdg-open": "linux/xdg-open" } }
+    }
   }
 }

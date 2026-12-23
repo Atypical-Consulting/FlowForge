@@ -1,7 +1,12 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AnchorHTMLAttributes } from "react";
+import { getBladeRegistration } from "@/framework/layout/bladeRegistry";
+import { toast } from "@/framework/stores/toast";
+import { commands } from "../../../bindings";
 import { useBladeNavigation } from "../../hooks/useBladeNavigation";
+import { bladeTypeForFile } from "../../lib/fileDispatch";
 import { resolveRelativePath } from "../../lib/resolveRelativePath";
+import { scrollToHeading } from "./scrollToHeading";
 
 interface MarkdownLinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
   /** Current file path for resolving relative links */
@@ -14,7 +19,8 @@ export function MarkdownLink({
   currentFilePath,
   ...props
 }: MarkdownLinkProps) {
-  const { replaceBlade, pushBlade } = useBladeNavigation();
+  const { bladeStack, popToIndex, replaceBlade, pushBlade } =
+    useBladeNavigation();
 
   const handleClick = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -22,32 +28,69 @@ export function MarkdownLink({
 
     // Anchor links (same page)
     if (href.startsWith("#")) {
+      // Several documents can be on screen (issue comments): stay in this one
+      scrollToHeading(
+        e.currentTarget.closest("[data-markdown-root]"),
+        href.slice(1),
+      );
       return;
     }
 
-    // External links
-    if (href.startsWith("http://") || href.startsWith("https://")) {
-      await openUrl(href);
+    // External links (https:, mailto:, ...; the sanitizer dropped unsafe ones)
+    if (/^([a-z][a-z\d+.-]*:|\/\/)/i.test(href)) {
+      const url = href.startsWith("//") ? `https:${href}` : href;
+      try {
+        await openUrl(url);
+      } catch (error) {
+        toast.error(`Could not open ${url}: ${String(error)}`);
+      }
       return;
     }
 
     // Relative links
     const resolvedPath = resolveRelativePath(currentFilePath, href);
 
-    if (href.endsWith(".md") || href.endsWith(".mdx")) {
+    if (/\.mdx?$/i.test(resolvedPath)) {
       // Markdown link → replace current blade
       replaceBlade({
         type: "viewer-markdown",
         title: resolvedPath.split("/").pop() || "Markdown",
+        props: { filePath: resolvedPath, anchor: href.split("#")[1] },
+      });
+      return;
+    }
+
+    // Other link → ask the backend whether it is a file or a directory
+    const title = resolvedPath.split("/").pop() || "Repository Browser";
+    const parent = resolvedPath.split("/").slice(0, -1).join("/");
+    const listing = await commands.listRepoFiles(parent);
+    const isFile =
+      listing.status === "ok" &&
+      listing.data.some((f) => f.path === resolvedPath && !f.isDir);
+
+    if (isFile) {
+      const viewer = bladeTypeForFile(resolvedPath, "browse");
+      pushBlade({
+        // The viewer's extension may be disabled
+        type: getBladeRegistration(viewer) ? viewer : "viewer-plaintext",
+        title,
         props: { filePath: resolvedPath },
       });
+      return;
+    }
+
+    const browser = {
+      type: "repo-browser" as const,
+      title,
+      props: { path: resolvedPath },
+    };
+    // The browser is a singleton: go back to the open one instead of pushing
+    const openIndex = bladeStack.findIndex((b) => b.type === "repo-browser");
+    if (openIndex >= 0) {
+      popToIndex(openIndex);
+      replaceBlade(browser);
     } else {
-      // Other file/directory → push repo browser
-      pushBlade({
-        type: "repo-browser",
-        title: resolvedPath.split("/").pop() || "Browser",
-        props: { path: resolvedPath },
-      });
+      pushBlade(browser);
     }
   };
 

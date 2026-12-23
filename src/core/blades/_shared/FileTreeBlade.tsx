@@ -1,7 +1,8 @@
-import { FolderOpen, List, Search, TreePine } from "lucide-react";
+import { FolderOpen, FolderTree, List, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { FileChanged } from "../../../bindings";
 import { cn } from "../../lib/utils";
+import { chunksOf, LazyRows } from "./LazyRows";
 
 interface FileTreeBladeProps {
   files: FileChanged[];
@@ -26,6 +27,9 @@ function getStatusInfo(status: string) {
   return STATUS_MAP[status] || { label: "?", color: "text-ctp-overlay0" };
 }
 
+const FILE_HEIGHT = 32;
+const FOLDER_HEIGHT = 28;
+
 interface TreeNode {
   name: string;
   path: string;
@@ -43,19 +47,19 @@ function buildTree(files: FileChanged[]): TreeNode {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const isFile = i === parts.length - 1;
+      // A commit may replace the file `a` by the folder `a`: keep both.
+      const key = isFile ? part : `${part}/`;
 
-      if (!current.children.has(part)) {
-        current.children.set(part, {
+      if (!current.children.has(key)) {
+        current.children.set(key, {
           name: part,
           path: parts.slice(0, i + 1).join("/"),
           children: new Map(),
           file: isFile ? file : undefined,
         });
-      } else if (isFile) {
-        current.children.get(part)!.file = file;
       }
 
-      current = current.children.get(part)!;
+      current = current.children.get(key)!;
     }
   }
 
@@ -93,20 +97,25 @@ function FileRow({
   file,
   onSelect,
   isSelected,
+  showFolder = false,
 }: {
   file: FileChanged;
+  showFolder?: boolean;
   onSelect: () => void;
   isSelected: boolean;
 }) {
   const statusInfo = getStatusInfo(file.status);
   const fileName = file.path.split("/").pop() || file.path;
+  const folder = showFolder && file.path.slice(0, -fileName.length - 1);
 
   return (
     <button
+      type="button"
+      aria-current={isSelected || undefined}
       onClick={onSelect}
       className={cn(
         "w-full flex items-center gap-2 text-sm py-1.5 px-3 hover:bg-ctp-surface0/50 cursor-pointer rounded-sm text-left",
-        isSelected && "bg-ctp-surface0 ring-1 ring-ctp-blue/30",
+        isSelected && "bg-ctp-blue/20",
       )}
     >
       <span
@@ -119,6 +128,9 @@ function FileRow({
       </span>
       <span className="text-ctp-subtext1 truncate flex-1" title={file.path}>
         {fileName}
+        {folder && (
+          <span className="ml-2 text-xs text-ctp-overlay0">{folder}</span>
+        )}
       </span>
       <StatsBar additions={file.additions} deletions={file.deletions} />
     </button>
@@ -152,33 +164,52 @@ function TreeView({
 
   return (
     <div style={{ paddingLeft: depth > 0 ? 12 : 0 }}>
-      {folders.map((folder) => (
-        <details key={folder.path} open>
-          <summary className="flex items-center gap-1.5 py-1 px-2 text-sm text-ctp-subtext0 hover:bg-ctp-surface0/30 cursor-pointer rounded-sm select-none">
-            <FolderOpen className="w-3.5 h-3.5 text-ctp-overlay1" />
-            <span>{folder.name}</span>
-            <span className="text-xs text-ctp-overlay0 ml-1">
-              ({countFiles(folder)})
-            </span>
-          </summary>
-          <TreeView
-            node={folder}
-            onSelectFile={onSelectFile}
-            selectedFile={selectedFile}
-            depth={depth + 1}
-          />
-        </details>
-      ))}
-      {files.map((fileNode) => (
-        <FileRow
-          key={fileNode.path}
-          file={fileNode.file!}
-          onSelect={() => onSelectFile(fileNode.file?.path ?? "")}
-          isSelected={selectedFile === fileNode.file?.path}
-        />
+      {chunksOf([...folders, ...files]).map((chunk, i) => (
+        <LazyRows
+          // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the folder
+          key={i}
+          height={chunk.reduce((sum, child) => sum + heightOf(child), 0)}
+        >
+          {() =>
+            chunk.map((child) =>
+              child.file ? (
+                <FileRow
+                  key={child.path}
+                  file={child.file}
+                  onSelect={() => onSelectFile(child.file?.path ?? "")}
+                  isSelected={selectedFile === child.file.path}
+                />
+              ) : (
+                <details key={`${child.path}/`} open>
+                  <summary className="flex items-center gap-1.5 py-1 px-2 text-sm text-ctp-subtext0 hover:bg-ctp-surface0/30 cursor-pointer rounded-sm select-none">
+                    <FolderOpen className="w-3.5 h-3.5 text-ctp-overlay1" />
+                    <span>{child.name}</span>
+                    <span className="text-xs text-ctp-overlay0 ml-1">
+                      ({countFiles(child)})
+                    </span>
+                  </summary>
+                  <TreeView
+                    node={child}
+                    onSelectFile={onSelectFile}
+                    selectedFile={selectedFile}
+                    depth={depth + 1}
+                  />
+                </details>
+              ),
+            )
+          }
+        </LazyRows>
       ))}
     </div>
   );
+}
+
+/** Height of a file, or of a folder with all it holds. */
+function heightOf(node: TreeNode): number {
+  if (node.file) return FILE_HEIGHT;
+  let height = FOLDER_HEIGHT;
+  for (const child of node.children.values()) height += heightOf(child);
+  return height;
 }
 
 function countFiles(node: TreeNode): number {
@@ -225,12 +256,14 @@ export function FileTreeBlade({
       {/* Summary */}
       <div className="flex items-center justify-between px-3">
         <span className="text-xs text-ctp-subtext0">
-          {files.length} files changed{" "}
+          {files.length} {files.length === 1 ? "file" : "files"} changed{" "}
           <span className="text-ctp-green">+{totalAdditions}</span>{" "}
           <span className="text-ctp-red">-{totalDeletions}</span>
         </span>
         <div className="flex items-center bg-ctp-surface0 rounded p-0.5">
           <button
+            type="button"
+            aria-pressed={viewMode === "flat"}
             onClick={() => setViewMode("flat")}
             className={cn(
               "p-1 rounded transition-colors",
@@ -243,6 +276,8 @@ export function FileTreeBlade({
             <List className="w-3.5 h-3.5" />
           </button>
           <button
+            type="button"
+            aria-pressed={viewMode === "tree"}
             onClick={() => setViewMode("tree")}
             className={cn(
               "p-1 rounded transition-colors",
@@ -252,7 +287,7 @@ export function FileTreeBlade({
             )}
             title="Tree view"
           >
-            <TreePine className="w-3.5 h-3.5" />
+            <FolderTree className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -266,7 +301,7 @@ export function FileTreeBlade({
             placeholder="Filter files..."
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
-            className="w-full pl-7 pr-2 py-1.5 text-xs bg-ctp-surface0/50 border border-ctp-surface1 rounded text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-1 focus:ring-ctp-blue/50"
+            className="w-full pl-7 pr-2 py-1.5 text-xs bg-ctp-surface0/50 border border-ctp-surface1 rounded text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:ring-1 focus:ring-ctp-blue"
           />
         </div>
       </div>
@@ -275,13 +310,24 @@ export function FileTreeBlade({
       <div className="overflow-y-auto">
         {viewMode === "flat" ? (
           <div>
-            {sortedFiles.map((file) => (
-              <FileRow
-                key={file.path}
-                file={file}
-                onSelect={() => onSelectFile(file.path)}
-                isSelected={selectedFile === file.path}
-              />
+            {chunksOf(sortedFiles).map((chunk, i) => (
+              <LazyRows
+                // biome-ignore lint/suspicious/noArrayIndexKey: a chunk is a position in the list
+                key={i}
+                height={chunk.length * FILE_HEIGHT}
+              >
+                {() =>
+                  chunk.map((file) => (
+                    <FileRow
+                      key={file.path}
+                      file={file}
+                      showFolder
+                      onSelect={() => onSelectFile(file.path)}
+                      isSelected={selectedFile === file.path}
+                    />
+                  ))
+                }
+              </LazyRows>
             ))}
           </div>
         ) : (

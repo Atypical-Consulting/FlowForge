@@ -4,10 +4,12 @@ import {
   Flag,
   GitBranch,
   Play,
+  RefreshCw,
   Square,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { confirm } from "@/framework/stores/confirm";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import {
   useGitOpsStore as useBranchStore,
@@ -28,19 +30,54 @@ export function GitflowPanel() {
     refreshGitflow: refresh,
     clearGitflowError: clearError,
   } = useGitflowStore();
-  const { abortGitflow: abort, isBusy: machineIsBusy } = useGitflowWorkflow();
+  const {
+    abortGitflow: abort,
+    isBusy: machineIsBusy,
+    isAborting,
+    error: operationError,
+    refreshErrors,
+    isStale,
+    dismiss,
+    retryRefresh,
+  } = useGitflowWorkflow();
   const { openBlade } = useBladeNavigation();
-  const _branches = useBranchStore((s) => s.branchList);
+  const branches = useBranchStore((s) => s.branchList);
   const [showStartDialog, setShowStartDialog] = useState<FlowType | null>(null);
   const [showFinishDialog, setShowFinishDialog] = useState<FlowType | null>(
     null,
   );
   const [showInitDialog, setShowInitDialog] = useState(false);
 
-  // Refresh gitflow status when branches change (includes checkout, create, delete)
+  const repoPath = useBranchStore((s) => s.repoStatus?.repoPath);
+
+  // Another repository: load its status and drop the previous one's outcome
+  // (the machine is shared). Branch changes refresh through the store.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: repoPath is the trigger
   useEffect(() => {
+    dismiss();
     refresh();
-  }, [refresh]);
+  }, [repoPath]);
+
+  const handleAbort = async () => {
+    const confirmed = await confirm({
+      title: "Abort current flow",
+      description: `Delete the branch "${status?.currentBranch}"?\nCommits that exist only on this branch will be lost.`,
+      confirmLabel: "Abort",
+      danger: true,
+    });
+    if (confirmed) await abort();
+  };
+
+  if (!status && error) {
+    return (
+      <div role="alert" className="p-3 text-ctp-red text-xs">
+        <p>{error}</p>
+        <button type="button" onClick={refresh} className="mt-2 underline">
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (!status) {
     return (
@@ -56,6 +93,8 @@ export function GitflowPanel() {
   const isInitialized = status.context.isInitialized;
 
   if (!status.isGitflowReady || !isInitialized) {
+    // Any branch can be the main one: the dialog lets the user name it
+    const canInit = status.context.hasMain || branches.length > 0;
     return (
       <div className="p-3">
         <div className="flex items-center gap-2 text-ctp-yellow text-sm mb-2">
@@ -63,27 +102,29 @@ export function GitflowPanel() {
           <span>Gitflow not initialized</span>
         </div>
         <p className="text-ctp-overlay1 text-xs mb-3">
-          {status.context.hasMain
+          {canInit
             ? "Initialize Gitflow to enable workflow automation."
-            : "Repository needs a main branch to initialize Gitflow."}
+            : "Create a first commit to initialize Gitflow."}
         </p>
-        {status.context.hasMain && (
+        {canInit && (
           <button
             type="button"
             onClick={() => setShowInitDialog(true)}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium bg-ctp-blue hover:bg-ctp-blue/80 rounded transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium bg-ctp-blue text-ctp-base hover:bg-ctp-blue/80 rounded transition-colors"
           >
             <GitBranch className="w-4 h-4" />
             Initialize Gitflow
           </button>
         )}
-        <InitGitflowDialog
-          open={showInitDialog}
-          onOpenChange={setShowInitDialog}
-        />
+        {showInitDialog && (
+          <InitGitflowDialog open onOpenChange={setShowInitDialog} />
+        )}
       </div>
     );
   }
+
+  const { mainBranch = "main", developBranch = "develop" } =
+    status.context.config ?? {};
 
   return (
     <div className="p-3 space-y-3">
@@ -100,9 +141,11 @@ export function GitflowPanel() {
             {status.canAbort && (
               <button
                 type="button"
-                onClick={() => abort()}
-                className="p-1.5 hover:bg-ctp-red/20 rounded text-ctp-red hover:text-ctp-red"
-                title="Abort current flow"
+                onClick={handleAbort}
+                disabled={machineIsBusy}
+                className="p-1.5 hover:bg-ctp-red/20 rounded text-ctp-red hover:text-ctp-red disabled:opacity-40 disabled:cursor-not-allowed"
+                title={isAborting ? "Aborting..." : "Abort current flow"}
+                aria-label={isAborting ? "Aborting..." : "Abort current flow"}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -111,14 +154,71 @@ export function GitflowPanel() {
         </div>
       )}
 
-      {/* Error display */}
+      {/* Start/finish/abort failure (from the gitflow machine) */}
+      {operationError && (
+        <div
+          role="alert"
+          className="bg-ctp-red/20 border border-ctp-red/50 rounded p-2.5 text-sm"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ctp-red text-xs">{operationError}</span>
+            <button
+              type="button"
+              onClick={dismiss}
+              aria-label="Dismiss error"
+              className="text-ctp-red hover:text-ctp-red shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Operation succeeded but the post-operation refresh failed */}
+      {isStale && (
+        <div
+          role="alert"
+          className="bg-ctp-yellow/20 border border-ctp-yellow/50 rounded p-2.5 text-sm"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ctp-yellow text-xs">
+              Operation completed but the view may be outdated:{" "}
+              {refreshErrors.join("; ")}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={retryRefresh}
+                aria-label="Retry refresh"
+                className="text-ctp-yellow hover:text-ctp-yellow"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={dismiss}
+                aria-label="Dismiss refresh warning"
+                className="text-ctp-yellow hover:text-ctp-yellow"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Status refresh / init failure (from the store) */}
       {error && (
-        <div className="bg-ctp-red/20 border border-ctp-red/50 rounded p-2.5 text-sm">
+        <div
+          role="alert"
+          className="bg-ctp-red/20 border border-ctp-red/50 rounded p-2.5 text-sm"
+        >
           <div className="flex items-center justify-between gap-2">
             <span className="text-ctp-red text-xs">{error}</span>
             <button
               type="button"
               onClick={clearError}
+              aria-label="Dismiss error"
               className="text-ctp-red hover:text-ctp-red shrink-0"
             >
               <X className="w-3.5 h-3.5" />
@@ -136,11 +236,11 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowStartDialog("feature")}
-          disabled={!status.canStartFeature || isLoading}
+          disabled={!status.canStartFeature || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={
             !status.canStartFeature
-              ? "Switch to develop branch to start a feature"
+              ? `Switch to ${developBranch} branch to start a feature`
               : "Start a new feature branch"
           }
         >
@@ -151,11 +251,11 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowStartDialog("release")}
-          disabled={!status.canStartRelease || isLoading}
+          disabled={!status.canStartRelease || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={
             !status.canStartRelease
-              ? "Switch to develop branch (no active release)"
+              ? `Switch to ${developBranch} branch (no active release)`
               : "Start a new release branch"
           }
         >
@@ -166,11 +266,11 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowStartDialog("hotfix")}
-          disabled={!status.canStartHotfix || isLoading}
+          disabled={!status.canStartHotfix || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={
             !status.canStartHotfix
-              ? "Switch to main branch to start a hotfix"
+              ? `Switch to ${mainBranch} branch to start a hotfix`
               : "Start a new hotfix branch"
           }
         >
@@ -188,7 +288,7 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowFinishDialog("feature")}
-          disabled={!status.canFinishFeature || isLoading}
+          disabled={!status.canFinishFeature || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           <Square className="w-3.5 h-3.5 text-ctp-green" />
@@ -198,7 +298,7 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowFinishDialog("release")}
-          disabled={!status.canFinishRelease || isLoading}
+          disabled={!status.canFinishRelease || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           <Square className="w-3.5 h-3.5 text-ctp-blue" />
@@ -208,7 +308,7 @@ export function GitflowPanel() {
         <button
           type="button"
           onClick={() => setShowFinishDialog("hotfix")}
-          disabled={!status.canFinishHotfix || isLoading}
+          disabled={!status.canFinishHotfix || machineIsBusy}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 text-sm text-left rounded hover:bg-ctp-surface0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           <Square className="w-3.5 h-3.5 text-ctp-peach" />

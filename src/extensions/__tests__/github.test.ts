@@ -64,7 +64,10 @@ vi.mock("../../core/lib/bladeOpener", () => ({
   openBlade: vi.fn(),
 }));
 vi.mock("../../core/lib/queryClient", () => ({
-  queryClient: { removeQueries: vi.fn() },
+  queryClient: {
+    removeQueries: vi.fn(),
+    getQueryCache: () => ({ subscribe: () => vi.fn() }),
+  },
 }));
 
 describe("github extension", () => {
@@ -157,20 +160,12 @@ describe("github extension", () => {
 
   // --- Toolbar registration ---
 
-  it("registers 4 toolbar actions on activation", async () => {
+  it("puts only the account button in the toolbar", async () => {
     await onActivate(api);
 
-    const actions = useToolbarRegistry.getState().items;
-    const toolbarIds = [
+    expect([...useToolbarRegistry.getState().items.keys()]).toEqual([
       "ext:github:github-status",
-      "ext:github:open-pull-requests",
-      "ext:github:open-issues",
-      "ext:github:create-pr",
-    ];
-
-    for (const id of toolbarIds) {
-      expect(actions.has(id)).toBe(true);
-    }
+    ]);
   });
 
   // --- Cleanup ---

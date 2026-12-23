@@ -25,14 +25,15 @@ export function DeleteWorktreeDialog({
   const {
     worktreeList: worktrees,
     deleteWorktree,
-    worktreeIsLoading: isLoading,
-    worktreeError: error,
+    worktreeMutationError: error,
     clearWorktreeError: clearError,
   } = useWorktreeStore();
   const { branchList: branches } = useBranchStore();
 
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [forceDelete, setForceDelete] = useState(false);
+  // Not the flag of the store: it is also up while the list is refreshed
+  const [isLoading, setIsLoading] = useState(false);
 
   const worktree = useMemo(
     () => worktrees.find((wt) => wt.name === worktreeName),
@@ -52,11 +53,13 @@ export function DeleteWorktreeDialog({
   const handleDelete = async () => {
     if (!worktreeName) return;
 
+    setIsLoading(true);
     const success = await deleteWorktree(
       worktreeName,
       forceDelete,
       deleteBranch,
     );
+    setIsLoading(false);
 
     if (success) {
       onOpenChange(false);
@@ -103,7 +106,7 @@ export function DeleteWorktreeDialog({
           </p>
 
           {worktree?.path && (
-            <p className="text-xs text-ctp-subtext0 font-mono bg-ctp-surface0 p-2 rounded">
+            <p className="text-xs text-ctp-subtext0 font-mono bg-ctp-surface0 p-2 rounded break-all">
               {worktree.path}
             </p>
           )}
@@ -135,13 +138,20 @@ export function DeleteWorktreeDialog({
               />
               <span className={!canDeleteBranch ? "text-ctp-overlay0" : ""}>
                 Also delete branch "{worktree.branch}"
-                {!canDeleteBranch && " (not fully merged)"}
+                {!canDeleteBranch &&
+                  (branchInfo?.isMerged === false
+                    ? " (not fully merged)"
+                    : " (merge state unknown)")}
               </span>
             </label>
           )}
 
           {/* Error Display */}
-          {error && <p className="text-ctp-red text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="text-ctp-red text-sm">
+              {error}
+            </p>
+          )}
         </div>
 
         <DialogFooter>

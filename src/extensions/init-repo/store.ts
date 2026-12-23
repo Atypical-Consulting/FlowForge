@@ -4,6 +4,7 @@ interface InitRepoState {
   // Core config
   directoryPath: string;
   defaultBranch: string;
+  isBranchTyped: boolean;
 
   // Project detection
   detectedTypes: Array<{
@@ -67,6 +68,7 @@ interface InitRepoState {
 const initialState = {
   directoryPath: "",
   defaultBranch: "main",
+  isBranchTyped: false,
   detectedTypes: [] as InitRepoState["detectedTypes"],
   isDetecting: false,
   selectedTemplates: [] as string[],
@@ -92,7 +94,8 @@ export const useInitRepoStore = createBladeStore<InitRepoState>(
     ...initialState,
 
     setDirectoryPath: (path) => set({ directoryPath: path }),
-    setDefaultBranch: (branch) => set({ defaultBranch: branch }),
+    setDefaultBranch: (branch) =>
+      set({ defaultBranch: branch, isBranchTyped: true }),
     setDetectedTypes: (types) => set({ detectedTypes: types }),
     setIsDetecting: (v) => set({ isDetecting: v }),
 

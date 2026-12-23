@@ -1,8 +1,17 @@
 import { create } from "zustand";
+import { getErrorMessage } from "@/core/lib/errors";
+import { invalidateRepositoryQueries } from "@/core/lib/repositoryRefresh";
+import { useGitOpsStore } from "@/core/stores/domain/git-ops";
+import { trackRepository } from "@/core/stores/domain/git-ops/trackRepository";
 import { registerStoreForReset } from "@/framework/stores/registry";
 import { toast } from "@/framework/stores/toast";
-import { commands } from "../../bindings";
-import { buildResolvedContent } from "./lib/conflictParser";
+import { type ConflictSide, commands } from "../../bindings";
+import {
+  buildResolvedContent,
+  hasConflictMarkers,
+  parseConflictMarkers,
+  resolvedText,
+} from "./lib/conflictParser";
 import type {
   ConflictFile,
   ConflictHunk,
@@ -18,13 +27,152 @@ function deriveStatus(hunks: ConflictHunk[]): FileResolutionStatus {
   return "partially-resolved";
 }
 
+/**
+ * Bring the hunks in line with the result text: conflicts nobody chose a side
+ * for count as resolved ("custom") once the text was merged by hand, here or
+ * in another editor.
+ */
+function syncManualResolution(
+  file: ConflictFile,
+  resultContent: string,
+): Pick<ConflictFile, "hunks" | "resultContent" | "status"> {
+  const { oursFullContent: ours, theirsFullContent: theirs } = file;
+  const wholeFile = file.hunks.some((h) => h.markers === undefined);
+  const untouched =
+    resultContent === ours ||
+    // One side deleted the file: git left the other one, undecided.
+    ((!ours || !theirs) && resultContent === file.workingContent);
+  const manual =
+    !hasConflictMarkers(resultContent) && !(wholeFile && untouched);
+  const hunks = file.hunks.map((h) =>
+    h.resolution === null || h.resolution === "custom"
+      ? { ...h, resolution: manual ? ("custom" as const) : null }
+      : h,
+  );
+  return { hunks, resultContent, status: deriveStatus(hunks) };
+}
+
+function createPlaceholder(path: string): ConflictFile {
+  return {
+    path,
+    loaded: false,
+    status: "unresolved",
+    hunks: [],
+    oursFullContent: "",
+    theirsFullContent: "",
+    baseFullContent: "",
+    workingContent: "",
+    resultContent: "",
+    undoStack: [],
+    oursName: "HEAD",
+    theirsName: "MERGE_HEAD",
+  };
+}
+
+/** The file as git left it, conflict markers included; null if unreadable. */
+async function readWorkingFile(path: string): Promise<string | null> {
+  try {
+    const result = await commands.getFileDiff(path, false, 0);
+    return result.status === "ok" && !result.data.isBinary
+      ? result.data.newContent
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function samePaths(files: Map<string, ConflictFile>, paths: string[]): boolean {
+  if (files.size !== paths.length) return false;
+  let i = 0;
+  for (const key of files.keys()) {
+    if (key !== paths[i++]) return false;
+  }
+  return true;
+}
+
+function unknownErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error ?? "Unknown error");
+}
+
+const isStillOpen = () => trackRepository(useGitOpsStore.getState);
+
+/** Files being written, so a double click does not resolve one twice. */
+const resolving = new Set<string>();
+
+/** Resolve one file in the repository, then drop it from the list. */
+async function finishResolving(
+  filePath: string,
+  resolve: () => ReturnType<typeof commands.resolveConflictFile>,
+): Promise<boolean> {
+  if (resolving.has(filePath)) return false;
+  resolving.add(filePath);
+  try {
+    return await writeResolution(filePath, resolve);
+  } finally {
+    resolving.delete(filePath);
+  }
+}
+
+async function writeResolution(
+  filePath: string,
+  resolve: () => ReturnType<typeof commands.resolveConflictFile>,
+): Promise<boolean> {
+  const isSameRepository = isStillOpen();
+  let result: Awaited<ReturnType<typeof resolve>>;
+  try {
+    result = await resolve();
+  } catch (error) {
+    console.error("Failed to resolve conflict:", error);
+    toast.error(`Failed to resolve ${filePath}: ${unknownErrorMessage(error)}`);
+    return false;
+  }
+  if (result.status === "error") {
+    console.error("Failed to resolve conflict:", result.error);
+    toast.error(
+      `Failed to resolve ${filePath}: ${getErrorMessage(result.error)}`,
+    );
+    return false;
+  }
+
+  toast.success(`${filePath} resolved and staged`);
+  if (!isSameRepository()) return true;
+  useConflictStore.setState((state) => {
+    const files = new Map(state.files);
+    files.delete(filePath);
+    const { activeFilePath } = state;
+    return {
+      files,
+      activeFilePath: activeFilePath === filePath ? null : activeFilePath,
+    };
+  });
+  // The file left the index conflict set and is now staged: refresh the
+  // staging blade, repo status and the conflict list query.
+  invalidateRepositoryQueries();
+  return true;
+}
+
 interface ConflictStore {
   files: Map<string, ConflictFile>;
   activeFilePath: string | null;
+  /** Path whose ours/theirs content is currently being fetched. */
+  loadingPath: string | null;
+  /** Why the list could not be read, so that it is not taken for empty. */
+  listError: string | null;
 
   // Actions
-  loadConflictFiles: () => Promise<void>;
-  openConflictFile: (path: string) => Promise<void>;
+  /**
+   * Refresh the conflicted-file list from the index. Resolves with the list
+   * of conflicted paths (never undefined, so it can back a TanStack query).
+   * On backend failure the current list is kept and returned.
+   */
+  loadConflictFiles: () => Promise<string[]>;
+  /**
+   * Make `path` the active file and fetch its ours/theirs/base content unless
+   * it is already loaded. Re-selecting a loaded file never discards the
+   * user's resolution progress. Resolves with the file, or null on failure.
+   */
+  openConflictFile: (path: string) => Promise<ConflictFile | null>;
   resolveHunk: (
     filePath: string,
     hunkId: string,
@@ -33,7 +181,13 @@ interface ConflictStore {
   undoHunkResolution: (filePath: string) => void;
   updateResultContent: (filePath: string, content: string) => void;
   resetFile: (filePath: string) => void;
+  /**
+   * Write the result content to the working tree and stage the file. Resolves
+   * with true on success; every failure is reported with a toast.
+   */
   markFileResolved: (filePath: string) => Promise<boolean>;
+  /** Resolve the file with one side as committed, its deletion included. */
+  takeSide: (filePath: string, side: ConflictSide) => Promise<boolean>;
   getActiveFile: () => ConflictFile | undefined;
 
   // Derived
@@ -44,47 +198,88 @@ interface ConflictStore {
 export const useConflictStore = create<ConflictStore>()((set, get) => ({
   files: new Map(),
   activeFilePath: null,
+  loadingPath: null,
+  listError: null,
 
   loadConflictFiles: async () => {
-    const result = await commands.listConflictFiles();
+    const isSameRepository = isStillOpen();
+    let result: Awaited<ReturnType<typeof commands.listConflictFiles>>;
+    try {
+      result = await commands.listConflictFiles();
+    } catch (error) {
+      console.error("Failed to list conflict files:", error);
+      if (isSameRepository()) set({ listError: unknownErrorMessage(error) });
+      return Array.from(get().files.keys());
+    }
     if (result.status === "error") {
       console.error("Failed to list conflict files:", result.error);
-      return;
+      if (isSameRepository()) set({ listError: getErrorMessage(result.error) });
+      return Array.from(get().files.keys());
     }
 
+    if (!isSameRepository()) return Array.from(get().files.keys());
+    if (get().listError) set({ listError: null });
     const paths = result.data;
-    const files = new Map<string, ConflictFile>();
+    const current = get().files;
 
+    // Same list as before: keep the same Map instance so subscribers (blade,
+    // toolbar badge) are not re-rendered on every poll.
+    if (samePaths(current, paths)) return paths;
+
+    const files = new Map<string, ConflictFile>();
     for (const path of paths) {
-      // Preserve existing file data if already loaded
-      const existing = get().files.get(path);
-      if (existing) {
-        files.set(path, existing);
-      } else {
-        files.set(path, {
-          path,
-          status: "unresolved",
-          hunks: [],
-          oursFullContent: "",
-          theirsFullContent: "",
-          baseFullContent: "",
-          resultContent: "",
-          undoStack: [],
-          oursName: "HEAD",
-          theirsName: "MERGE_HEAD",
-        });
-      }
+      // Preserve existing file data (content, resolutions) if already loaded
+      files.set(path, current.get(path) ?? createPlaceholder(path));
     }
 
-    set({ files });
+    const { activeFilePath } = get();
+    set({
+      files,
+      activeFilePath:
+        activeFilePath && files.has(activeFilePath) ? activeFilePath : null,
+    });
+    return paths;
   },
 
   openConflictFile: async (path: string) => {
-    const result = await commands.getConflictContent(path);
+    const existing = get().files.get(path);
+    const untouched =
+      existing?.undoStack.length === 0 &&
+      existing.resultContent === existing.workingContent;
+    // Read an untouched file again: it may have changed on disk meanwhile.
+    if (existing?.loaded && !untouched) {
+      if (get().activeFilePath !== path) set({ activeFilePath: path });
+      return existing;
+    }
+
+    set({
+      activeFilePath: path,
+      loadingPath: existing?.loaded ? get().loadingPath : path,
+    });
+
+    const isSameRepository = isStillOpen();
+    const finishLoading = () => {
+      if (get().loadingPath === path) set({ loadingPath: null });
+    };
+
+    let result: Awaited<ReturnType<typeof commands.getConflictContent>>;
+    try {
+      result = await commands.getConflictContent(path);
+    } catch (error) {
+      finishLoading();
+      console.error("Failed to get conflict content:", error);
+      toast.error(
+        `Failed to load conflict ${path}: ${unknownErrorMessage(error)}`,
+      );
+      return null;
+    }
     if (result.status === "error") {
+      finishLoading();
       console.error("Failed to get conflict content:", result.error);
-      toast.error(`Failed to load conflict: ${path}`);
-      return;
+      toast.error(
+        `Failed to load conflict ${path}: ${getErrorMessage(result.error)}`,
+      );
+      return null;
     }
 
     const data = result.data;
@@ -92,19 +287,14 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     const theirsContent = data.theirs ?? "";
     const baseContent = data.base ?? "";
 
-    // Read working directory file to parse conflict markers
-    // The working directory file has the markers; use ours content as initial result
-    const files = new Map(get().files);
-    const existing = files.get(path);
-
-    // Parse conflict markers from a synthetic marker format
-    // since we have clean ours/theirs from git2, we construct hunks from the diff
-    // For now, we create a single hunk representing the whole-file conflict
-    // The parser will be used if we have marker-containing content
-    const hunks: ConflictHunk[] = [];
-
-    // If the content differs, create a hunk
-    if (oursContent !== theirsContent) {
+    // The markers in the working tree file delimit the real conflicts; around
+    // them git has already merged both sides. Without any (a deleted side, a
+    // custom merge driver...) the choice is between whole files.
+    const workingContent = (await readWorkingFile(path)) ?? oursContent;
+    const hunks = parseConflictMarkers(workingContent);
+    const deletedBy =
+      data.ours === null ? "ours" : data.theirs === null ? "theirs" : undefined;
+    if (hunks.length === 0 && (deletedBy || oursContent !== theirsContent)) {
       hunks.push({
         id: "hunk-0",
         startLine: 1,
@@ -118,21 +308,44 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       });
     }
 
+    let blocked: string | undefined;
+    if (/[\0\uFFFD]/.test(oursContent + theirsContent)) {
+      // Blobs are decoded lossily: writing them back would destroy the file.
+      blocked = "This is not a text file (or not UTF-8). Pick a version.";
+    } else if (data.ours === null && data.theirs === null) {
+      blocked = "Both branches removed or renamed this file.";
+    }
+
+    if (!isSameRepository()) return null;
     const file: ConflictFile = {
       path,
+      loaded: true,
+      blocked,
+      deletedBy,
       status: deriveStatus(hunks),
       hunks,
       oursFullContent: oursContent,
       theirsFullContent: theirsContent,
       baseFullContent: baseContent,
-      resultContent: oursContent, // Start with ours (VS Code convention)
-      undoStack: existing?.undoStack ?? [],
+      workingContent,
+      resultContent: workingContent,
+      undoStack: [],
       oursName: data.oursName,
       theirsName: data.theirsName,
     };
 
+    // Resolved further while it was being read again: keep that work.
+    const current = get().files.get(path);
+    if (existing?.loaded && current && current !== existing) return current;
+
+    const files = new Map(get().files);
+    Object.assign(file, syncManualResolution(file, workingContent));
     files.set(path, file);
-    set({ files, activeFilePath: path });
+    set({
+      files,
+      loadingPath: get().loadingPath === path ? null : get().loadingPath,
+    });
+    return file;
   },
 
   resolveHunk: (filePath: string, hunkId: string, choice: ResolutionChoice) => {
@@ -154,41 +367,27 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
       h.id === hunkId ? { ...h, resolution: choice } : h,
     );
 
-    // Build new result content based on the resolution choice
-    let newResultContent: string;
     const hunk = updatedHunks[hunkIndex];
-
-    if (updatedHunks.length === 1) {
-      // Single hunk — just use the resolved content directly
-      switch (choice) {
-        case "ours":
-          newResultContent = hunk.oursContent;
-          break;
-        case "theirs":
-          newResultContent = hunk.theirsContent;
-          break;
-        case "both":
-          newResultContent = `${hunk.oursContent}\n${hunk.theirsContent}`;
-          break;
-        case "custom":
-          newResultContent = file.resultContent;
-          break;
-        default:
-          newResultContent = file.resultContent;
-      }
+    const parts = file.resultContent.split(hunk.markers ?? "\0");
+    let newResultContent: string;
+    if (!hunk.markers) {
+      newResultContent = resolvedText(hunk, choice);
+    } else if (parts.length === 2) {
+      // Still marked in the result: replace it there, keeping manual edits.
+      newResultContent = parts.join(resolvedText(hunk, choice));
     } else {
-      // Multi-hunk — rebuild from original with all resolved hunks
       newResultContent = buildResolvedContent(
-        file.oursFullContent,
+        file.workingContent,
         updatedHunks,
       );
     }
 
     const updatedFile: ConflictFile = {
       ...file,
-      hunks: updatedHunks,
-      resultContent: newResultContent,
-      status: deriveStatus(updatedHunks),
+      ...syncManualResolution(
+        { ...file, hunks: updatedHunks },
+        newResultContent,
+      ),
       undoStack: [...file.undoStack, undoEntry],
     };
 
@@ -225,7 +424,7 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
     const file = files.get(filePath);
     if (!file) return;
 
-    files.set(filePath, { ...file, resultContent: content });
+    files.set(filePath, { ...file, ...syncManualResolution(file, content) });
     set({ files });
   },
 
@@ -241,9 +440,10 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
     files.set(filePath, {
       ...file,
-      hunks: resetHunks,
-      resultContent: file.oursFullContent,
-      status: "unresolved" as const,
+      ...syncManualResolution(
+        { ...file, hunks: resetHunks },
+        file.workingContent,
+      ),
       undoStack: [],
     });
     set({ files });
@@ -252,30 +452,60 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
   markFileResolved: async (filePath: string) => {
     const file = get().files.get(filePath);
-    if (!file) return false;
-
-    const result = await commands.resolveConflictFile(
-      filePath,
-      file.resultContent,
-    );
-    if (result.status === "error") {
-      toast.error(`Failed to resolve: ${filePath}`);
-      console.error("Failed to resolve conflict:", result.error);
+    if (!file) {
+      toast.error(`Cannot resolve ${filePath}: not in the conflict list`);
+      return false;
+    }
+    if (!file.loaded) {
+      toast.error(`Cannot resolve ${filePath}: conflict content not loaded`);
       return false;
     }
 
-    // Remove file from the map
-    const files = new Map(get().files);
-    files.delete(filePath);
+    if (file.blocked) {
+      toast.error(`Cannot resolve ${filePath}: ${file.blocked}`);
+      return false;
+    }
 
-    // If the resolved file was active, clear active
-    const activeFilePath =
-      get().activeFilePath === filePath ? null : get().activeFilePath;
+    const isSameRepository = isStillOpen();
+    const onDisk = await readWorkingFile(filePath);
+    // Resolved by a first click, or the repository open now is another one,
+    // which may well have a file of the same name.
+    if (!isSameRepository() || !get().files.has(filePath)) return false;
+    if (onDisk !== null && onDisk !== file.workingContent) {
+      const files = new Map(get().files);
+      const updated = {
+        ...file,
+        workingContent: onDisk,
+        hunks: parseConflictMarkers(onDisk),
+        undoStack: [],
+      };
+      files.set(filePath, {
+        ...updated,
+        ...syncManualResolution(updated, file.resultContent),
+      });
+      set({ files });
+      toast.error(
+        `${filePath} changed on disk since it was opened. Mark it as resolved again to overwrite it, or reset it to load that version.`,
+      );
+      return false;
+    }
 
-    set({ files, activeFilePath });
-    toast.success(`Resolved: ${filePath}`);
-    return true;
+    // An empty text is not a deletion: let the backend take that side.
+    const { deletedBy } = file;
+    const deletes =
+      file.resultContent === "" &&
+      file.hunks.some((h) => deletedBy && h.resolution === deletedBy);
+    return finishResolving(filePath, () =>
+      deletes && deletedBy
+        ? commands.resolveConflictWithSide(filePath, deletedBy)
+        : commands.resolveConflictFile(filePath, file.resultContent),
+    );
   },
+
+  takeSide: (filePath, side) =>
+    finishResolving(filePath, () =>
+      commands.resolveConflictWithSide(filePath, side),
+    ),
 
   getActiveFile: () => {
     const { files, activeFilePath } = get();
@@ -288,8 +518,11 @@ export const useConflictStore = create<ConflictStore>()((set, get) => ({
 
   isFileFullyResolved: (filePath: string) => {
     const file = get().files.get(filePath);
-    if (!file) return false;
-    return file.hunks.every((h) => h.resolution !== null);
+    if (!file || !file.loaded || file.blocked) return false;
+    return (
+      file.hunks.every((h) => h.resolution !== null) &&
+      !hasConflictMarkers(file.resultContent)
+    );
   },
 }));
 

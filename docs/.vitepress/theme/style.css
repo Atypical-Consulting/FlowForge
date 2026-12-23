@@ -1,0 +1,124 @@
+/* A desk, a keyboard, and the colours of its keys. */
+:root {
+  --desk: #ff9a5c;
+  --desk-deep: #f58a49;
+  --case: #3b1747;
+  --case-deep: #2b1230;
+  --cream: #fdeede;
+  --mauve: #c9a0f5;
+  --mint: #7fd6c2;
+  --coral: #ff6f61;
+
+  --vp-font-family-base:
+    "National Park Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --vp-font-family-mono:
+    "JetBrains Mono Variable", ui-monospace, "Cascadia Code", monospace;
+
+  --vp-c-bg: #fbf8fd;
+  --vp-c-bg-alt: #f1eaf6;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #f1eaf6;
+  --vp-c-divider: #ddd0e6;
+  --vp-c-gutter: #ddd0e6;
+  --vp-c-border: #ccbad8;
+  --vp-c-text-1: #2b1230;
+  --vp-c-text-2: #5c4465;
+  --vp-c-text-3: #6d5676;
+  --vp-c-brand-1: #7a2fb8;
+  --vp-c-brand-2: #5f2193;
+  --vp-c-brand-3: #7a2fb8;
+  --vp-c-brand-soft: rgb(201 160 245 / 25%);
+}
+
+.dark {
+  --vp-c-bg: #1f0d25;
+  --vp-c-bg-alt: #180a1d;
+  --vp-c-bg-elv: #2b1433;
+  --vp-c-bg-soft: #2b1433;
+  --vp-c-divider: #45284f;
+  --vp-c-gutter: #180a1d;
+  --vp-c-border: #5a3a66;
+  --vp-c-text-1: #f8edfb;
+  --vp-c-text-2: #cdb6d6;
+  --vp-c-text-3: #b59dbf;
+  --vp-c-brand-1: #d3b0f8;
+  --vp-c-brand-2: #e4cdfb;
+  --vp-c-brand-3: #7a2fb8;
+}
+
+::selection {
+  background: var(--mauve);
+  color: var(--case-deep);
+}
+
+html {
+  scrollbar-color: var(--case) transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dark {
+  scrollbar-color: #6b4a78 transparent;
+}
+
+:focus-visible {
+  outline: 3px solid currentcolor;
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.VPNavBarTitle .title {
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3 {
+  font-weight: 750;
+  letter-spacing: -0.015em;
+}
+
+.NotFound .title {
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+
+/* The bar of the home page lies on the desk, whatever the theme. */
+.home-page {
+  --vp-c-bg: var(--desk);
+  --vp-nav-bg-color: var(--desk);
+  --vp-nav-screen-bg-color: var(--desk);
+  --vp-c-text-1: var(--case-deep);
+  --vp-c-text-2: var(--case-deep);
+  --vp-c-brand-1: var(--case);
+  --vp-c-divider: rgb(59 23 71 / 30%);
+  --vp-c-gutter: transparent;
+  --vp-c-bg-alt: rgb(253 238 222 / 45%);
+  --vp-c-bg-elv: var(--cream);
+  --vp-c-bg-soft: var(--cream);
+  --vp-c-border: rgb(59 23 71 / 45%);
+}
+
+/* The page has its own colours: the switch would change nothing there. */
+.home-page .VPLocalNav,
+.home-page .VPNavBarAppearance,
+.home-page .VPNavBarExtra .group:has(.appearance),
+.home-page .VPNavBar .divider,
+.home-page .VPNavScreenAppearance {
+  display: none;
+}
+
+@media (min-width: 960px) {
+  .home-page .VPNavBarMenuLink {
+    font-weight: 600;
+    font-size: 1.0625rem;
+  }
+}
+
+.home-page .VPFooter {
+  border: 0;
+  background: var(--case-deep);
+  --vp-c-text-1: var(--cream);
+  --vp-c-text-2: var(--cream);
+  --vp-c-brand-1: var(--mauve);
+}

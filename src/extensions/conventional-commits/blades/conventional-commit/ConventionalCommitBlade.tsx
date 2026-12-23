@@ -1,8 +1,9 @@
-import { motion } from "framer-motion";
 import { AlertTriangle, Check, RotateCcw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { useEffect, useId, useRef, useState } from "react";
 import { SplitPaneLayout } from "@/framework/layout/SplitPaneLayout";
 import { cn } from "@/framework/lib/utils";
+import { confirm } from "@/framework/stores/confirm";
 import { useBladeNavigation } from "../../../../core/hooks/useBladeNavigation";
 import { useCommitExecution } from "../../../../core/hooks/useCommitExecution";
 import { BreakingChangeSection } from "../../components/BreakingChangeSection";
@@ -14,14 +15,29 @@ import { ScopeFrequencyChart } from "../../components/ScopeFrequencyChart";
 import { TemplateSelector } from "../../components/TemplateSelector";
 import { TypeSelector } from "../../components/TypeSelector";
 import { ValidationErrors } from "../../components/ValidationErrors";
-import { useAmendPrefill } from "../../hooks/useAmendPrefill";
+import { useAmendPrefill, useHeadKey } from "../../hooks/useAmendPrefill";
 import { useConventionalCommit } from "../../hooks/useConventionalCommit";
+import type { ConventionalMessageParts } from "../../lib/conventional-utils";
 import type { CommitTemplate } from "../../store";
 import { useConventionalStore } from "../../store";
-import { useBladeFormGuard } from "./hooks/useBladeFormGuard";
 
 const MAX_DESCRIPTION_LENGTH = 72;
-const BLADE_ID = "conventional-commit-blade";
+
+const pickFields = ({
+  commitType,
+  scope,
+  description,
+  body,
+  isBreaking,
+  breakingDescription,
+}: ConventionalMessageParts): ConventionalMessageParts => ({
+  commitType,
+  scope,
+  description,
+  body,
+  isBreaking,
+  breakingDescription,
+});
 
 interface ConventionalCommitBladeProps {
   amend?: boolean;
@@ -55,27 +71,34 @@ export function ConventionalCommitBlade({
     initializeSuggestions,
     reset,
   } = useConventionalCommit();
+  const id = useId();
 
   const store = useConventionalStore;
   const { goBack } = useBladeNavigation();
-  const { markDirty, markClean } = useBladeFormGuard(BLADE_ID);
 
   // Success state for auto-navigate
   const [commitSuccess, setCommitSuccess] = useState(false);
   const [stayHere, setStayHere] = useState(false);
+  const mountedRef = useRef(true);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Amend pre-fill
-  const { prefillConventional, originalMessage } = useAmendPrefill({
+  const { loadLastCommitParts, originalMessage } = useAmendPrefill({
     mode: "conventional",
   });
 
   const { commit, commitAndPush, isCommitting, isPushing } = useCommitExecution(
     {
-      onCommitSuccess: () => {
-        setCommitSuccess(true);
+      onCommitSuccess: (committed) => {
+        // Keep whatever was typed while the commit was running.
+        if (store.getState().buildCommitMessage() !== committed) {
+          store.setState({ isAmend: false, replacedByAmend: null });
+          return;
+        }
         reset();
-        markClean();
+        // The form was closed meanwhile: there is nothing to go back from.
+        if (!mountedRef.current) return;
+        setCommitSuccess(true);
 
         if (!stayHere) {
           timerRef.current = setTimeout(() => {
@@ -88,7 +111,9 @@ export function ConventionalCommitBlade({
 
   // Cleanup timer on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
@@ -97,23 +122,6 @@ export function ConventionalCommitBlade({
   useEffect(() => {
     initializeSuggestions();
   }, [initializeSuggestions]);
-
-  // Handle initialAmend prop
-  useEffect(() => {
-    if (initialAmend) {
-      store.getState().setIsAmend(true);
-      prefillConventional(store.getState());
-    }
-  }, [initialAmend, prefillConventional]);
-
-  // Dirty form guard: mark dirty when form has content
-  useEffect(() => {
-    if (description || commitType) {
-      markDirty();
-    } else {
-      markClean();
-    }
-  }, [description, commitType, markDirty, markClean]);
 
   const isAmend = useConventionalStore((s) => s.isAmend);
   const activeTemplate = useConventionalStore((s) => s.activeTemplate);
@@ -130,30 +138,75 @@ export function ConventionalCommitBlade({
     store.getState().applyTemplate(template);
   };
 
-  const handleAmendToggle = (checked: boolean) => {
-    store.getState().setIsAmend(checked);
+  const headKey = useHeadKey();
+  const handleAmendToggle = async (checked: boolean) => {
     if (checked) {
-      prefillConventional(store.getState());
+      const draft = pickFields(store.getState());
+      const ticked = { draft, prefilled: draft, head: headKey };
+      store.setState({ isAmend: true, replacedByAmend: ticked });
+      const prefilled = await loadLastCommitParts();
+      // Unticked, committed or left meanwhile: the form is not ours to fill.
+      if (store.getState().replacedByAmend !== ticked) return;
+      if (!prefilled) {
+        store.setState({ isAmend: false, replacedByAmend: null });
+        return;
+      }
+      store.setState({
+        ...prefilled,
+        replacedByAmend: {
+          ...ticked,
+          draft: pickFields(store.getState()),
+          prefilled: pickFields(prefilled),
+        },
+      });
+      return;
     }
+    // Give back the draft the last commit replaced, but never drop edits.
+    const { replacedByAmend: replaced, ...current } = store.getState();
+    const isEdited =
+      JSON.stringify(pickFields(current)) !==
+      JSON.stringify(replaced?.prefilled);
+    store.setState({
+      ...(replaced && !isEdited && replaced.draft),
+      isAmend: false,
+      replacedByAmend: null,
+    });
   };
 
-  const handleCommit = () => {
+  // Also when the branch changed while this form was closed.
+  const amendedHead = useConventionalStore((s) => s.replacedByAmend?.head);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: headKey is the trigger
+  useEffect(() => {
+    if (isAmend && amendedHead !== headKey) void handleAmendToggle(false);
+  }, [headKey]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when opened
+  useEffect(() => {
+    if (initialAmend) void handleAmendToggle(true);
+  }, []);
+
+  const handleCommit = async () => {
     if (isAmend) {
-      const confirmed = window.confirm(
-        "Amend will rewrite the last commit. This cannot be undone. Continue?",
-      );
+      const confirmed = await confirm({
+        title: "Amend commit",
+        description: "Amend will rewrite the last commit. Continue?",
+        confirmLabel: "Amend",
+      });
       if (!confirmed) return;
     }
     commit(currentMessage, isAmend);
   };
 
-  const handleCommitAndPush = () => {
+  const handleCommitAndPush = async () => {
     if (isAmend) {
-      const confirmed = window.confirm(
-        "This will amend the last commit, then push. This cannot be undone. " +
+      const confirmed = await confirm({
+        title: "Amend and push",
+        description:
+          "This will amend the last commit, then push. This cannot be undone. " +
           "If the previous commit was already pushed, the remote may reject the push " +
           "(force push is not yet supported). Continue?",
-      );
+        confirmLabel: "Amend and push",
+      });
       if (!confirmed) return;
     }
     commitAndPush(currentMessage, isAmend);
@@ -257,11 +310,15 @@ export function ConventionalCommitBlade({
 
               {/* Description input */}
               <div className="space-y-2">
-                <label className="text-sm font-medium text-ctp-subtext1">
+                <label
+                  htmlFor={`${id}-description`}
+                  className="text-sm font-medium text-ctp-subtext1"
+                >
                   Description *
                 </label>
                 <input
                   type="text"
+                  id={`${id}-description`}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="A brief description of the change"
@@ -283,10 +340,14 @@ export function ConventionalCommitBlade({
 
               {/* Body textarea — taller for blade layout */}
               <div className="space-y-2">
-                <label className="text-sm font-medium text-ctp-subtext1">
+                <label
+                  htmlFor={`${id}-body`}
+                  className="text-sm font-medium text-ctp-subtext1"
+                >
                   Body (optional)
                 </label>
                 <textarea
+                  id={`${id}-body`}
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
                   placeholder="Explain what and why vs. how..."
@@ -318,17 +379,17 @@ export function ConventionalCommitBlade({
             /* RIGHT PANEL: Preview */
             <div className="h-full overflow-y-auto p-4 space-y-4">
               <div className="space-y-2">
-                <label className="text-sm font-medium text-ctp-subtext1">
+                <p className="text-sm font-medium text-ctp-subtext1">
                   Message Preview
-                </label>
+                </p>
               </div>
 
               {/* Original message comparison when amending */}
               {isAmend && originalMessage && (
                 <div className="space-y-2 mb-4">
-                  <label className="text-sm font-medium text-ctp-overlay1">
+                  <p className="text-sm font-medium text-ctp-overlay1">
                     Original Message
-                  </label>
+                  </p>
                   <pre className="p-3 text-sm bg-ctp-surface0/50 border border-ctp-surface1 rounded text-ctp-overlay1 font-mono whitespace-pre-wrap line-through opacity-60">
                     {originalMessage}
                   </pre>

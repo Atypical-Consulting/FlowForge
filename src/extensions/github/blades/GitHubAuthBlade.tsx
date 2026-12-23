@@ -8,8 +8,8 @@
  * 4. Error state with retry
  */
 
-import { motion } from "framer-motion";
 import { AlertTriangle, Check } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/framework/lib/utils";
 import { GithubIcon } from "../../../core/components/icons/GithubIcon";
@@ -36,7 +36,7 @@ function StepIndicator({ currentStep }: { currentStep: number }) {
                   ? "bg-ctp-green text-ctp-base"
                   : i === currentStep
                     ? "bg-ctp-blue text-ctp-base"
-                    : "bg-ctp-surface1 text-ctp-overlay0",
+                    : "bg-ctp-surface1 text-ctp-text",
               )}
             >
               {i < currentStep ? <Check className="w-3 h-3" /> : i + 1}
@@ -71,6 +71,7 @@ export function GitHubAuthBlade() {
 
   // Store state
   const authStep = useGitHubStore((s) => s.authStep);
+  const isAuthenticating = useGitHubStore((s) => s.isAuthenticating);
   const userCode = useGitHubStore((s) => s.userCode);
   const verificationUri = useGitHubStore((s) => s.verificationUri);
   const expiresAt = useGitHubStore((s) => s.expiresAt);
@@ -161,6 +162,7 @@ export function GitHubAuthBlade() {
                 variant="default"
                 onClick={handleContinue}
                 disabled={!canContinue}
+                loading={isAuthenticating}
               >
                 Continue
               </Button>
@@ -238,7 +240,9 @@ export function GitHubAuthBlade() {
         {authStep === "error" && (
           <div className="flex flex-col items-center justify-center gap-4 py-8">
             <AlertTriangle className="w-12 h-12 text-ctp-red" />
-            <p className="text-sm text-ctp-red text-center">{authError}</p>
+            <p role="alert" className="text-sm text-ctp-red text-center">
+              {authError}
+            </p>
             <div className="flex gap-3">
               <Button variant="outline" size="sm" onClick={cancelAuth}>
                 Try Again

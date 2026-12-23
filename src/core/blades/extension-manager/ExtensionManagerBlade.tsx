@@ -4,24 +4,19 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
-  Plus,
   Puzzle,
   Search,
   Workflow,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useExtensionHost } from "@/framework/extension-system/ExtensionHost";
-import { toast } from "@/framework/stores/toast";
-import { commands } from "../../../bindings";
 import {
   type ExtensionCategory,
   getCategoryMeta,
   groupExtensionsByCategory,
 } from "../../../extensions/extensionCategories";
-import { Button } from "../../components/ui/button";
-import { useGitOpsStore as useRepositoryStore } from "../../stores/domain/git-ops";
 import { ExtensionCard } from "./components/ExtensionCard";
-import { InstallExtensionDialog } from "./components/InstallExtensionDialog";
+import { uninstallExtension } from "./extensionActions";
 
 const CATEGORY_ICONS: Record<ExtensionCategory, LucideIcon> = {
   "source-control": GitBranch,
@@ -32,13 +27,8 @@ const CATEGORY_ICONS: Record<ExtensionCategory, LucideIcon> = {
 };
 
 export function ExtensionManagerBlade() {
-  const [installDialogOpen, setInstallDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const extensions = useExtensionHost((s) => s.extensions);
-  const discoverExtensions = useExtensionHost((s) => s.discoverExtensions);
-  const repoPath = useRepositoryStore((s) => s.repoStatus?.repoPath ?? "");
-
-  const extensionsDir = repoPath ? `${repoPath}/.flowforge/extensions` : "";
 
   // Convert Map to sorted array, filtered by search, grouped by category
   const { categorizedBuiltIn, installedExts } = useMemo(() => {
@@ -63,36 +53,6 @@ export function ExtensionManagerBlade() {
     };
   }, [extensions, searchQuery]);
 
-  const handleUninstall = async (extensionId: string) => {
-    if (!extensionsDir) return;
-    try {
-      const result = await commands.extensionUninstall(
-        extensionId,
-        extensionsDir,
-      );
-      if (result.status === "error") {
-        toast.error(`Uninstall failed: ${result.error}`);
-        return;
-      }
-      toast.success("Extension uninstalled");
-      // Re-discover to update the list
-      if (repoPath) {
-        await discoverExtensions(repoPath);
-      }
-    } catch (e) {
-      toast.error(
-        `Uninstall failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-  };
-
-  const handleInstalled = async () => {
-    // Re-discover extensions after install
-    if (repoPath) {
-      await discoverExtensions(repoPath);
-    }
-  };
-
   return (
     <div className="h-full flex flex-col">
       {/* Top bar */}
@@ -107,33 +67,29 @@ export function ExtensionManagerBlade() {
             className="w-full bg-ctp-mantle border border-ctp-surface1 rounded pl-8 pr-3 py-1.5 text-xs text-ctp-text placeholder:text-ctp-overlay0 focus:outline-none focus:border-ctp-blue"
           />
         </div>
-        <Button
-          size="sm"
-          onClick={() => setInstallDialogOpen(true)}
-          disabled={!extensionsDir}
-        >
-          <Plus className="w-3.5 h-3.5 mr-1" />
-          Install
-        </Button>
       </div>
 
       {/* Extension list */}
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
-        {/* Installed section */}
+        {/* Those of the repository: listed, never run */}
         {installedExts.length > 0 && (
           <section>
             <h3 className="text-xs font-medium text-ctp-subtext1 mb-2 flex items-center gap-1.5">
-              Installed
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-overlay0">
+              Found in this repository
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text">
                 {installedExts.length}
               </span>
             </h3>
+            <p className="mb-2 text-xs text-ctp-subtext0">
+              FlowForge only runs its built-in extensions. The code of these is
+              never loaded.
+            </p>
             <div className="space-y-2">
               {installedExts.map((ext) => (
                 <ExtensionCard
                   key={ext.id}
                   extension={ext}
-                  onUninstall={handleUninstall}
+                  onUninstall={uninstallExtension}
                 />
               ))}
             </div>
@@ -149,7 +105,7 @@ export function ExtensionManagerBlade() {
               <h3 className="text-xs font-medium text-ctp-subtext1 mb-2 flex items-center gap-1.5">
                 <Icon className="w-3.5 h-3.5" />
                 {meta.label}
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-overlay0">
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-ctp-surface1 text-ctp-text">
                   {exts.length}
                 </span>
               </h3>
@@ -174,14 +130,6 @@ export function ExtensionManagerBlade() {
           </div>
         )}
       </div>
-
-      {/* Install dialog */}
-      <InstallExtensionDialog
-        open={installDialogOpen}
-        onOpenChange={setInstallDialogOpen}
-        onInstalled={handleInstalled}
-        extensionsDir={extensionsDir}
-      />
     </div>
   );
 }

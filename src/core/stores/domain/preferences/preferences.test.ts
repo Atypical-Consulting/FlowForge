@@ -21,7 +21,9 @@ vi.mock("@/framework/stores/toast", () => ({
   },
 }));
 
+import { invoke } from "@tauri-apps/api/core";
 import { resetAllStores } from "@/framework/stores/registry";
+import { toast } from "@/framework/stores/toast";
 import { usePreferencesStore } from "./index";
 import { DEFAULT_CHECKLIST } from "./review-checklist.slice";
 
@@ -56,13 +58,23 @@ describe("Preferences store", () => {
     });
   });
 
+  it("says why a sixth branch cannot be pinned", async () => {
+    const { pinBranch } = usePreferencesStore.getState();
+    for (const name of ["a", "b", "c", "d", "e", "f"]) {
+      await pinBranch("/repo", name);
+    }
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Only 5 branches"),
+    );
+  });
+
   describe("settings slice", () => {
     it("setSettingsCategory changes active category", () => {
       usePreferencesStore.getState().setSettingsCategory("git");
       expect(usePreferencesStore.getState().settingsActiveCategory).toBe("git");
     });
 
-    it("initSettings loads and merges saved settings", async () => {
+    it("initSettings loads and merges saved settings, the former graph view included", async () => {
       mockStoreData.set("settings", {
         general: { defaultTab: "topology" },
       });
@@ -70,8 +82,85 @@ describe("Preferences store", () => {
       await usePreferencesStore.getState().initSettings();
 
       const state = usePreferencesStore.getState();
-      expect(state.settingsData.general.defaultTab).toBe("topology");
+      expect(state.settingsData.general.defaultTab).toBe("history");
+      expect(state.settingsData.history).toEqual({
+        scope: "all",
+        columnWidths: {},
+      });
       expect(state.settingsData.git.defaultRemote).toBe("origin");
+    });
+
+    it("defaults window.decorations to auto", () => {
+      expect(
+        usePreferencesStore.getState().settingsData.window.decorations,
+      ).toBe("auto");
+    });
+
+    it("initSettings fills window.decorations from defaults when the saved blob predates it", async () => {
+      mockStoreData.set("settings", {
+        general: { defaultTab: "history" },
+      });
+
+      await usePreferencesStore.getState().initSettings();
+
+      expect(
+        usePreferencesStore.getState().settingsData.window.decorations,
+      ).toBe("auto");
+    });
+
+    it("initSettings merges a saved window.decorations value", async () => {
+      mockStoreData.set("settings", { window: { decorations: "never" } });
+
+      await usePreferencesStore.getState().initSettings();
+
+      expect(
+        usePreferencesStore.getState().settingsData.window.decorations,
+      ).toBe("never");
+    });
+
+    it("setWindowDecorations persists the mode and applies it to the window", async () => {
+      vi.mocked(invoke).mockResolvedValue(undefined);
+
+      await usePreferencesStore.getState().setWindowDecorations("never");
+
+      expect(
+        usePreferencesStore.getState().settingsData.window.decorations,
+      ).toBe("never");
+      expect(mockStore.save).toHaveBeenCalled();
+      expect(invoke).toHaveBeenCalledWith("set_window_decorations", {
+        enabled: false,
+      });
+    });
+
+    it("setWindowDecorations('auto') asks Rust for the detected default", async () => {
+      vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+        cmd === "get_default_window_decorations" ? false : undefined,
+      );
+
+      await usePreferencesStore.getState().setWindowDecorations("auto");
+
+      expect(invoke).toHaveBeenCalledWith("get_default_window_decorations");
+      expect(invoke).toHaveBeenLastCalledWith("set_window_decorations", {
+        enabled: false,
+      });
+    });
+
+    it("the last title bar mode chosen wins, however slow the first", async () => {
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd !== "get_default_window_decorations") return undefined;
+        await new Promise((resolve) => setTimeout(resolve));
+        return true;
+      });
+      const { setWindowDecorations } = usePreferencesStore.getState();
+
+      await Promise.all([
+        setWindowDecorations("auto"),
+        setWindowDecorations("never"),
+      ]);
+
+      expect(invoke).toHaveBeenLastCalledWith("set_window_decorations", {
+        enabled: false,
+      });
     });
 
     it("updateSetting persists to store and updates state", async () => {
@@ -89,6 +178,24 @@ describe("Preferences store", () => {
       expect(
         usePreferencesStore.getState().settingsData.git.defaultRemote,
       ).toBe("upstream");
+    });
+
+    it("updateSetting shows the value at once and loses no concurrent change", async () => {
+      const { updateSetting } = usePreferencesStore.getState();
+      const saves = [
+        updateSetting("git", "defaultRemote", "u"),
+        updateSetting("git", "defaultRemote", "up"),
+        updateSetting("integrations", "editor", "code"),
+      ];
+      const { settingsData } = usePreferencesStore.getState();
+      expect(settingsData.git.defaultRemote).toBe("up");
+      expect(settingsData.integrations.editor).toBe("code");
+
+      await Promise.all(saves);
+      expect(mockStoreData.get("settings")).toMatchObject({
+        git: { defaultRemote: "up" },
+        integrations: { editor: "code" },
+      });
     });
 
     it("updateSetting preserves previously-saved settings when init has not hydrated state", async () => {
@@ -112,7 +219,7 @@ describe("Preferences store", () => {
       };
 
       // The unrelated previously-saved settings must survive.
-      expect(persisted.general.defaultTab).toBe("topology");
+      expect(persisted.general.defaultTab).toBe("history");
       expect(persisted.integrations.editor).toBe("code");
       expect(persisted.integrations.terminal).toBe("iterm");
       // And the changed value is applied.
@@ -323,6 +430,50 @@ describe("Preferences store", () => {
     });
   });
 
+  it("says once that nothing can be saved, not at each choice", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockStore.save.mockRejectedValue(new Error("disk full"));
+    const store = () => usePreferencesStore.getState();
+    await store().setTheme("dark");
+    await store().pinRepo("/full");
+    await store().setDiffViewMode("inline");
+    expect(toast.error).toHaveBeenCalledTimes(1);
+
+    mockStore.save.mockResolvedValue(undefined);
+    await store().unpinRepo("/full");
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps both of two changes made in a row", async () => {
+    const store = () => usePreferencesStore.getState();
+    await store().unpinRepo("/a");
+    await store().unpinRepo("/b");
+    await Promise.all([
+      store().pinRepo("/a"),
+      store().pinRepo("/b"),
+      store().pinBranch("/r", "a"),
+      store().pinBranch("/r", "b"),
+      store().setDiffViewMode("side-by-side"),
+      store().setDiffCollapseUnchanged(false),
+      store().updateChecklistItems("feature", []),
+      store().updateChecklistItems("hotfix", []),
+    ]);
+    expect(mockStoreData.get("nav-pinned-repos")).toEqual(["/a", "/b"]);
+    expect(mockStoreData.get("branch-pinned")).toMatchObject({
+      "/r": ["a", "b"],
+    });
+    expect(mockStoreData.get("diff-preferences")).toMatchObject({
+      viewMode: "side-by-side",
+      collapseUnchanged: false,
+    });
+    expect(mockStoreData.get("review-checklist-items")).toMatchObject({
+      feature: [],
+      hotfix: [],
+    });
+    await store().resetChecklistToDefaults("feature");
+    await store().resetChecklistToDefaults("hotfix");
+  });
+
   describe("reset behavior", () => {
     it("preferences store is NOT registered for reset", () => {
       // Mutate state
@@ -334,6 +485,81 @@ describe("Preferences store", () => {
 
       // State should STILL be mutated
       expect(usePreferencesStore.getState().settingsActiveCategory).toBe("git");
+    });
+  });
+  describe("layout slice — sidebar sections", () => {
+    it("defaults to no remembered sections", () => {
+      expect(
+        usePreferencesStore.getState().layoutState.sidebarSections,
+      ).toEqual({});
+    });
+
+    it("setSidebarSectionOpen updates state immediately and persists under 'layout'", async () => {
+      const promise = usePreferencesStore
+        .getState()
+        .setSidebarSectionOpen("stashes", true);
+
+      // Synchronous update — UI must not wait for disk I/O.
+      expect(
+        usePreferencesStore.getState().layoutState.sidebarSections.stashes,
+      ).toBe(true);
+
+      await promise;
+      expect(mockStore.set).toHaveBeenCalledWith(
+        "layout",
+        expect.objectContaining({ sidebarSections: { stashes: true } }),
+      );
+      expect(mockStore.save).toHaveBeenCalled();
+    });
+
+    it("setSidebarSectionOpen is a no-op when the value is unchanged", async () => {
+      await usePreferencesStore.getState().setSidebarSectionOpen("tags", false);
+      mockStore.set.mockClear();
+
+      await usePreferencesStore.getState().setSidebarSectionOpen("tags", false);
+      expect(mockStore.set).not.toHaveBeenCalled();
+    });
+
+    it("setSidebarSectionOpen does not mark the preset as custom", async () => {
+      await usePreferencesStore.getState().setSidebarSectionOpen("tags", true);
+      expect(usePreferencesStore.getState().layoutState.activePreset).toBe(
+        "review",
+      );
+    });
+
+    it("initLayout restores persisted section state", async () => {
+      mockStoreData.set("layout", {
+        panelSizes: { sidebar: 25, blades: 75 },
+        sidebarSections: { stashes: true, tags: true },
+      });
+
+      await usePreferencesStore.getState().initLayout();
+
+      const { layoutState } = usePreferencesStore.getState();
+      expect(layoutState.sidebarSections).toEqual({
+        stashes: true,
+        tags: true,
+      });
+      expect(layoutState.panelSizes).toEqual({ sidebar: 25, blades: 75 });
+    });
+
+    it("initLayout tolerates legacy layouts without sidebarSections", async () => {
+      mockStoreData.set("layout", { panelSizes: { sidebar: 25, blades: 75 } });
+
+      await usePreferencesStore.getState().initLayout();
+
+      expect(
+        usePreferencesStore.getState().layoutState.sidebarSections,
+      ).toEqual({});
+    });
+
+    it("setActivePreset keeps remembered sections", async () => {
+      await usePreferencesStore.getState().setSidebarSectionOpen("tags", true);
+      await usePreferencesStore.getState().setActivePreset("compose");
+
+      const { layoutState } = usePreferencesStore.getState();
+      expect(layoutState.activePreset).toBe("compose");
+      expect(layoutState.sidebarSections).toEqual({ tags: true });
     });
   });
 });

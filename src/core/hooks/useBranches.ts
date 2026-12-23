@@ -16,6 +16,9 @@ export function useBranches() {
     loadBranches,
     loadAllBranches,
   } = useBranchStore();
+  const gitflowConfig = useRepositoryStore(
+    (s) => s.gitflowStatus?.context.config,
+  );
   const metadata = useBranchMetadataStore();
 
   const enriched = useMemo((): EnrichedBranch[] => {
@@ -24,19 +27,19 @@ export function useBranches() {
     const recents = metadata.metaRecentBranches[repoPath] ?? [];
     const recentMap = new Map(recents.map((r) => [r.name, r.lastVisited]));
 
-    return allBranches.map((branch) => {
-      const bareName = branch.name
-        .replace(/^refs\/heads\//, "")
-        .replace(/^origin\//, "");
-      return {
-        ...branch,
-        branchType: classifyBranch(branch.name),
-        isPinned: pins.has(bareName),
-        lastVisited: recentMap.get(bareName) ?? null,
-      };
-    });
+    return allBranches.map((branch) => ({
+      ...branch,
+      branchType: classifyBranch(
+        branch.name,
+        gitflowConfig,
+        branch.remoteName ?? undefined,
+      ),
+      isPinned: pins.has(branch.name),
+      lastVisited: recentMap.get(branch.name) ?? null,
+    }));
   }, [
     allBranches,
+    gitflowConfig,
     metadata.metaPinnedBranches,
     metadata.metaRecentBranches,
     repoPath,

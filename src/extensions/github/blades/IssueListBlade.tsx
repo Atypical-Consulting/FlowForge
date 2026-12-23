@@ -7,14 +7,16 @@
  * open/closed/all views. PRs are filtered out by the backend.
  */
 
-import { CircleDot, Loader2 } from "lucide-react";
+import { CircleDot } from "lucide-react";
 import { useState } from "react";
 import { Virtuoso } from "react-virtuoso";
+import { useOpenChildProps } from "@/framework/layout/bladeContext";
 import { BladeContentEmpty } from "../../../core/blades/_shared/BladeContentEmpty";
 import { BladeContentError } from "../../../core/blades/_shared/BladeContentError";
 import { BladeContentLoading } from "../../../core/blades/_shared/BladeContentLoading";
 import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { LabelPill } from "../components/LabelPill";
+import { ListFooter } from "../components/ListFooter";
 import { StatusBadge } from "../components/StatusBadge";
 import { TimeAgo } from "../components/TimeAgo";
 import { useGitHubStore } from "../githubStore";
@@ -50,6 +52,7 @@ export function IssueListBlade() {
       {detectedRemotes.length > 1 && (
         <div className="px-3 pt-2">
           <select
+            aria-label="Repository"
             value={selectedRemoteIndex}
             onChange={(e) =>
               useGitHubStore
@@ -59,7 +62,7 @@ export function IssueListBlade() {
             className="w-full text-xs bg-ctp-surface0 text-ctp-text border border-ctp-surface1 rounded px-2 py-1"
           >
             {detectedRemotes.map((r, i) => (
-              <option key={r.url} value={i}>
+              <option key={r.remoteName} value={i}>
                 {r.owner}/{r.repo}
               </option>
             ))}
@@ -116,12 +119,13 @@ interface IssueListInnerProps {
 }
 
 function IssueList({ owner, repo, state, onSelect }: IssueListInnerProps) {
+  const openNumber = useOpenChildProps("ext:github:issue")?.number;
   const query = useIssueList(owner, repo, state);
   const issues = query.data?.pages.flatMap((p) => p.items) ?? [];
 
   if (query.isLoading) return <BladeContentLoading />;
 
-  if (query.error) {
+  if (query.error && issues.length === 0) {
     return (
       <BladeContentError
         message="Failed to load issues"
@@ -146,23 +150,33 @@ function IssueList({ owner, repo, state, onSelect }: IssueListInnerProps) {
     <Virtuoso
       data={issues}
       endReached={() => {
-        if (query.hasNextPage && !query.isFetchingNextPage) {
+        if (
+          query.hasNextPage &&
+          !query.isFetchingNextPage &&
+          !query.isFetchNextPageError
+        ) {
           query.fetchNextPage();
         }
       }}
       itemContent={(_index, issue) => (
         <button
           type="button"
+          aria-current={openNumber === issue.number || undefined}
           onClick={() => onSelect(issue)}
-          className="w-full text-left px-3 py-2.5 border-b border-ctp-surface0 hover:bg-ctp-surface0/50 transition-colors"
+          className="w-full text-left px-3 py-2.5 border-b border-ctp-surface0 hover:bg-ctp-surface0/50 aria-[current]:bg-ctp-blue/20 transition-colors"
         >
           <div className="flex items-start gap-2">
             <div className="pt-0.5 shrink-0">
               <StatusBadge state={issue.state} type="issue" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm text-ctp-text truncate">{issue.title}</p>
-              <div className="flex items-center gap-2 mt-1 text-xs text-ctp-overlay0">
+              <p
+                dir="auto"
+                className="text-left text-sm text-ctp-text truncate"
+              >
+                {issue.title}
+              </p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-ctp-overlay0">
                 <span className="text-ctp-subtext0">#{issue.number}</span>
                 <span>{issue.authorLogin}</span>
                 <TimeAgo date={issue.createdAt} />
@@ -184,12 +198,7 @@ function IssueList({ owner, repo, state, onSelect }: IssueListInnerProps) {
         </button>
       )}
       components={{
-        Footer: () =>
-          query.isFetchingNextPage ? (
-            <div className="flex justify-center py-3">
-              <Loader2 className="w-4 h-4 animate-spin text-ctp-overlay1" />
-            </div>
-          ) : null,
+        Footer: () => <ListFooter query={query} />,
       }}
     />
   );

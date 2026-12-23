@@ -9,6 +9,11 @@ export interface StagingSlice {
   stagingSelectedFile: FileChange | null;
   stagingSelectedSection: "staged" | "unstaged" | "untracked" | null;
   stagingViewMode: ViewMode;
+  /** Text the paths of the listed files must contain. */
+  stagingFilter: string;
+  stagingConflictsOnly: boolean;
+  /** The diff covers the list, the commit form and the sidebar. */
+  stagingDiffExpanded: boolean;
   stagingScrollPositions: Record<string, number>;
   stagingFileListScrollTop: number;
   selectFile: (
@@ -16,6 +21,9 @@ export interface StagingSlice {
     section?: "staged" | "unstaged" | "untracked",
   ) => void;
   setStagingViewMode: (mode: ViewMode) => void;
+  setStagingFilter: (filter: string) => void;
+  setStagingDiffExpanded: (expanded: boolean) => void;
+  setStagingConflictsOnly: (conflictsOnly: boolean) => void;
   saveStagingScrollPosition: (filePath: string, scrollTop: number) => void;
   setStagingFileListScrollTop: (top: number) => void;
   clearStagingScrollPositions: () => void;
@@ -31,6 +39,9 @@ export const createStagingSlice: StateCreator<
   stagingSelectedFile: null,
   stagingSelectedSection: null,
   stagingViewMode: "tree",
+  stagingFilter: "",
+  stagingConflictsOnly: false,
+  stagingDiffExpanded: false,
   stagingScrollPositions: {},
   stagingFileListScrollTop: 0,
   selectFile: (file, section) =>
@@ -41,6 +52,20 @@ export const createStagingSlice: StateCreator<
     ),
   setStagingViewMode: (mode) =>
     set({ stagingViewMode: mode }, false, "uiState:staging/setViewMode"),
+  setStagingFilter: (filter) =>
+    set({ stagingFilter: filter }, false, "uiState:staging/setFilter"),
+  setStagingDiffExpanded: (expanded) =>
+    set(
+      { stagingDiffExpanded: expanded },
+      false,
+      "uiState:staging/setDiffExpanded",
+    ),
+  setStagingConflictsOnly: (conflictsOnly) =>
+    set(
+      { stagingConflictsOnly: conflictsOnly },
+      false,
+      "uiState:staging/setConflictsOnly",
+    ),
   saveStagingScrollPosition: (filePath, scrollTop) =>
     set(
       (state) => ({

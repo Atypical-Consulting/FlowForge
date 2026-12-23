@@ -1,35 +1,101 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Channel } from "@tauri-apps/api/core";
 import { useHotkeys } from "react-hotkeys-hook";
 import { executeCommand } from "@/framework/command-palette/commandRegistry";
 import { usePaletteStore as useCommandPaletteStore } from "@/framework/command-palette/paletteStore";
 import { openBlade } from "@/framework/layout/bladeOpener";
 import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
 import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { focusAdjacentBlade } from "@/framework/layout/useBladeFocus";
 import { toast } from "@/framework/stores/toast";
-import { commands, type SyncProgress } from "../../bindings";
+import { commands } from "../../bindings";
+import { confirmConflicts } from "../lib/confirmConflicts";
+import { showHistory } from "../lib/historyNavigation";
+import { orThrow } from "../lib/orThrow";
+import { INDEX_SCOPE } from "../lib/queryClient";
+import { runSync } from "../lib/syncRemote";
 import {
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useTopologyStore,
 } from "../stores/domain/git-ops";
+import { pinRepository } from "../stores/domain/git-ops/trackRepository";
 import { usePreferencesStore } from "../stores/domain/preferences";
+import { useUIStore } from "../stores/domain/ui-state";
+
+const ASCII = /^[ -~]$/;
+
+const PALETTE_KEYS = ["mod+k", "mod+shift+p"];
+
+/** The app is inert while a dialog or the command palette covers it. */
+function isBehindOverlay(keys: string): boolean {
+  if (document.querySelector('[aria-modal="true"]')) return true;
+  return (
+    useCommandPaletteStore.getState().paletteIsOpen &&
+    !PALETTE_KEYS.includes(keys)
+  );
+}
+
+/**
+ * `useHotkeys` matching what the user typed rather than the physical key, so
+ * the shortcuts follow the labels on AZERTY, QWERTZ, Dvorak... The physical key
+ * is only a fallback: digits on AZERTY, letters on a non-Latin layout.
+ */
+function useShortcut(
+  keys: string,
+  handler: (e: KeyboardEvent) => void,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  const key = keys.slice(keys.lastIndexOf("+") + 1);
+  const hasModifier = keys.startsWith("mod+");
+  useHotkeys(keys, handler, {
+    enabled,
+    preventDefault: keys.includes("+"),
+    // Bare keys belong to the focused field; combinations never type anything.
+    // The library also counts a menu item as one: after a menu is closed the
+    // focus is back on the menu bar, where only an open menu needs the keys.
+    enableOnFormTags: hasModifier || ["menuitem"],
+    enableOnContentEditable: hasModifier,
+    // Before the diff editor, which keeps Cmd/Ctrl+K for combinations of its own.
+    eventListenerOptions: { capture: PALETTE_KEYS.includes(keys) },
+    useKey: true,
+    // The default delimiter would split "mod+," in two.
+    delimiter: "|",
+    ignoreEventWhen: (e) =>
+      // Holding a combination down is one request, not many.
+      (hasModifier && e.repeat) ||
+      (/^[a-z]$/.test(key) &&
+        ASCII.test(e.key) &&
+        e.key.toLowerCase() !== key) ||
+      (!hasModifier && !!document.querySelector('[role="menu"]')) ||
+      isBehindOverlay(keys),
+  });
+}
 
 /**
  * Keyboard shortcuts for common Git operations.
  *
+ * The hints displayed in menus, tooltips and the command palette come from
+ * the `shortcut` declared on each command in the command registry -- keep the
+ * bindings below and those declarations in sync.
+ *
  * Shortcuts:
+ * - Cmd/Ctrl+N: New repository
  * - Cmd/Ctrl+O: Open repository
+ * - Cmd/Ctrl+Shift+O: Clone repository
  * - Cmd/Ctrl+,: Open settings
  * - Cmd/Ctrl+Shift+A: Stage all files
- * - Cmd/Ctrl+K: Open command palette
- * - Cmd/Ctrl+Shift+P: Open command palette
+ * - Cmd/Ctrl+K: Open command palette (the advertised shortcut)
+ * - Cmd/Ctrl+Shift+P: Open command palette (unadvertised VS Code-style alias)
  * - Cmd/Ctrl+Shift+U: Push (Upload)
  * - Cmd/Ctrl+Shift+L: Pull (L for "pull Latest")
  * - Cmd/Ctrl+Shift+F: Fetch
  * - Cmd/Ctrl+Shift+M: Toggle amend commit
  * - Cmd/Ctrl+\: Toggle sidebar visibility
- * - Escape: Exit focus mode (if active), else pop blade
+ * - Cmd/Ctrl+1 / Cmd/Ctrl+2: Show changes / history
+ * - Cmd/Ctrl+B: Show branches
+ * - Cmd/Ctrl+Shift+N: New branch
+ * - Escape: Restore the expanded diff, else exit focus mode, else pop blade
  * - Backspace: Pop blade (navigate back)
+ * - Alt+Left / Alt+Right: Move the focus to the previous / next blade
  */
 export function useKeyboardShortcuts() {
   const queryClient = useQueryClient();
@@ -37,238 +103,154 @@ export function useKeyboardShortcuts() {
 
   // Stage all mutation
   const stageAllMutation = useMutation({
-    mutationFn: () => commands.stageAll(),
-    onSuccess: () => {
-      toast.success("Staged all changes");
+    scope: INDEX_SCOPE,
+    mutationFn: async (pinned: () => void) => {
+      pinned();
+      if (!(await confirmConflicts())) return false;
+      pinned();
+      await orThrow(commands.stageAll());
+      return true;
+    },
+    onSuccess: (isStaged) => {
+      if (!isStaged) return;
+      toast.success("Staged all files");
       queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
     },
     onError: (error) => {
-      toast.error(`Failed to stage: ${String(error)}`);
-    },
-  });
-
-  // Push mutation
-  const pushMutation = useMutation({
-    mutationFn: () => {
-      const channel = new Channel<SyncProgress>();
-      return commands.pushToRemote("origin", channel);
-    },
-    onSuccess: () => {
-      toast.success("Pushed to origin");
-      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-    },
-    onError: (error) => {
-      toast.error(`Push failed: ${String(error)}`, {
-        label: "Retry",
-        onClick: () => pushMutation.mutate(),
-      });
-    },
-  });
-
-  // Pull mutation
-  const pullMutation = useMutation({
-    mutationFn: () => {
-      const channel = new Channel<SyncProgress>();
-      return commands.pullFromRemote("origin", channel);
-    },
-    onSuccess: () => {
-      toast.success("Pulled from origin");
-      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-      queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
-    },
-    onError: (error) => {
-      toast.error(`Pull failed: ${String(error)}`, {
-        label: "Retry",
-        onClick: () => pullMutation.mutate(),
-      });
-    },
-  });
-
-  // Fetch mutation
-  const fetchMutation = useMutation({
-    mutationFn: () => {
-      const channel = new Channel<SyncProgress>();
-      return commands.fetchFromRemote("origin", channel);
-    },
-    onSuccess: () => {
-      toast.success("Fetched from origin");
-      queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-    },
-    onError: (error) => {
-      toast.error(`Fetch failed: ${String(error)}`, {
-        label: "Retry",
-        onClick: () => fetchMutation.mutate(),
-      });
+      toast.error(`Failed to stage: ${error.message}`);
     },
   });
 
   // Open repo shortcut - dispatches custom event
-  useHotkeys(
-    "mod+o",
-    (e) => {
-      e.preventDefault();
-      document.dispatchEvent(new CustomEvent("open-repository-dialog"));
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+o", () => {
+    document.dispatchEvent(new CustomEvent("open-repository-dialog"));
+  });
 
   // Settings shortcut
-  useHotkeys(
-    "mod+,",
-    (e) => {
-      e.preventDefault();
-      openBlade("settings", {} as Record<string, never>);
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+,", () => {
+    openBlade("settings", {} as Record<string, never>);
+  });
 
   // Stage all shortcut - only when repo is open
-  useHotkeys(
+  useShortcut(
     "mod+shift+a",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
-        stageAllMutation.mutate();
+        stageAllMutation.mutate(pinRepository(useRepositoryStore.getState));
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Push shortcut (Upload mnemonic)
-  useHotkeys(
+  useShortcut(
     "mod+shift+u",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
-        pushMutation.mutate();
+        void runSync("push");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Pull shortcut (using L for "Latest")
-  useHotkeys(
+  useShortcut(
     "mod+shift+l",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
-        pullMutation.mutate();
+        void runSync("pull");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Fetch shortcut
-  useHotkeys(
+  useShortcut(
     "mod+shift+f",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
-        fetchMutation.mutate();
+        void runSync("fetch");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Toggle amend shortcut
-  useHotkeys(
+  useShortcut(
     "mod+shift+m",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         document.dispatchEvent(new CustomEvent("toggle-amend"));
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
-  // Command palette shortcut
-  useHotkeys(
-    "mod+shift+p",
-    (e) => {
-      e.preventDefault();
-      useCommandPaletteStore.getState().togglePalette();
-    },
-    { preventDefault: true },
-  );
+  // Command palette alias (VS Code muscle memory); not shown in the UI
+  useShortcut("mod+shift+p", () => {
+    useCommandPaletteStore.getState().togglePalette();
+  });
 
-  // Command palette shortcut (discoverable alias)
-  useHotkeys(
-    "mod+k",
-    (e) => {
-      e.preventDefault();
-      useCommandPaletteStore.getState().togglePalette();
-    },
-    { preventDefault: true },
-  );
+  // Command palette shortcut (the one advertised by the "command-palette" command)
+  useShortcut("mod+k", () => {
+    useCommandPaletteStore.getState().togglePalette();
+  });
 
   // Escape - exit focus mode or close current blade (pop blade stack)
-  useHotkeys(
-    "escape",
-    () => {
-      // Priority 1: Don't pop blade if command palette is open
-      if (useCommandPaletteStore.getState().paletteIsOpen) return;
+  useShortcut("escape", () => {
+    // Priority 1: the diff of Changes goes back beside the list
+    const { stagingDiffExpanded, setStagingDiffExpanded } =
+      useUIStore.getState();
+    if (stagingDiffExpanded) {
+      setStagingDiffExpanded(false);
+      return;
+    }
 
-      // Priority 2: Exit focus mode if active
-      const { layoutState, exitFocusMode } = usePreferencesStore.getState();
-      if (layoutState.focusedPanel) {
-        exitFocusMode();
-        return;
-      }
+    // Priority 2: Exit focus mode if active
+    const { layoutState, exitFocusMode } = usePreferencesStore.getState();
+    if (layoutState.focusedPanel) {
+      exitFocusMode();
+      return;
+    }
 
-      // Priority 3: Pop blade stack
-      getNavigationActor().send({ type: "POP_BLADE" });
-    },
-    { enableOnFormTags: false },
-  );
+    // Priority 3: Pop blade stack
+    getNavigationActor().send({ type: "POP_BLADE" });
+  });
 
   // Backspace - navigate back (pop blade stack)
-  useHotkeys(
-    "backspace",
-    () => {
-      if (useCommandPaletteStore.getState().paletteIsOpen) return;
-      getNavigationActor().send({ type: "POP_BLADE" });
-    },
-    { enableOnFormTags: false },
-  );
+  useShortcut("backspace", () => {
+    getNavigationActor().send({ type: "POP_BLADE" });
+  });
+
+  // Move between the blades on screen and their collapsed strips
+  useShortcut("alt+left", () => focusAdjacentBlade(-1));
+  useShortcut("alt+right", () => focusAdjacentBlade(1));
 
   // New Repository shortcut
-  useHotkeys(
-    "mod+n",
-    (e) => {
-      e.preventDefault();
-      executeCommand("ext:init-repo:init-repository");
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+n", () => {
+    executeCommand("ext:init-repo:init-repository");
+  });
 
   // Clone Repository shortcut
-  useHotkeys(
-    "mod+shift+o",
-    (e) => {
-      e.preventDefault();
-      executeCommand("clone-repository");
-    },
-    { preventDefault: true },
-  );
+  useShortcut("mod+shift+o", () => {
+    executeCommand("ext:repository:clone-repository");
+  });
 
   // Toggle sidebar visibility
-  useHotkeys(
+  useShortcut(
     "mod+\\",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         usePreferencesStore.getState().togglePanel("sidebar");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Show Changes (staging) shortcut
-  useHotkeys(
+  useShortcut(
     "mod+1",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
         getNavigationActor().send({
           type: "SWITCH_WORKFLOW",
@@ -276,52 +258,49 @@ export function useKeyboardShortcuts() {
         });
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Show History (topology) shortcut -- only when topology extension is active
-  useHotkeys(
+  useShortcut(
     "mod+2",
-    (e) => {
-      e.preventDefault();
-      if (status && useBladeRegistry.getState().items.has("topology-graph")) {
-        getNavigationActor().send({
-          type: "SWITCH_WORKFLOW",
-          workflow: "topology",
-        });
+    () => {
+      if (status) {
+        showHistory();
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Show Branches shortcut
-  useHotkeys(
+  useShortcut(
     "mod+b",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
-        executeCommand("show-branches");
+        executeCommand("ext:branches:show-branches");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // New Branch shortcut
-  useHotkeys(
+  useShortcut(
     "mod+shift+n",
-    (e) => {
-      e.preventDefault();
+    () => {
       if (status) {
-        executeCommand("create-branch");
+        executeCommand("ext:branches:create-branch");
       }
     },
-    { preventDefault: true, enabled: !!status },
+    { enabled: !!status },
   );
 
   // Enter - open details for selected commit in topology (only when extension active)
-  useHotkeys(
+  useShortcut(
     "enter",
-    () => {
+    (e) => {
+      // Enter on a focused control activates that control.
+      const target = e.target as Element | null;
+      if (target?.closest('button, a, [role="button"]')) return;
       if (!useBladeRegistry.getState().items.has("topology-graph")) return;
       const ctx = getNavigationActor().getSnapshot().context;
       const topologyStore = useTopologyStore.getState();
@@ -335,16 +314,8 @@ export function useKeyboardShortcuts() {
         });
       }
     },
-    { enableOnFormTags: false, enabled: !!status },
+    { enabled: !!status },
   );
-
-  // Return loading states for UI feedback
-  return {
-    isStaging: stageAllMutation.isPending,
-    isPushing: pushMutation.isPending,
-    isPulling: pullMutation.isPending,
-    isFetching: fetchMutation.isPending,
-  };
 }
 
 // Re-export from framework for backward compatibility

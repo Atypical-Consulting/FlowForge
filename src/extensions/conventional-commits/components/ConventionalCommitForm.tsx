@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
 import { cn } from "@/framework/lib/utils";
 import { useConventionalCommit } from "../hooks/useConventionalCommit";
+import { useConventionalStore } from "../store";
 import { BreakingChangeSection } from "./BreakingChangeSection";
 import { CharacterProgress } from "./CharacterProgress";
 import { CommitActionBar } from "./CommitActionBar";
@@ -12,7 +13,8 @@ import { ValidationErrors } from "./ValidationErrors";
 const MAX_DESCRIPTION_LENGTH = 72;
 
 interface ConventionalCommitFormProps {
-  onCommit: (message: string) => void;
+  /** Resolves with whether the commit was created. */
+  onCommit: (message: string) => Promise<boolean>;
   onCancel?: () => void;
   disabled?: boolean;
 }
@@ -56,16 +58,22 @@ export function ConventionalCommitForm({
     initializeSuggestions,
     reset,
   } = useConventionalCommit();
+  const id = useId();
 
   // Initialize suggestions on mount
   useEffect(() => {
     initializeSuggestions();
   }, [initializeSuggestions]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (canCommit && !disabled) {
-      onCommit(currentMessage);
+    if (!canCommit || disabled) return;
+    const committed = await onCommit(currentMessage);
+    // Never clear a message that was not committed.
+    if (
+      committed &&
+      useConventionalStore.getState().buildCommitMessage() === currentMessage
+    ) {
       reset();
     }
   };
@@ -98,11 +106,16 @@ export function ConventionalCommitForm({
 
       {/* Description input */}
       <div className="space-y-2">
-        <label className="text-sm font-medium text-ctp-subtext1">
+        <label
+          htmlFor={`${id}-description`}
+          className="text-sm font-medium text-ctp-subtext1"
+        >
           Description *
         </label>
         <input
           type="text"
+          data-commit-message
+          id={`${id}-description`}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="A brief description of the change"
@@ -124,10 +137,14 @@ export function ConventionalCommitForm({
 
       {/* Body textarea */}
       <div className="space-y-2">
-        <label className="text-sm font-medium text-ctp-subtext1">
+        <label
+          htmlFor={`${id}-body`}
+          className="text-sm font-medium text-ctp-subtext1"
+        >
           Body (optional)
         </label>
         <textarea
+          id={`${id}-body`}
           value={body}
           onChange={(e) => setBody(e.target.value)}
           placeholder="Explain what and why vs. how..."

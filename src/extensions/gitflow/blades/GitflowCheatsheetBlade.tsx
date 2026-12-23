@@ -21,7 +21,7 @@ export function GitflowCheatsheetBlade() {
   const branchName =
     gitflowStatus?.currentBranch || repoStatus?.branchName || "";
   const branchType: GitflowBranchType = branchName
-    ? classifyBranch(branchName)
+    ? classifyBranch(branchName, gitflowStatus?.context.config)
     : "other";
 
   return (

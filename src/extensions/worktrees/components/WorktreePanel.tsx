@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { SidebarListStatus } from "@/core/components/sidebar/SidebarListStatus";
+import { gitHookBus } from "@/core/services/gitHookBus";
 import { useGitOpsStore as useWorktreeStore } from "../../../core/stores/domain/git-ops";
 import { WorktreeItem } from "./WorktreeItem";
 
@@ -10,6 +12,7 @@ export function WorktreePanel({ onOpenDeleteDialog }: WorktreePanelProps) {
   const {
     worktreeList: worktrees,
     worktreeIsLoading: isLoading,
+    worktreesLoaded: isLoaded,
     worktreeError: error,
     worktreeSelected: selectedWorktree,
     loadWorktrees,
@@ -24,35 +27,39 @@ export function WorktreePanel({ onOpenDeleteDialog }: WorktreePanelProps) {
     loadWorktrees();
   }, [loadWorktrees]);
 
-  if (isLoading && worktrees.length === 0) {
-    return (
-      <div className="p-3 text-ctp-subtext0 text-sm">Loading worktrees...</div>
+  // The main worktree row shows the checked-out branch, so reload whenever
+  // an in-app operation moves HEAD. Gitflow start/finish and external
+  // checkouts go through refreshRepositoryState(), which reloads too.
+  useEffect(() => {
+    const refresh = () => {
+      loadWorktrees();
+    };
+    const unsubCheckout = gitHookBus.onDid(
+      "checkout",
+      refresh,
+      "worktree-panel",
     );
-  }
-
-  if (error) {
-    return (
-      <div className="p-3">
-        <div className="text-ctp-red text-sm mb-2">{error}</div>
-        <button
-          type="button"
-          onClick={clearError}
-          className="text-xs text-ctp-subtext0 hover:text-ctp-text"
-        >
-          Dismiss
-        </button>
-      </div>
+    const unsubCreate = gitHookBus.onDid(
+      "branch-create",
+      refresh,
+      "worktree-panel",
     );
-  }
-
-  if (worktrees.length === 0) {
-    return (
-      <div className="p-3 text-ctp-subtext0 text-sm">No worktrees found</div>
-    );
-  }
+    return () => {
+      unsubCheckout();
+      unsubCreate();
+    };
+  }, [loadWorktrees]);
 
   return (
     <div className="divide-y divide-ctp-surface0">
+      <SidebarListStatus
+        name="worktrees"
+        error={error}
+        isLoading={isLoading}
+        isLoaded={isLoaded}
+        onRetry={loadWorktrees}
+        onDismiss={clearError}
+      />
       {worktrees.map((worktree) => (
         <WorktreeItem
           key={worktree.name}

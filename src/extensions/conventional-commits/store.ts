@@ -6,7 +6,12 @@ import type {
   ValidationResult,
 } from "../../bindings";
 import { commands } from "../../bindings";
-import { buildCommitMessage as buildMessage } from "./lib/conventional-utils";
+import { useGitOpsStore } from "../../core/stores/domain/git-ops";
+import { trackRepository } from "../../core/stores/domain/git-ops/trackRepository";
+import {
+  buildCommitMessage as buildMessage,
+  type ConventionalMessageParts,
+} from "./lib/conventional-utils";
 
 /**
  * Valid conventional commit types.
@@ -71,6 +76,12 @@ interface ConventionalState {
 
   // Blade state
   isAmend: boolean;
+  /** What ticking amend put aside; `head` is the commit being amended. */
+  replacedByAmend: {
+    draft: ConventionalMessageParts;
+    prefilled: ConventionalMessageParts;
+    head: string | null;
+  } | null;
   pushAfterCommit: boolean;
   activeTemplate: CommitTemplate | null;
   scopeFrequencies: ScopeSuggestion[];
@@ -110,6 +121,13 @@ interface ConventionalState {
   reset: () => void;
 }
 
+/**
+ * Suggestions may only fill in a form nobody wrote in: they arrive late, and
+ * again each time the form is shown, over a scope removed on purpose or the
+ * message of the commit being amended.
+ */
+const isUntouched = (s: ConventionalState) => !s.description && !s.isAmend;
+
 export const useConventionalStore = createBladeStore<ConventionalState>(
   "conventional-commit",
   (set, get) => ({
@@ -121,6 +139,7 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
     isBreaking: false,
     breakingDescription: "",
     isAmend: false,
+    replacedByAmend: null,
     pushAfterCommit: false,
     activeTemplate: null,
     scopeFrequencies: [],
@@ -153,9 +172,10 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
         activeTemplate: template,
       }),
     fetchScopeFrequencies: async () => {
+      const isSameRepository = trackRepository(useGitOpsStore.getState);
       try {
         const result = await commands.getScopeSuggestions(50);
-        if (result.status === "ok") {
+        if (result.status === "ok" && isSameRepository()) {
           set({ scopeFrequencies: result.data });
         }
       } catch (e) {
@@ -165,12 +185,17 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
 
     // Async actions
     fetchTypeSuggestion: async () => {
+      const isSameRepository = trackRepository(useGitOpsStore.getState);
       try {
         const result = await commands.suggestCommitType();
-        if (result.status === "ok") {
+        if (result.status === "ok" && isSameRepository()) {
           const suggestion = result.data;
           set({ typeSuggestion: suggestion });
-          if (suggestion.confidence === "high" && !get().commitType) {
+          if (
+            suggestion.confidence === "high" &&
+            !get().commitType &&
+            isUntouched(get())
+          ) {
             set({ commitType: suggestion.suggestedType });
           }
         }
@@ -180,9 +205,10 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
     },
 
     fetchScopeSuggestions: async () => {
+      const isSameRepository = trackRepository(useGitOpsStore.getState);
       try {
         const result = await commands.getScopeSuggestions(20);
-        if (result.status === "ok") {
+        if (result.status === "ok" && isSameRepository()) {
           set({ scopeSuggestions: result.data });
         }
       } catch (e) {
@@ -191,12 +217,13 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
     },
 
     fetchInferredScope: async () => {
+      const isSameRepository = trackRepository(useGitOpsStore.getState);
       try {
         const result = await commands.inferScopeFromStaged();
-        if (result.status === "ok") {
+        if (result.status === "ok" && isSameRepository()) {
           const scope = result.data;
           set({ inferredScope: scope });
-          if (scope && !get().scope) {
+          if (scope && !get().scope && isUntouched(get())) {
             set({ scope });
           }
         }
@@ -209,7 +236,9 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
       set({ isValidating: true });
       try {
         const result = await commands.validateConventionalCommit(message);
-        set({ validation: result, isValidating: false });
+        // The form may hold another message by now, or none.
+        if (get().buildCommitMessage() === message) set({ validation: result });
+        set({ isValidating: false });
       } catch (e) {
         console.error("Validation failed:", e);
         set({ isValidating: false });
@@ -244,6 +273,7 @@ export const useConventionalStore = createBladeStore<ConventionalState>(
         isBreaking: false,
         breakingDescription: "",
         isAmend: false,
+        replacedByAmend: null,
         activeTemplate: null,
         typeSuggestion: null,
         inferredScope: null,

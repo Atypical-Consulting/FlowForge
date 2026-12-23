@@ -3,6 +3,7 @@ import { formatShortcut } from "../../hooks/useKeyboardShortcuts";
 import { cn } from "../../lib/utils";
 
 interface MenuItemProps {
+  id?: string;
   label: string;
   icon?: LucideIcon;
   shortcut?: string;
@@ -13,6 +14,7 @@ interface MenuItemProps {
 }
 
 export function MenuItem({
+  id,
   label,
   icon: Icon,
   shortcut,
@@ -24,13 +26,14 @@ export function MenuItem({
   return (
     <button
       type="button"
+      id={id}
       role="menuitem"
       aria-disabled={disabled || undefined}
       tabIndex={-1}
       className={cn(
         "w-full flex items-center gap-3 px-3 py-1.5 text-sm text-left transition-colors",
         disabled
-          ? "text-ctp-overlay0 cursor-default"
+          ? "text-ctp-overlay0 opacity-50 cursor-default"
           : "text-ctp-text cursor-pointer",
         !disabled && isHighlighted && "bg-ctp-surface0",
         !disabled && !isHighlighted && "hover:bg-ctp-surface0",
@@ -48,9 +51,9 @@ export function MenuItem({
           )}
         />
       )}
-      <span className="flex-1">{label}</span>
+      <span className="flex-1 whitespace-nowrap">{label}</span>
       {shortcut && (
-        <span className="text-xs text-ctp-subtext0 font-mono ml-auto pl-4">
+        <span className="ml-8 shrink-0 whitespace-nowrap text-xs text-ctp-subtext0 font-mono">
           {formatShortcut(shortcut)}
         </span>
       )}

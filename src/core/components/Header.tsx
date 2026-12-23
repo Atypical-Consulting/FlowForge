@@ -1,21 +1,38 @@
-import { useCallback, useState } from "react";
-import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { useSelector } from "@xstate/react";
+import { useCallback, useEffect, useState } from "react";
+import { openBlade } from "@/framework/layout/bladeOpener";
+import {
+  getBladeRegistration,
+  useBladeRegistry,
+} from "@/framework/layout/bladeRegistry";
+import { useNavigationActorRef } from "@/framework/layout/navigation/context";
+import { selectBladeStack } from "@/framework/layout/navigation/selectors";
 import { toast } from "@/framework/stores/toast";
+import { commands } from "../../bindings";
 import { BranchSwitcher } from "../../extensions/branches/components/BranchSwitcher";
+import { CloneForm } from "../../extensions/repository/components/CloneForm";
 import { RepoSwitcher } from "../../extensions/repository/components/RepoSwitcher";
 import { WorkflowNavigation } from "../blades/_shared";
 import { useRecentRepos } from "../hooks/useRecentRepos";
+import { pickFolder } from "../lib/pickFolder";
 import {
+  selectCurrentBranchName,
   useGitOpsStore as useBranchStore,
   useGitOpsStore as useRepositoryStore,
   useGitOpsStore as useStashStore,
-  useGitOpsStore as useTagStore,
-  useGitOpsStore as useUndoStore,
 } from "../stores/domain/git-ops";
 import { usePreferencesStore as useNavigationStore } from "../stores/domain/preferences";
 import { MenuBar } from "./menu-bar";
 import { Toolbar } from "./toolbar/Toolbar";
 import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
 
 interface StashConfirmTarget {
   branchName: string;
@@ -28,80 +45,83 @@ export function Header() {
     openRepository,
     refreshRepoStatus: refreshStatus,
   } = useRepositoryStore();
-  const { loadBranches, checkoutBranch, checkoutRemoteBranch } =
-    useBranchStore();
-  const { loadStashes, saveStash } = useStashStore();
-  const { loadTags } = useTagStore();
-  const { loadUndoInfo } = useUndoStore();
+  const { checkoutBranch, checkoutRemoteBranch } = useBranchStore();
+  const { saveStash } = useStashStore();
   const { addRecentRepo } = useRecentRepos();
   const navigationStore = useNavigationStore();
   const [stashConfirmTarget, setStashConfirmTarget] =
     useState<StashConfirmTarget | null>(null);
 
-  // Repo switching: open new repo atomically, restore last branch, show toast
+  // Repo switching: open new repo atomically, show toast
   const handleRepoSwitch = useCallback(
     async (path: string) => {
       try {
-        if (status) {
-          await navigationStore.setNavLastActiveBranch(
-            status.repoPath,
-            status.branchName,
-          );
-        }
-
-        await openRepository(path);
-        getNavigationActor().send({ type: "RESET_STACK" });
+        if (!(await openRepository(path))) return;
         await addRecentRepo(path);
 
-        const lastBranch = navigationStore.getNavLastActiveBranch(path);
-        if (lastBranch) {
-          try {
-            await checkoutBranch(lastBranch);
-          } catch {
-            // Branch may have been deleted -- stay on current
-          }
-        }
-
-        await Promise.all([
-          loadBranches(),
-          loadStashes(),
-          loadTags(),
-          loadUndoInfo(),
-        ]);
-
-        const repoName = path.split(/[/\\]/).filter(Boolean).pop() || path;
-        toast.success(`Switched to ${repoName}`);
+        const { repoStatus } = useRepositoryStore.getState();
+        toast.success(`Switched to ${repoStatus?.repoName ?? path}`);
       } catch (e) {
         toast.error(
           `Failed to switch repository: ${e instanceof Error ? e.message : String(e)}`,
         );
       }
     },
-    [
-      status,
-      navigationStore,
-      openRepository,
-      addRecentRepo,
-      checkoutBranch,
-      loadBranches,
-      loadStashes,
-      loadTags,
-      loadUndoInfo,
-    ],
+    [openRepository, addRecentRepo],
   );
+
+  // The welcome page answers "Open" and "Clone" itself while it is on screen;
+  // everywhere else nothing would.
+  const repoPath = status?.repoPath;
+  const hasWelcomePage = useBladeRegistry((s) => s.items.has("welcome-screen"));
+  const isRootBlade = useSelector(
+    useNavigationActorRef(),
+    (state) => selectBladeStack(state).length === 1,
+  );
+  const isWelcomeVisible = !repoPath && hasWelcomePage && isRootBlade;
+  const [showClone, setShowClone] = useState(false);
+
+  useEffect(() => {
+    if (isWelcomeVisible) return;
+    const onOpen = async () => {
+      const path = await pickFolder("Open Git Repository");
+      if (!path) return;
+      const isRepo = await commands.isGitRepository(path);
+      if (isRepo.status === "ok" && !isRepo.data) {
+        if (getBladeRegistration("init-repo")) {
+          openBlade("init-repo", { directoryPath: path });
+        } else {
+          toast.error(`${path} is not a Git repository`);
+        }
+        return;
+      }
+      await handleRepoSwitch(path);
+    };
+    const onClone = () => setShowClone(true);
+    document.addEventListener("open-repository-dialog", onOpen);
+    document.addEventListener("clone-repository-dialog", onClone);
+    return () => {
+      document.removeEventListener("open-repository-dialog", onOpen);
+      document.removeEventListener("clone-repository-dialog", onClone);
+    };
+  }, [isWelcomeVisible, handleRepoSwitch]);
+
+  // The clone form opens what it cloned.
+  useEffect(() => {
+    if (repoPath) setShowClone(false);
+  }, [repoPath]);
 
   // Perform the actual branch switch (local or remote)
   const performBranchSwitch = useCallback(
-    async (branchName: string, isRemote: boolean) => {
+    async (branchName: string, isRemote: boolean): Promise<boolean> => {
       try {
         const success = isRemote
           ? await checkoutRemoteBranch(branchName)
           : await checkoutBranch(branchName);
 
         if (success) {
-          const localName = isRemote
-            ? branchName.replace(/^[^/]+\//, "")
-            : branchName;
+          // The name of a remote may contain slashes too: ask where HEAD is.
+          const localName = selectCurrentBranchName(useBranchStore.getState());
           if (status) {
             await navigationStore.addNavRecentBranch(
               status.repoPath,
@@ -110,12 +130,23 @@ export function Header() {
           }
           await refreshStatus();
           toast.info(`Switched to ${localName}`);
+          return true;
+        } else {
+          // The store returns false and records the reason (e.g. local
+          // changes that the checkout would overwrite); surface it.
+          const message = useBranchStore.getState().branchMutationError;
+          toast.error(
+            message
+              ? `Could not switch to ${branchName}: ${message}`
+              : `Could not switch to ${branchName}`,
+          );
         }
       } catch (e) {
         toast.error(
           `Failed to switch branch: ${e instanceof Error ? e.message : String(e)}`,
         );
       }
+      return false;
     },
     [
       checkoutBranch,
@@ -148,60 +179,84 @@ export function Header() {
       `Auto-stash before switching to ${branchName}`,
       true,
     );
-    if (stashed) {
-      await performBranchSwitch(branchName, isRemote);
-    } else {
-      toast.error("Failed to stash changes");
+    if (!stashed) {
+      const reason = useBranchStore.getState().stashError;
+      toast.error(
+        reason
+          ? `Could not stash your changes: ${reason}`
+          : "Could not stash your changes",
+      );
+      return;
+    }
+    if (!(await performBranchSwitch(branchName, isRemote))) {
+      toast.warning("Your changes are kept in the latest stash");
     }
   }, [stashConfirmTarget, saveStash, performBranchSwitch]);
 
   return (
     <>
-      <header className="flex items-center justify-between h-14 px-4 border-b border-ctp-surface0 bg-ctp-mantle/80 backdrop-blur-md select-none sticky top-0 z-50">
-        <div className="flex items-center gap-2">
-          <h1 className="text-lg font-semibold text-ctp-text">FlowForge</h1>
-          <div className="w-px h-6 bg-ctp-surface1" />
+      <header className="flex items-center gap-2 h-14 px-4 border-b border-ctp-surface0 bg-ctp-mantle/80 backdrop-blur-md select-none sticky top-0 z-50">
+        {/* One row whatever the names: only the two switchers give way. */}
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="shrink-0 text-lg font-semibold text-ctp-text max-lg:sr-only">
+            FlowForge
+          </h1>
+          <div className="shrink-0 w-px h-6 bg-ctp-surface1 max-lg:hidden" />
           <MenuBar />
           {status && (
             <>
-              <div className="w-px h-6 bg-ctp-surface1" />
-              <RepoSwitcher onSelectRepo={handleRepoSwitch} />
-              <BranchSwitcher onSelectBranch={handleBranchSwitch} />
+              <div className="shrink-0 w-px h-6 bg-ctp-surface1" />
+              {/* Each name takes the width it needs while there is some. */}
+              <div className="grid min-w-0 grid-cols-[minmax(2.25rem,max-content)_minmax(2.25rem,max-content)] gap-2">
+                <RepoSwitcher onSelectRepo={handleRepoSwitch} />
+                <BranchSwitcher onSelectBranch={handleBranchSwitch} />
+              </div>
             </>
           )}
-          {status && <WorkflowNavigation className="ml-4" />}
+          {status && <WorkflowNavigation className="shrink-0" />}
         </div>
 
         <Toolbar />
       </header>
 
+      <Dialog open={showClone} onOpenChange={setShowClone}>
+        <DialogContent>
+          <DialogTitle className="sr-only">Clone Repository</DialogTitle>
+          <CloneForm onCancel={() => setShowClone(false)} />
+        </DialogContent>
+      </Dialog>
+
       {/* Stash-and-switch confirmation dialog */}
-      {stashConfirmTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="bg-ctp-base rounded-lg p-6 max-w-md shadow-xl border border-ctp-surface0">
-            <h3 className="text-lg font-semibold text-ctp-text">
+      <Dialog
+        open={stashConfirmTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) setStashConfirmTarget(null);
+        }}
+      >
+        <DialogContent className="bg-ctp-base">
+          <DialogHeader>
+            <DialogTitle className="text-ctp-text">
               Uncommitted Changes
-            </h3>
-            <p className="text-sm text-ctp-subtext0 mt-2">
-              You have uncommitted changes. Would you like to stash them before
-              switching to{" "}
-              <span className="font-mono font-medium text-ctp-text">
-                {stashConfirmTarget.branchName}
-              </span>
-              ?
-            </p>
-            <div className="flex justify-end gap-2 mt-4">
-              <Button
-                variant="ghost"
-                onClick={() => setStashConfirmTarget(null)}
-              >
-                Cancel
-              </Button>
-              <Button onClick={handleStashAndSwitch}>Stash and Switch</Button>
-            </div>
-          </div>
-        </div>
-      )}
+            </DialogTitle>
+          </DialogHeader>
+          <DialogDescription className="text-ctp-subtext0">
+            You have uncommitted changes. Would you like to stash them before
+            switching to{" "}
+            <span className="font-mono font-medium text-ctp-text">
+              {stashConfirmTarget?.branchName}
+            </span>
+            ?
+          </DialogDescription>
+          <DialogFooter className="mt-4">
+            <Button variant="ghost" onClick={() => setStashConfirmTarget(null)}>
+              Cancel
+            </Button>
+            <Button onClick={handleStashAndSwitch} data-autofocus>
+              Stash and Switch
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

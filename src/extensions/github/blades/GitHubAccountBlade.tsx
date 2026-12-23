@@ -8,13 +8,14 @@
 
 import { ExternalLink, LogOut, UserCircle } from "lucide-react";
 import { useEffect } from "react";
-import { openBlade } from "@/framework/layout/bladeOpener";
 import { GithubIcon } from "../../../core/components/icons/GithubIcon";
 import { Button } from "../../../core/components/ui/button";
+import { useBladeNavigation } from "../../../core/hooks/useBladeNavigation";
 import { RateLimitBar } from "../components/RateLimitBar";
 import { useGitHubStore } from "../githubStore";
 
 export function GitHubAccountBlade() {
+  const { openBlade } = useBladeNavigation();
   const isAuthenticated = useGitHubStore((s) => s.isAuthenticated);
   const username = useGitHubStore((s) => s.username);
   const avatarUrl = useGitHubStore((s) => s.avatarUrl);
@@ -132,7 +133,7 @@ export function GitHubAccountBlade() {
           <div className="space-y-2">
             {detectedRemotes.map((remote) => (
               <div
-                key={remote.url}
+                key={remote.remoteName}
                 className="flex items-center gap-3 p-2.5 bg-ctp-surface0 rounded-lg"
               >
                 <GithubIcon className="w-4 h-4 text-ctp-overlay1 shrink-0" />
@@ -148,6 +149,7 @@ export function GitHubAccountBlade() {
                   href={`https://github.com/${remote.owner}/${remote.repo}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  aria-label={`Open ${remote.owner}/${remote.repo} on GitHub`}
                   className="text-ctp-blue hover:text-ctp-sapphire"
                   onClick={async (e) => {
                     e.preventDefault();

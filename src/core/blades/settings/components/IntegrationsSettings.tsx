@@ -135,9 +135,8 @@ export function IntegrationsSettings() {
 
       <div className="border-t border-ctp-surface1 pt-4 mt-6">
         <p className="text-xs text-ctp-overlay0">
-          These preferences will be used when launching external applications
-          from toolbar actions. Support for "Open in editor" and "Open terminal"
-          buttons is planned for a future update.
+          The terminal opens a recent repository from the welcome page. Nothing
+          uses the editor yet: it is kept for a future update.
         </p>
       </div>
     </div>

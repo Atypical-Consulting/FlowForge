@@ -1,8 +1,7 @@
-import { listen } from "@tauri-apps/api/event";
-import { History } from "lucide-react";
+import { History, Network } from "lucide-react";
 import { lazy } from "react";
 import type { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
-import { getNavigationActor } from "@/framework/layout/navigation/context";
+import { showHistory } from "../../core/lib/historyNavigation";
 import { useGitOpsStore } from "../../core/stores/domain/git-ops";
 
 export async function onActivate(api: ExtensionAPI): Promise<void> {
@@ -15,7 +14,8 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
 
   api.registerBlade({
     type: "topology-graph",
-    title: "Topology",
+    icon: History,
+    title: "History",
     component: TopologyRootBlade,
     singleton: true,
     lazy: true,
@@ -24,58 +24,21 @@ export async function onActivate(api: ExtensionAPI): Promise<void> {
     coreOverride: true,
   });
 
-  // 2. Register "Show History" command
+  // 2. The same view as the core "Show History" command, for who looks for a graph
   api.registerCommand({
-    id: "show-topology",
-    title: "Show History",
-    description: "Switch to the topology (history) view",
+    id: "show-graph",
+    title: "Show Commit Graph",
+    description: "Show the commits and their branches as a graph",
     category: "Navigation",
-    shortcut: "mod+2",
-    icon: History,
-    keywords: ["topology", "history", "graph", "commits"],
+    icon: Network,
+    keywords: ["topology", "history", "commits"],
     action: () => {
-      getNavigationActor().send({
-        type: "SWITCH_WORKFLOW",
-        workflow: "topology",
-      });
+      showHistory();
     },
     enabled: () => !!useGitOpsStore.getState().repoStatus,
   });
-
-  // 3. File watcher: auto-refresh topology when repository files change externally
-  const unlisten = await listen<{ paths: string[] }>(
-    "repository-changed",
-    () => {
-      const state = useGitOpsStore.getState();
-      if (state.nodes.length > 0) {
-        state.loadGraph();
-      }
-    },
-  );
-  api.onDispose(() => unlisten());
-
-  // 4. Apply defaultTab setting: if user prefers topology as default, switch to it
-  try {
-    const { Store } = await import("@tauri-apps/plugin-store");
-    const store = await Store.load("settings.json");
-    const settings = await store.get<{ general?: { defaultTab?: string } }>(
-      "settings",
-    );
-    const defaultTab = settings?.general?.defaultTab;
-    if (defaultTab === "topology" || defaultTab === "history") {
-      if (useGitOpsStore.getState().repoStatus) {
-        getNavigationActor().send({
-          type: "SWITCH_WORKFLOW",
-          workflow: "topology",
-        });
-      }
-    }
-  } catch {
-    // Settings not available yet -- no-op, user can navigate manually
-  }
 }
 
 export function onDeactivate(): void {
-  // api.cleanup() handles all unregistrations (blade, commands, disposables)
-  // Topology data stays in GitOpsStore (TOPO-08) -- no store cleanup needed
+  // api.cleanup() handles all unregistrations
 }

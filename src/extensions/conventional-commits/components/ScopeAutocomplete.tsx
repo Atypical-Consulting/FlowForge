@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/framework/lib/utils";
 import type { ScopeSuggestion } from "../../../bindings";
 
@@ -17,19 +17,14 @@ export function ScopeAutocomplete({
   inferredScope,
   onApplySuggestion,
 }: ScopeAutocompleteProps) {
+  const id = useId();
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const isMouseDownRef = useRef(false);
 
   // Suggestions are already filtered by the parent hook, use directly
   const filteredSuggestions = suggestions;
-
-  // Reset highlighted index when suggestions change
-  useEffect(() => {
-    setHighlightedIndex(-1);
-  }, []);
 
   // Handle keyboard navigation
   const handleKeyDown = useCallback(
@@ -54,8 +49,9 @@ export function ScopeAutocomplete({
           setHighlightedIndex((i) => Math.max(i - 1, 0));
           break;
         case "Enter":
-          e.preventDefault();
+          // With nothing highlighted, let Enter submit the form.
           if (highlightedIndex >= 0 && filteredSuggestions[highlightedIndex]) {
+            e.preventDefault();
             onApplySuggestion(filteredSuggestions[highlightedIndex].scope);
             setIsOpen(false);
           }
@@ -72,6 +68,7 @@ export function ScopeAutocomplete({
   const handleInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       onChange(e.target.value);
+      setHighlightedIndex(-1);
       setIsOpen(true);
     },
     [onChange],
@@ -82,34 +79,11 @@ export function ScopeAutocomplete({
     setIsOpen(true);
   }, []);
 
-  // Handle input blur - delay to allow click on dropdown items
-  const handleBlur = useCallback(() => {
-    // Don't close if mouse is down on the dropdown
-    if (isMouseDownRef.current) return;
-    // Small delay to allow click events to fire first
-    setTimeout(() => {
-      if (!isMouseDownRef.current) {
-        setIsOpen(false);
-      }
-    }, 150);
-  }, []);
-
-  // Handle mouse down on dropdown items
-  const handleListMouseDown = useCallback(() => {
-    isMouseDownRef.current = true;
-  }, []);
-
-  // Handle mouse up on dropdown items
-  const handleListMouseUp = useCallback(() => {
-    isMouseDownRef.current = false;
-  }, []);
-
   // Handle item click
   const handleItemClick = useCallback(
     (scope: string) => {
       onApplySuggestion(scope);
       setIsOpen(false);
-      isMouseDownRef.current = false;
     },
     [onApplySuggestion],
   );
@@ -137,7 +111,7 @@ export function ScopeAutocomplete({
 
   return (
     <div className="space-y-2 relative">
-      <label className="text-sm font-medium text-ctp-subtext1">
+      <label htmlFor={id} className="text-sm font-medium text-ctp-subtext1">
         Scope (optional)
       </label>
 
@@ -160,11 +134,12 @@ export function ScopeAutocomplete({
 
       <input
         ref={inputRef}
+        id={id}
         type="text"
         value={value}
         onChange={handleInputChange}
         onFocus={handleFocus}
-        onBlur={handleBlur}
+        onBlur={() => setIsOpen(false)}
         onKeyDown={handleKeyDown}
         placeholder="e.g., auth, api, ui"
         className={cn(
@@ -178,9 +153,8 @@ export function ScopeAutocomplete({
       {isOpen && filteredSuggestions.length > 0 && (
         <ul
           ref={listRef}
-          onMouseDown={handleListMouseDown}
-          onMouseUp={handleListMouseUp}
-          onMouseLeave={handleListMouseUp}
+          // Keep the focus in the field, so that blur always means "leaving".
+          onMouseDown={(e) => e.preventDefault()}
           className="absolute z-10 w-full mt-1 bg-ctp-surface0 border border-ctp-surface1 rounded shadow-lg max-h-48 overflow-y-auto"
         >
           {filteredSuggestions.map((s, i) => (

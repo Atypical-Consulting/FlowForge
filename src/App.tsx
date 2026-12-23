@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { useSelector } from "@xstate/react";
-import { Suspense, useCallback, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import "./core/workflows";
 import "./core/commands";
 import "./core/commands/toolbar-actions";
@@ -12,7 +12,6 @@ import { ExtensionAPI } from "@/framework/extension-system/ExtensionAPI";
 import { BladeRenderer } from "@/framework/layout/BladeRenderer";
 import { useBladeRegistry } from "@/framework/layout/bladeRegistry";
 import {
-  getNavigationActor,
   NavigationProvider,
   useNavigationActorRef,
 } from "@/framework/layout/navigation/context";
@@ -20,16 +19,20 @@ import { selectBladeStack } from "@/framework/layout/navigation/selectors";
 import { commands as tauriCommands } from "./bindings";
 import { Header } from "./core/components/Header";
 import { RepositoryView } from "./core/components/RepositoryView";
+import { ConfirmDialogHost } from "./core/components/ui/ConfirmDialogHost";
 import { ContextMenuPortal } from "./core/components/ui/ContextMenu";
+import { QuestionDialogHost } from "./core/components/ui/QuestionDialogHost";
 import { StatusBar } from "./core/components/ui/StatusBar";
 import { ToastContainer } from "./core/components/ui/ToastContainer";
+import { useAutoFetch } from "./core/hooks/useAutoFetch";
 import { useKeyboardShortcuts } from "./core/hooks/useKeyboardShortcuts";
+import { useRepositorySession } from "./core/hooks/useRepositorySession";
+import { installNativeContextMenuGuard } from "./core/lib/nativeContextMenu";
 import { modKeyLabel } from "./core/lib/platform";
-import {
-  useGitOpsStore,
-  useGitOpsStore as useRepositoryStore,
-  useGitOpsStore as useUndoStore,
-} from "./core/stores/domain/git-ops";
+import { refreshAfterChange } from "./core/lib/repositoryRefresh";
+import { applyWindowDecorations } from "./core/lib/windowDecorations";
+import { getMergeActor } from "./core/machines/merge";
+import { useGitOpsStore as useRepositoryStore } from "./core/stores/domain/git-ops";
 import {
   usePreferencesStore as useBranchMetadataStore,
   usePreferencesStore as useNavigationStore,
@@ -139,34 +142,10 @@ configureExtensionHost({
 ExtensionAPI.setOperationBus(gitHookBus);
 
 function WelcomeFallback() {
-  const { openRepository } = useGitOpsStore();
   const actorRef = useNavigationActorRef();
   const bladeStack = useSelector(actorRef, selectBladeStack);
   const pushedBlade =
     bladeStack.length > 1 ? bladeStack[bladeStack.length - 1] : null;
-
-  const openDialog = useCallback(async () => {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const { commands } = await import("./bindings");
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "Open Git Repository",
-    });
-    if (selected && typeof selected === "string") {
-      const isRepo = await commands.isGitRepository(selected);
-      if (isRepo.status === "ok" && isRepo.data) {
-        await openRepository(selected);
-      }
-    }
-  }, [openRepository]);
-
-  useEffect(() => {
-    const handler = () => openDialog();
-    document.addEventListener("open-repository-dialog", handler);
-    return () =>
-      document.removeEventListener("open-repository-dialog", handler);
-  }, [openDialog]);
 
   // Render blades pushed via command palette / toolbar (e.g. Extension Manager, Settings)
   if (pushedBlade) {
@@ -216,7 +195,7 @@ function WelcomeScreen() {
 
 function App() {
   const queryClient = useQueryClient();
-  const status = useRepositoryStore((s) => s.repoStatus);
+  const repoPath = useRepositoryStore((s) => s.repoStatus?.repoPath);
   const initTheme = useThemeStore((s) => s.initTheme);
   const initSettings = useSettingsStore((s) => s.initSettings);
   const initNavigation = useNavigationStore((s) => s.initNavigation);
@@ -224,30 +203,38 @@ function App() {
   const initChecklist = useReviewChecklistStore((s) => s.initChecklist);
   const initDiffPreferences = useSettingsStore((s) => s.initDiffPreferences);
   const initLayout = useSettingsStore((s) => s.initLayout);
-  const loadUndoInfo = useUndoStore((s) => s.loadUndoInfo);
+  const adoptOpenRepository = useRepositoryStore((s) => s.adoptOpenRepository);
   const discoverExtensions = useExtensionHost((s) => s.discoverExtensions);
   const activateAll = useExtensionHost((s) => s.activateAll);
   const deactivateAll = useExtensionHost((s) => s.deactivateAll);
   const registerBuiltIn = useExtensionHost((s) => s.registerBuiltIn);
 
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  useRepositorySession(settingsLoaded);
+  useAutoFetch();
+
   // Register global keyboard shortcuts
   useKeyboardShortcuts();
 
+  // Suppress the WebView's native context menu app-wide (its "Reload" entry
+  // reloads the SPA and loses state). See nativeContextMenu.ts for the
+  // editable-element and Shift+RightClick (dev only) escape hatches.
+  useEffect(() => installNativeContextMenuGuard(), []);
+
   // Initialize theme, settings, navigation, and branch metadata on mount
   useEffect(() => {
+    // The Rust side keeps its repository across a webview reload; adopt it
+    // instead of showing the welcome screen with a repository-aware toolbar.
+    adoptOpenRepository();
     initTheme();
     initSettings().then(() => {
+      setSettingsLoaded(true);
       const { settingsData: settings } = useSettingsStore.getState();
-      const defaultTab = settings.general.defaultTab;
-      if (
-        (defaultTab === "topology" || defaultTab === "history") &&
-        useBladeRegistry.getState().items.has("topology-graph")
-      ) {
-        getNavigationActor().send({
-          type: "SWITCH_WORKFLOW",
-          workflow: "topology",
-        });
-      }
+      // Resolve the title bar preference once settings are hydrated: "auto"
+      // keeps the Rust detection, "always"/"never" override it.
+      applyWindowDecorations(settings.window.decorations).catch((e) => {
+        console.error("Failed to apply window decorations:", e);
+      });
     });
     initNavigation();
     initMetadata();
@@ -432,6 +419,7 @@ function App() {
       deactivate: tagsExtDeactivate,
     });
   }, [
+    adoptOpenRepository,
     initTheme,
     initSettings,
     initNavigation,
@@ -450,9 +438,9 @@ function App() {
     // repo after cleanup already ran.
     let cancelled = false;
 
-    if (status) {
+    if (repoPath) {
       // Repository opened -- discover and activate extensions
-      discoverExtensions(status.repoPath).then(() => {
+      discoverExtensions(repoPath).then(() => {
         if (!cancelled) {
           activateAll();
         }
@@ -467,43 +455,52 @@ function App() {
       cancelled = true;
       deactivateAll();
     };
-  }, [status, discoverExtensions, activateAll, deactivateAll]);
+  }, [repoPath, discoverExtensions, activateAll, deactivateAll]);
+
+  // Load the history before it is asked for: on a slow disk it takes seconds.
+  useEffect(() => {
+    if (!repoPath) return;
+    const { scope } = useNavigationStore.getState().settingsData.history;
+    useRepositoryStore.getState().loadGraph(scope);
+  }, [repoPath]);
 
   // Listen for file watcher events
   useEffect(() => {
-    if (!status) return;
+    if (!repoPath) return;
 
     const unlisten = listen<{ paths: string[] }>(
       "repository-changed",
       (event) => {
-        console.log("Repository changed:", event.payload.paths);
+        const { paths } = event.payload;
+        console.log("Repository changed:", paths);
 
-        // Invalidate relevant queries to trigger refresh
-        queryClient.invalidateQueries({ queryKey: ["stagingStatus"] });
-        queryClient.invalidateQueries({ queryKey: ["commitHistory"] });
-        queryClient.invalidateQueries({ queryKey: ["repositoryStatus"] });
+        // A merge can be aborted, resolved or committed from outside the app:
+        // let the merge machine re-check the repository's real state.
+        getMergeActor().send({ type: "REPOSITORY_CHANGED" });
 
-        // Also refresh undo info
-        loadUndoInfo();
+        refreshAfterChange(paths, queryClient);
       },
     );
 
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [status, queryClient, loadUndoInfo]);
+  }, [repoPath, queryClient]);
 
   return (
     <NavigationProvider>
-      <div className="flex flex-col h-screen bg-ctp-base text-ctp-text font-sans">
+      {/* Clipped: WebKitGTK keeps a scrollbar for a tooltip that was moved into view */}
+      <div className="flex flex-col h-screen overflow-x-clip bg-ctp-base text-ctp-text font-sans">
         <Header />
         <main className="flex-1 min-h-0 overflow-hidden">
-          {status ? <RepositoryView /> : <WelcomeScreen />}
+          {repoPath ? <RepositoryView key={repoPath} /> : <WelcomeScreen />}
         </main>
-        {status && <StatusBar />}
+        {repoPath && <StatusBar />}
         <ToastContainer />
         <CommandPalette />
         <ContextMenuPortal />
+        <ConfirmDialogHost />
+        <QuestionDialogHost />
       </div>
     </NavigationProvider>
   );
