@@ -40,7 +40,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+      id: ${{ steps.release.outputs.id }}
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
@@ -50,8 +50,7 @@ jobs:
           manifest-file: .release-please-manifest.json
 
   # Installers for every platform, attached to the release that release-please just created.
-  # tauri-action reuses an existing release when one already carries `tagName`, so the release
-  # body written by release-please (the changelog section) is kept and only the assets are added.
+  # By its id: given a tag, tauri-action empties the text that release-please wrote there.
   build:
     name: build (${{ matrix.platform }})
     needs: release-please
@@ -134,8 +133,19 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: "--max-old-space-size=4096"
         with:
-          tagName: ${{ needs.release-please.outputs.tag_name }}
-          releaseName: "FlowForge ${{ needs.release-please.outputs.tag_name }}"
-          releaseDraft: false
-          prerelease: false
+          releaseId: ${{ needs.release-please.outputs.id }}
           args: ${{ matrix.args }}
+
+  # The site names the installers it finds when it is built, which was before
+  # these were there.
+  site:
+    needs: [release-please, build]
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
