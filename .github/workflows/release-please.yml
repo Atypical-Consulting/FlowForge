@@ -21,8 +21,17 @@ on:
     branches: [main]
   # Manual re-run, e.g. after a token or permission failure. Idempotent: it re-opens or refreshes
   # the same release PR rather than creating a second one. `release_created` is false off a
-  # dispatch, so the build matrix is skipped.
+  # dispatch, so the build matrix is skipped, unless a tag is given: then only the installer of
+  # that platform is built, from that tag, and added to its release.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release that misses an installer, e.g. v1.10.0"
+        type: string
+      platform:
+        description: "Installer to build for that release"
+        type: choice
+        options: [macos-latest, ubuntu-22.04, ubuntu-22.04-arm, windows-latest]
 
 permissions:
   contents: write
@@ -36,6 +45,7 @@ concurrency:
 
 jobs:
   release-please:
+    if: ${{ !inputs.tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -55,19 +65,11 @@ jobs:
   build:
     name: build (${{ matrix.platform }})
     needs: release-please
-    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    if: ${{ !cancelled() && (inputs.tag || needs.release-please.outputs.release_created == 'true') }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-          - platform: ubuntu-22.04
-            args: ""
-          - platform: ubuntu-22.04-arm
-            args: ""
-          - platform: windows-latest
-            args: ""
+        platform: ${{ fromJSON(inputs.tag && format('["{0}"]', inputs.platform) || '["macos-latest", "ubuntu-22.04", "ubuntu-22.04-arm", "windows-latest"]') }}
 
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 60
@@ -75,6 +77,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -107,26 +111,35 @@ jobs:
         working-directory: src-tauri
         run: cargo update -p flowforge
 
+      # macOS code signing (Developer ID Application) and notarization (Apple ID + app-specific
+      # password). Tauri takes an empty APPLE_CERTIFICATE for a broken one and fails, so only the
+      # secrets that exist are handed over. Without any, the build is simply unsigned.
+      - name: Hand over the Apple secrets that exist
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+            KEYCHAIN_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -n "${!name}" ]; then
+              printf '%s<<END_OF_SECRET\n%s\nEND_OF_SECRET\n' "$name" "${!name}" >> "$GITHUB_ENV"
+            fi
+          done
+
       - name: Build and upload installers
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: "--max-old-space-size=4096"
-          # macOS code signing (Developer ID Application). When these secrets are
-          # absent the build is simply unsigned, exactly as before. tauri-action
-          # imports the certificate into a temporary keychain on macOS runners and
-          # ignores these on Windows/Linux.
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-          # macOS notarization (Apple ID + app-specific password).
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
-          tagName: ${{ needs.release-please.outputs.tag_name }}
-          releaseName: "FlowForge ${{ needs.release-please.outputs.tag_name }}"
+          tagName: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          releaseName: "FlowForge ${{ inputs.tag || needs.release-please.outputs.tag_name }}"
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ${{ matrix.platform == 'macos-latest' && '--target aarch64-apple-darwin' || '' }}
