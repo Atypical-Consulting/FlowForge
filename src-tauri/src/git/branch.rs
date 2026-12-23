@@ -1196,10 +1196,9 @@ mod tests {
             let (_dir, repo) = two_branch_repo();
             let file = repo.workdir().unwrap().join("readme.txt");
             let open = std::fs::OpenOptions::new().read(true).share_mode(share).open(&file).unwrap();
-            let raw = run_git(&repo, &["read-tree", "-m", "-u", "HEAD", "main"], &[], &[]);
             let said = switch_to_local_branch(&repo, "main").unwrap_err().to_string();
             drop(open);
-            assert!(said.contains("readme.txt: another program"), "{share}: {said} / {raw:?}");
+            assert!(said.contains("readme.txt: another program"), "{share}: {said}");
             assert_eq!(current_branch(&repo), "feature");
             assert_eq!(status_paths(&repo), Vec::new());
         }
