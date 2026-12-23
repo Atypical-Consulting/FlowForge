@@ -62,7 +62,10 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         {loading ? (
           <>
             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-            {loadingText && <span className="ml-2">{loadingText}</span>}
+            {/* Still what the button is called when only the spinner shows */}
+            <span className={loadingText ? "ml-2" : "sr-only"}>
+              {loadingText || children}
+            </span>
           </>
         ) : (
           children
