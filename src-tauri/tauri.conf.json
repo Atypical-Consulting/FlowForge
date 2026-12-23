@@ -77,6 +77,11 @@
           "git"
         ]
       },
+      "rpm": {
+        "depends": [
+          "git"
+        ]
+      },
       "appimage": {
         "files": {
           "/usr/bin/xdg-open": "linux/xdg-open"
