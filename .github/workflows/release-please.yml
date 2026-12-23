@@ -21,8 +21,17 @@ on:
     branches: [main]
   # Manual re-run, e.g. after a token or permission failure. Idempotent: it re-opens or refreshes
   # the same release PR rather than creating a second one. `release_created` is false off a
-  # dispatch, so the build matrix is skipped.
+  # dispatch, so the build matrix is skipped, unless a tag is given: then only the installer of
+  # that platform is built, from that tag, and added to its release.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release that misses an installer, e.g. v1.10.0"
+        type: string
+      platform:
+        description: "Installer to build for that release"
+        type: choice
+        options: [macos-latest, ubuntu-22.04, ubuntu-22.04-arm, windows-latest]
 
 permissions:
   contents: write
@@ -36,11 +45,12 @@ concurrency:
 
 jobs:
   release-please:
+    if: ${{ !inputs.tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
-      id: ${{ steps.release.outputs.id }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
@@ -50,23 +60,16 @@ jobs:
           manifest-file: .release-please-manifest.json
 
   # Installers for every platform, attached to the release that release-please just created.
-  # By its id: given a tag, tauri-action empties the text that release-please wrote there.
+  # tauri-action reuses an existing release when one already carries `tagName`, so the release
+  # body written by release-please (the changelog section) is kept and only the assets are added.
   build:
     name: build (${{ matrix.platform }})
     needs: release-please
-    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    if: ${{ !cancelled() && (inputs.tag || needs.release-please.outputs.release_created == 'true') }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-          - platform: ubuntu-22.04
-            args: ""
-          - platform: ubuntu-22.04-arm
-            args: ""
-          - platform: windows-latest
-            args: ""
+        platform: ${{ fromJSON(inputs.tag && format('["{0}"]', inputs.platform) || '["macos-latest", "ubuntu-22.04", "ubuntu-22.04-arm", "windows-latest"]') }}
 
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 60
@@ -74,6 +77,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -106,26 +111,37 @@ jobs:
         working-directory: src-tauri
         run: cargo update -p flowforge
 
-      # Only what there is: Tauri takes a certificate that is empty for one to
-      # import, and fails. Without the secrets the build is simply unsigned.
-      - name: Take the Apple certificate, if there is one
+      # macOS code signing (Developer ID Application) and notarization (Apple ID + app-specific
+      # password). Tauri takes an empty APPLE_CERTIFICATE for a broken one and fails, so only the
+      # secrets that exist are handed over. Without any, the build is simply unsigned.
+      - name: Hand over the Apple secrets that exist
         if: runner.os == 'macOS'
         env:
-          # macOS code signing (Developer ID Application). tauri-action imports
-          # the certificate into a temporary keychain.
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-          # macOS notarization (Apple ID + app-specific password).
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          [ -n "$APPLE_CERTIFICATE" ] || exit 0
-          for name in ${!APPLE_@} KEYCHAIN_PASSWORD; do
-            [ -z "${!name}" ] || printf '%s<<END_OF_SECRET\n%s\nEND_OF_SECRET\n' "$name" "${!name}" >> "$GITHUB_ENV"
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+            KEYCHAIN_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -n "${!name}" ]; then
+              printf '%s<<END_OF_SECRET\n%s\nEND_OF_SECRET\n' "$name" "${!name}" >> "$GITHUB_ENV"
+            fi
           done
+
+      # Given a tag, tauri-action empties the notes that release-please wrote in the release.
+      # Given its id, it only adds the installers.
+      - name: Find the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
+          echo "RELEASE_ID=$id" >> "$GITHUB_ENV"
 
       - name: Build and upload installers
         uses: tauri-apps/tauri-action@v1
@@ -133,14 +149,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: "--max-old-space-size=4096"
         with:
-          releaseId: ${{ needs.release-please.outputs.id }}
-          args: ${{ matrix.args }}
+          releaseId: ${{ env.RELEASE_ID }}
+          args: ${{ matrix.platform == 'macos-latest' && '--target aarch64-apple-darwin' || '' }}
 
-  # The site names the installers it finds when it is built, which was before
-  # these were there.
+  # The site names the installers that are there when it is built: build it again.
   site:
     needs: [release-please, build]
-    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' }}
+    if: ${{ !cancelled() && (inputs.tag || needs.release-please.outputs.release_created == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
