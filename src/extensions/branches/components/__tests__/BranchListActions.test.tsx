@@ -125,6 +125,23 @@ describe("BranchList actions", () => {
     expect(mockCommands.deleteBranch).toHaveBeenCalledWith("topic", false);
   });
 
+  it("says once, in a message, why a branch was not deleted", async () => {
+    await renderWith([
+      main,
+      { ...originTopic, name: "topic", isRemote: false },
+    ]);
+    mockCommands.deleteBranch.mockResolvedValue({
+      status: "error",
+      error: { type: "OperationFailed", message: "disk gone" },
+    });
+
+    await click(screen.getByTitle("Delete branch"));
+
+    expect(toasts()).toEqual(["Could not delete topic: disk gone"]);
+    // A banner would move the list, and go with the next reload.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("says in words why a clean-up failed", async () => {
     mockCommands.batchDeleteBranches.mockResolvedValue({
       status: "error",

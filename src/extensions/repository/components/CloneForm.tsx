@@ -22,7 +22,7 @@ import { CloneProgress } from "./CloneProgress";
 
 /** Addresses Git can clone from: a URL, [user@]host:path, or a local path */
 const REPO_ADDRESS =
-  /^((https?|ssh|git|file):\/\/|\/|[a-z]:[/\\]|([^\s/:@]+@)?(?!https?:)[^\s/:@]+:(?!\/\/)).+/i;
+  /^((https?|ssh|git|file):\/\/|\/|\\\\|[a-z]:[/\\]|([^\s/:@]+@)?(?!https?:)[^\s/:@]+:(?!\/\/)).+/i;
 
 /** Name of the folder to clone into: the last segment, without ".git" */
 function extractRepoName(url: string): string | null {

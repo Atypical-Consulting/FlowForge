@@ -178,3 +178,10 @@ async fn a_sign_in_survives_what_fails_after_the_user_agreed() {
     let asked: Vec<_> = asked.iter().map(|head| head.split(" HTTP/").next().unwrap()).collect();
     assert_eq!(asked, [token, user, user, user, user]);
 }
+
+#[tokio::test]
+async fn a_sign_in_that_could_not_be_kept_is_not_started() {
+    let none = RefCell::new(Err("no keyring".to_string()));
+    let started = TEST_KEYCHAIN.scope(none, super::auth::github_start_device_flow(vec![])).await;
+    assert_eq!(started.err().unwrap().to_string(), "Keychain error: no keyring");
+}

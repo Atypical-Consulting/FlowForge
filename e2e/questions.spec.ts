@@ -285,6 +285,8 @@ for (const kind of ["a partial clone", "Git LFS"])
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText("switch to topic: Cancelled")).toBeVisible();
+    // Said once: a banner above the list would move it under the pointer
+    await expect(page.getByRole("alert")).toHaveCount(0);
     expect(repo.git("status", "--porcelain", "--branch")).toBe("## main");
     expect(repo.read("a.bin") + repo.read("b.bin")).toBe("one\none\n");
 

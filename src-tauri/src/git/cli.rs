@@ -26,6 +26,8 @@ pub(crate) fn without_terminal(program: &str) -> Command {
     // Whatever the machine is configured with.
     #[cfg(test)]
     command.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+    #[cfg(target_os = "linux")]
+    without_app_image(&mut command);
     #[cfg(target_os = "macos")]
     command.envs(shell_environment().iter().map(|(name, value)| (name, value)));
     #[cfg(unix)]
@@ -75,8 +77,32 @@ pub(crate) fn end(child: &mut Child) {
         killpg(child.id() as i32, SIGKILL);
     }
     #[cfg(windows)]
-    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
+    let _ = without_terminal("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
     let _ = child.kill();
+}
+
+/// An AppImage starts with the paths of its own libraries, Python and GTK in the
+/// environment. They break the programs of the system: git runs hooks with them.
+#[cfg(target_os = "linux")]
+pub(crate) fn without_app_image(command: &mut Command) {
+    let Some(folder) = std::env::var_os("APPDIR").filter(|folder| !folder.is_empty()) else { return };
+    for (name, value) in std::env::vars_os() {
+        let Some(value) = without_folder(&value, &folder) else { continue };
+        if value.is_empty() {
+            command.env_remove(name);
+        } else {
+            command.env(name, value);
+        }
+    }
+}
+
+/// `value`, a list of paths, without those in `folder`. None if there are none.
+#[cfg(target_os = "linux")]
+fn without_folder(value: &std::ffi::OsStr, folder: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
+    let all: Vec<_> = std::env::split_paths(value).collect();
+    let kept: Vec<_> =
+        all.iter().filter(|p| !p.starts_with(folder) && !p.as_os_str().is_empty()).collect();
+    all.iter().any(|p| p.starts_with(folder)).then(|| std::env::join_paths(kept).unwrap_or_default())
 }
 
 /// An app started from the Finder does not get what the shell sets: the PATH,
@@ -311,6 +337,18 @@ pub(crate) fn commit_with_git(
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_an_app_image_adds_to_the_environment_is_taken_out() {
+        let cleaned = |value: &str| {
+            without_folder(value.as_ref(), "/tmp/.mount_x".as_ref()).map(|v| v.into_string().unwrap())
+        };
+        assert_eq!(cleaned("/tmp/.mount_x/usr/bin/:/usr/bin:/bin").as_deref(), Some("/usr/bin:/bin"));
+        assert_eq!(cleaned("/tmp/.mount_x/usr/").as_deref(), Some(""));
+        assert_eq!(cleaned("/tmp/.mount_x//usr/lib/:").as_deref(), Some(""));
+        assert_eq!(cleaned("/usr/bin::/tmp/.mount_xy"), None);
+    }
 
     #[cfg(target_os = "macos")]
     #[tokio::test]

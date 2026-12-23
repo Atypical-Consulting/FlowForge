@@ -489,7 +489,8 @@ function App() {
 
   return (
     <NavigationProvider>
-      <div className="flex flex-col h-screen bg-ctp-base text-ctp-text font-sans">
+      {/* Clipped: WebKitGTK keeps a scrollbar for a tooltip that was moved into view */}
+      <div className="flex flex-col h-screen overflow-x-clip bg-ctp-base text-ctp-text font-sans">
         <Header />
         <main className="flex-1 min-h-0 overflow-hidden">
           {repoPath ? <RepositoryView key={repoPath} /> : <WelcomeScreen />}

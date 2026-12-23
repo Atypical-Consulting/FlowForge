@@ -238,13 +238,24 @@ pub(crate) fn checkout_tree_safe(
     let Err(printed) = all_or_nothing(repo, &files, &["read-tree", "-m", "-u", &from, &to]) else {
         return Ok(());
     };
+    let named = |before: &str| printed.split_once(before)?.1.split_once('\'').map(|(path, _)| path);
+    let in_the_way =
+        ["Entry '", "file '", "Updating '", "Removing '"].iter().find_map(|before| named(before));
+    // Windows keeps a file that is open from being replaced, or even read: git
+    // then takes it for an edited one.
+    let unreadable = |path: &&str| {
+        let file = repo.workdir().map(|folder| std::fs::File::open(folder.join(path)));
+        cfg!(windows) && file.is_some_and(|file| file.is_err_and(|e| e.raw_os_error() == Some(32)))
+    };
+    if let Some(path) = named("unable to unlink old '").or(in_the_way.filter(unreadable)) {
+        return Err(GitError::OperationFailed(format!(
+            "Cannot replace {path}: another program has it open, or its folder cannot be written"
+        )));
+    }
     // Git stops at the first file in the way. Name them all.
     if let Err(e @ GitError::CheckoutWouldOverwrite(_)) = checkout_with_libgit2(repo, target, true) {
         return Err(e);
     }
-    let in_the_way = ["Entry '", "file '", "Updating '", "Removing '"]
-        .iter()
-        .find_map(|before| printed.split_once(before)?.1.split_once('\'').map(|(path, _)| path));
     Err(match in_the_way {
         Some(path) => GitError::CheckoutWouldOverwrite(path.to_string()),
         None => transport::error(&printed),
@@ -1173,6 +1184,24 @@ mod tests {
         assert!(matches!(err, GitError::CheckoutWouldOverwrite(p) if p == "readme.txt"));
         let entry = repo.index().unwrap().get_path(Path::new("readme.txt"), 0).unwrap();
         assert_eq!(repo.find_blob(entry.id).unwrap().content(), b"staged work\n");
+    }
+
+    /// Windows does not let git replace a file that a program has open.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_a_program_has_open_is_not_called_a_local_change() {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Others may read it, or not even that.
+        for share in [1, 0] {
+            let (_dir, repo) = two_branch_repo();
+            let file = repo.workdir().unwrap().join("readme.txt");
+            let open = std::fs::OpenOptions::new().read(true).share_mode(share).open(&file).unwrap();
+            let said = switch_to_local_branch(&repo, "main").unwrap_err().to_string();
+            drop(open);
+            assert!(said.contains("readme.txt: another program"), "{share}: {said}");
+            assert_eq!(current_branch(&repo), "feature");
+            assert_eq!(status_paths(&repo), Vec::new());
+        }
     }
 
     /// Adds remote `name` holding `branch` at the tip of the local `feature`.

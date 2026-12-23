@@ -154,7 +154,7 @@ export function BranchList({
     }
     // The store only records the error; make the refused switch visible
     // (e.g. local changes that would be overwritten by the checkout).
-    const message = useBranchStore.getState().branchError;
+    const message = useBranchStore.getState().branchMutationError;
     toast.error(
       message
         ? `Could not switch to ${name}: ${message}`
@@ -198,10 +198,10 @@ export function BranchList({
         danger: true,
       });
       if (!confirmed) return;
-      await deleteBranch(name, true);
-    } else {
-      await deleteBranch(name, false);
     }
+    if (await deleteBranch(name, !isMerged)) return;
+    const message = useBranchStore.getState().branchMutationError;
+    if (message) toast.error(`Could not delete ${name}: ${message}`);
   };
 
   const handleMerge = (branchName: string) => {

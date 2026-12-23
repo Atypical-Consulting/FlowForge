@@ -230,6 +230,71 @@ pub async fn get_repo_health_quick(path: String) -> Result<RepoHealth, GitError>
     .map_err(|e| GitError::Internal(format!("Task join error: {}", e)))?
 }
 
+/// What opens `terminal`, the first that exists. "terminal" is that of the system.
+#[cfg(target_os = "linux")]
+fn terminal_commands(terminal: &str, _path: &str) -> Result<Vec<std::process::Command>, GitError> {
+    const OF_THE_SYSTEM: [&str; 9] = [
+        "xdg-terminal-exec", "x-terminal-emulator", "gnome-terminal", "ptyxis", "konsole",
+        "xfce4-terminal", "kitty", "alacritty", "xterm",
+    ];
+    let programs = if terminal == "terminal" { &OF_THE_SYSTEM[..] } else { &[terminal] };
+    Ok(programs
+        .iter()
+        .map(|program| {
+            let mut command = std::process::Command::new(program);
+            crate::git::cli::without_app_image(&mut command);
+            command
+        })
+        .collect())
+}
+
+/// What opens `terminal`, the first that exists. "terminal" is that of the system.
+#[cfg(windows)]
+fn terminal_commands(terminal: &str, path: &str) -> Result<Vec<std::process::Command>, GitError> {
+    use crate::git::cli::{git_command, without_terminal};
+    let windows_terminal = || {
+        let mut command = std::process::Command::new("wt");
+        command.args(["-d", path]);
+        command
+    };
+    let powershell = || {
+        let mut command = std::process::Command::new("powershell");
+        command.arg("-NoExit");
+        command
+    };
+    Ok(match terminal {
+        "terminal" => vec![windows_terminal(), powershell()],
+        "wt" => vec![windows_terminal()],
+        "powershell" => vec![powershell()],
+        "cmd" => {
+            let mut command = std::process::Command::new("cmd");
+            command.arg("/k");
+            vec![command]
+        }
+        // Not in the PATH, only git is: <Git>/mingw64/libexec/git-core.
+        "git-bash" => {
+            let output = git_command().arg("--exec-path").output();
+            let inside = PathBuf::from(
+                output.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default(),
+            );
+            let folder = inside.ancestors().nth(3).unwrap_or(&inside);
+            vec![std::process::Command::new(folder.join("git-bash.exe"))]
+        }
+        other => {
+            // `start` finds what is not an .exe, but shows a message of its own
+            // for what does not exist.
+            if !without_terminal("where").arg(other).output().is_ok_and(|o| o.status.success()) {
+                return Err(GitError::OperationFailed(format!(
+                    "Failed to open terminal '{other}': it is not in the PATH"
+                )));
+            }
+            let mut command = without_terminal("cmd");
+            command.args(["/c", "start", "", other]);
+            vec![command]
+        }
+    })
+}
+
 /// Open the user's configured terminal at the given path.
 /// Spawns the terminal application with platform-specific handling.
 #[tauri::command]
@@ -272,83 +337,25 @@ pub async fn open_in_terminal(path: String, terminal: String) -> Result<(), GitE
             }
         }
 
-        #[cfg(target_os = "windows")]
+        #[cfg(not(target_os = "macos"))]
         {
-            match terminal.as_str() {
-                "wt" => {
-                    std::process::Command::new("wt")
-                        .args(["-d", &path_str])
-                        .spawn()
-                        .map_err(|e| {
-                            GitError::OperationFailed(format!(
-                                "Failed to open Windows Terminal: {}",
-                                e
-                            ))
-                        })?;
-                }
-                "powershell" => {
-                    std::process::Command::new("powershell")
-                        .arg("-NoExit")
-                        .current_dir(&path_str)
-                        .spawn()
-                        .map_err(|e| {
-                            GitError::OperationFailed(format!(
-                                "Failed to open PowerShell: {}",
-                                e
-                            ))
-                        })?;
-                }
-                "cmd" => {
-                    std::process::Command::new("cmd")
-                        .arg("/k")
-                        .current_dir(&path_str)
-                        .spawn()
-                        .map_err(|e| {
-                            GitError::OperationFailed(format!("Failed to open cmd: {}", e))
-                        })?;
-                }
-                other => {
-                    std::process::Command::new("cmd")
-                        .args(["/c", "start", other, &path_str])
-                        .spawn()
-                        .map_err(|e| {
-                            GitError::OperationFailed(format!(
-                                "Failed to open '{}': {}",
-                                other, e
-                            ))
-                        })?;
+            use std::process::Command;
+            let mut last = None;
+            for mut command in terminal_commands(&terminal, &path_str)? {
+                match command.current_dir(&path_str).spawn() {
+                    Ok(_) => return Ok(()),
+                    Err(e) => last = Some((Command::get_program(&command).display().to_string(), e)),
                 }
             }
+            Err(GitError::OperationFailed(match last {
+                Some((program, e)) if terminal != "terminal" => {
+                    format!("Failed to open terminal '{program}': {e}")
+                }
+                _ => "No terminal was found. Choose yours in the settings".to_string(),
+            }))
         }
 
-        #[cfg(target_os = "linux")]
-        {
-            match terminal.as_str() {
-                "gnome-terminal" => {
-                    std::process::Command::new("gnome-terminal")
-                        .args(["--working-directory", &path_str])
-                        .spawn()
-                        .map_err(|e| {
-                            GitError::OperationFailed(format!(
-                                "Failed to open gnome-terminal: {}",
-                                e
-                            ))
-                        })?;
-                }
-                other => {
-                    std::process::Command::new(other)
-                        .current_dir(&path_str)
-                        .spawn()
-                        .map_err(|e| {
-                            GitError::OperationFailed(format!(
-                                "Failed to open '{}': {}",
-                                other, e
-                            ))
-                        })?;
-                }
-            }
-        }
-
+        #[cfg(target_os = "macos")]
         Ok(())
     })
     .await
@@ -483,7 +490,6 @@ mod tests {
         assert_eq!(started, [second.path()]);
     }
 
-    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_terminal_that_is_not_installed_is_an_error() {
         let dir = tempfile::TempDir::new().unwrap();

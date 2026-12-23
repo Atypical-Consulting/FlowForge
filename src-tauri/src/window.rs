@@ -7,6 +7,8 @@
 //! created without client-side decorations, and exposes commands letting the
 //! user override that decision from the settings blade.
 
+use tauri::{Manager, WebviewWindowBuilder};
+
 /// Environment variables whose mere presence identifies a tiling compositor.
 const COMPOSITOR_SOCKET_VARS: &[&str] = &["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "NIRI_SOCKET"];
 
@@ -53,6 +55,19 @@ pub fn should_hide_decorations() -> bool {
     } else {
         false
     }
+}
+
+/// Open the window of `tauri.conf.json`. The WebView needs a folder to write to:
+/// without a home folder that can be written it gets a temporary one, as the app
+/// would not start at all. The settings then say that they cannot be saved.
+pub fn open_main(app: &tauri::App) -> tauri::Result<tauri::WebviewWindow> {
+    let mut window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?;
+    let folder = app.path().app_local_data_dir();
+    if !folder.is_ok_and(|folder| std::fs::create_dir_all(folder).is_ok()) {
+        let name = format!("flowforge-webview-{}", std::process::id());
+        window = window.data_directory(std::env::temp_dir().join(name));
+    }
+    window.build()
 }
 
 /// Apply the automatic decision to the main window at startup.

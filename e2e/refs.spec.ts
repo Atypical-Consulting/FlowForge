@@ -44,6 +44,8 @@ test("creates a worktree in a picked folder, then deletes it", async ({
   await expect(dialog).toBeHidden();
   expect(repo.git("worktree", "list")).toContain("[picked]");
 
+  // Its branch too: that row moves the buttons below it.
+  await expect(page.getByText("picked", { exact: true })).toHaveCount(3);
   await page.getByText("picked").first().hover();
   await page.getByTitle("Delete worktree").click();
   await dialog.getByRole("button", { name: "Delete" }).click();

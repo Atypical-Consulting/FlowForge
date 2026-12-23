@@ -35,6 +35,19 @@ macro_rules! in_tests {
     };
 }
 
+/// The place of the token in the OS keychain.
+fn entry() -> Result<keyring::Entry, GitHubError> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER).map_err(|e| {
+        GitHubError::KeychainError(match e {
+            // Looked for once, when the app starts.
+            keyring::Error::NoDefaultStore => "There is no keyring to keep the sign-in. Install \
+                GNOME Keyring or KWallet, then start FlowForge again"
+                .to_string(),
+            e => format!("Failed to create entry: {e}"),
+        })
+    })
+}
+
 /// Store an OAuth token in the OS keychain.
 pub async fn store_token(token: &str) -> Result<(), GitHubError> {
     in_tests!(|kept| {
@@ -43,8 +56,7 @@ pub async fn store_token(token: &str) -> Result<(), GitHubError> {
     });
     let token = token.to_string();
     tokio::task::spawn_blocking(move || {
-        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER)
-            .map_err(|e| GitHubError::KeychainError(format!("Failed to create entry: {}", e)))?;
+        let entry = entry()?;
         entry
             .set_password(&token)
             .map_err(|e| GitHubError::KeychainError(format!("Failed to store token: {}", e)))?;
@@ -59,8 +71,7 @@ pub async fn store_token(token: &str) -> Result<(), GitHubError> {
 pub async fn get_token() -> Result<String, GitHubError> {
     in_tests!(|kept| kept.clone().ok_or(GitHubError::NotAuthenticated));
     tokio::task::spawn_blocking(|| {
-        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER)
-            .map_err(|e| GitHubError::KeychainError(format!("Failed to create entry: {}", e)))?;
+        let entry = entry()?;
         entry.get_password().map_err(|e| match e {
             keyring::Error::NoEntry => GitHubError::NotAuthenticated,
             other => GitHubError::KeychainError(format!("Failed to get token: {}", other)),
@@ -78,8 +89,7 @@ pub async fn delete_token() -> Result<(), GitHubError> {
         Ok(())
     });
     tokio::task::spawn_blocking(|| {
-        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER)
-            .map_err(|e| GitHubError::KeychainError(format!("Failed to create entry: {}", e)))?;
+        let entry = entry()?;
         match entry.delete_credential() {
             Ok(()) => Ok(()),
             Err(keyring::Error::NoEntry) => Ok(()), // Already deleted
