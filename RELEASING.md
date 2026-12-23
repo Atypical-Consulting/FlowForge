@@ -36,6 +36,12 @@ Merging the release PR triggers the tag, the GitHub Release and the installer bu
 release PR is missing after a push (token or permission hiccup), re-run the workflow from the
 Actions tab (`workflow_dispatch`) — it is idempotent.
 
+If the release exists but one installer failed to build, build just that one and add it to the release:
+
+```bash
+gh workflow run release-please.yml -f tag=vX.Y.Z -f platform=macos-latest
+```
+
 > `Cargo.lock` is not rewritten by release-please (cargo strips its annotation), so the
 > `flowforge` entry lags `Cargo.toml` by one version on the release commit. The build job
 > refreshes it with `cargo update -p flowforge`; locally the next `cargo build` does the same.
