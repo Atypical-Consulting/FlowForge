@@ -1518,6 +1518,8 @@ mod tests {
 
         let repo = git2::Repository::open(dir.path()).unwrap();
         stage_hunks_in_repo(&repo, "[a].up", &[0]).unwrap_err();
+        // As `with_index` does: both writes may be of the same second.
+        crate::git::repository::unhide_racy_edits(&repo).unwrap();
         stage_paths(&repo, &["[a].up", "plain"]).unwrap();
         assert_eq!(staged(&repo, "[a].up"), b"TWO\n");
         assert_eq!(staged(&repo, "plain"), b"two\n");

@@ -56,6 +56,8 @@ test("reads a list of the sidebar again after a failure", async ({
     app.stubs.set(cmd, () => ({
       err: { type: "OperationFailed", message: "disk not ready" },
     }));
+  // Not later: a change has every list read again, and "Retry" goes by itself
+  repo.git("tag", "v1");
   await app.open(repo);
   for (const [id, title, row, cmd] of [
     ["tags", "Tags", "v1", "list_tags"],
@@ -65,9 +67,6 @@ test("reads a list of the sidebar again after a failure", async ({
     await section.getByText(title, { exact: true }).click();
     await expect(section.getByRole("alert")).toContainText("disk not ready");
     await expect(section.getByText(/^No /)).toHaveCount(0);
-    if (id === "tags") repo.git("tag", "v1");
-    await expect(section.getByRole("alert")).toBeVisible();
-    // Only this one: the new tag has every list read again
     app.stubs.delete(cmd);
     await section.getByRole("button", { name: "Retry" }).click();
     await expect(section.getByText(row).first()).toBeVisible();
