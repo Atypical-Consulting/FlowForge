@@ -43,6 +43,8 @@ jobs:
         run: npm run docs:build
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
+          # To read the latest release without the limit of anonymous calls
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

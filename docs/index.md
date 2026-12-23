@@ -1,32 +1,10 @@
 ---
-layout: home
-
-hero:
-  name: FlowForge
-  text: Visual Git, Simplified
-  tagline: A native Git client with built-in Gitflow support, designed for developers who value speed and clarity.
-  actions:
-    - theme: brand
-      text: Download
-      link: /download
-    - theme: alt
-      text: Get Started
-      link: /getting-started
-    - theme: alt
-      text: View on GitHub
-      link: https://github.com/Atypical-Consulting/FlowForge
-
-features:
-  - title: Gitflow Built-In
-    details: Start, finish, and manage feature, release, and hotfix branches with a guided workflow — no command-line required. Gitflow ships as a toggleable extension you can disable for plain Git mode.
-  - title: Fast & Native
-    details: Built with Tauri and Rust for a lightweight, responsive experience that stays out of your way.
-  - title: Commit Graph
-    details: Read the history of all your branches in one table, beside their graph.
-  - title: GitHub Integration
-    details: Browse pull requests, create PRs from your current branch, and view issues — all without leaving FlowForge. Sign in via GitHub Device Flow.
-  - title: Conventional Commits
-    details: Write structured commit messages with a guided editor, live preview, scope autocomplete, and reusable templates. Ships as a toggleable built-in extension.
-  - title: Extensible Platform
-    details: Most of FlowForge is made of built-in extensions you can turn on and off — such as GitHub, Gitflow, Conventional Commits, Worktrees, and the file viewers. Only built-in extensions run for now.
+layout: page
+sidebar: false
+pageClass: home-page
+title: FlowForge, a Git client that runs Gitflow
+titleTemplate: false
+description: Free desktop Git client for macOS, Windows and Linux. FlowForge names the branch, picks its base, merges it where it belongs and tags the release.
 ---
+
+<Home />
