@@ -70,6 +70,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": { "signingIdentity": "-" },
     "linux": {
       "deb": { "depends": ["git"] },
       "appimage": { "files": { "/usr/bin/xdg-open": "linux/xdg-open" } }
