@@ -60,8 +60,6 @@ jobs:
           manifest-file: .release-please-manifest.json
 
   # Installers for every platform, attached to the release that release-please just created.
-  # tauri-action reuses an existing release when one already carries `tagName`, so the release
-  # body written by release-please (the changelog section) is kept and only the assets are added.
   build:
     name: build (${{ matrix.platform }})
     needs: release-please
