@@ -315,7 +315,7 @@ describe("useGitOpsStore", () => {
         expect(result).toBeNull();
         expect(mockCommands.listBranches).not.toHaveBeenCalled();
         expect(mockCommands.listAllBranches).not.toHaveBeenCalled();
-        expect(useGitOpsStore.getState().branchError).toBeTruthy();
+        expect(useGitOpsStore.getState().branchMutationError).toBeTruthy();
       });
     });
 
@@ -329,7 +329,8 @@ describe("useGitOpsStore", () => {
       const state = useGitOpsStore.getState();
       expect(result).toBeNull();
       expect(state.branchIsLoading).toBe(false);
-      expect(state.branchError).toBe("A branch named 'main' already exists");
+      // The banner of the list is for the list: it moves what is below it.
+      expect(state.branchError).toBeNull();
       expect(state.branchMutationError).toBe(
         "A branch named 'main' already exists",
       );

@@ -30,8 +30,9 @@ export interface BranchSlice {
   /** It takes long enough to offer to cancel it. */
   syncIsLong: boolean;
   /**
-   * Last error of any branch operation, shown as the branch panel banner.
-   * Reset whenever a list reload starts.
+   * Why the lists could not be loaded, shown as the branch panel banner.
+   * Not for a refused action: the next reload would take the banner away, and
+   * move the list under the pointer.
    */
   branchError: string | null;
   /**
@@ -86,11 +87,9 @@ export const createBranchSlice: StateCreator<
     action: string,
   ) => {
     if (belongsElsewhere(error)) return;
-    const message = getErrorMessage(error);
     set(
       {
-        branchError: message,
-        branchMutationError: message,
+        branchMutationError: getErrorMessage(error),
         branchIsLoading: false,
       },
       undefined,

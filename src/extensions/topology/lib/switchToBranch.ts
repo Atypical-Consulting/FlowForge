@@ -15,7 +15,7 @@ export async function switchToBranch(
     ? await store.checkoutRemoteBranch(name)
     : await store.checkoutBranch(name);
   if (!done) {
-    const reason = useGitOpsStore.getState().branchError;
+    const reason = useGitOpsStore.getState().branchMutationError;
     toast.error(`Could not switch to ${name}${reason ? `: ${reason}` : ""}`);
     return;
   }

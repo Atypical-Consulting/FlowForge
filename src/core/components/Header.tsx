@@ -134,7 +134,7 @@ export function Header() {
         } else {
           // The store returns false and records the reason (e.g. local
           // changes that the checkout would overwrite); surface it.
-          const message = useBranchStore.getState().branchError;
+          const message = useBranchStore.getState().branchMutationError;
           toast.error(
             message
               ? `Could not switch to ${branchName}: ${message}`
