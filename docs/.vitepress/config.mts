@@ -89,6 +89,12 @@ export default defineConfig({
 
     search: { provider: "local" },
 
+    notFound: {
+      title: "This page does not exist",
+      quote: "Check the address, or search the docs.",
+      linkText: "Go to the home page",
+    },
+
     footer: {
       message: "Free and open source, under the MIT licence.",
       copyright:
@@ -105,7 +111,7 @@ export default defineConfig({
 
   markdown: {
     theme: {
-      light: "catppuccin-latte",
+      light: "github-light-high-contrast",
       dark: "catppuccin-mocha",
     },
   },

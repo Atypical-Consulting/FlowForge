@@ -51,6 +51,15 @@
   color: var(--case-deep);
 }
 
+html {
+  scrollbar-color: var(--case) transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dark {
+  scrollbar-color: #6b4a78 transparent;
+}
+
 :focus-visible {
   outline: 3px solid currentcolor;
   outline-offset: 3px;
@@ -67,6 +76,11 @@
 .vp-doc h3 {
   font-weight: 750;
   letter-spacing: -0.015em;
+}
+
+.NotFound .title {
+  letter-spacing: -0.01em;
+  text-transform: none;
 }
 
 /* The bar of the home page lies on the desk, whatever the theme. */
@@ -86,6 +100,7 @@
 }
 
 /* The page has its own colours: the switch would change nothing there. */
+.home-page .VPLocalNav,
 .home-page .VPNavBarAppearance,
 .home-page .VPNavBarExtra .group:has(.appearance),
 .home-page .VPNavBar .divider,

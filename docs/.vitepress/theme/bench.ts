@@ -149,7 +149,8 @@ export interface Edge {
 /** Where things are drawn, for a distance between columns and rows. */
 export function layout(commits: Commit[], step: number, row: number) {
   const position = (c: Commit) => ({ x: c.id * step, y: rows[c.lane] * row });
-  // Leaves its row at once when it branches, at the last moment to merge
+  // main and develop are drawn whole, so a branch leaves them just before its
+  // first commit: any sooner, it would run through the branches between
   const edges = commits.flatMap((commit) =>
     commit.parents.map((id, i): Edge => {
       const parent = commits[id];
@@ -157,12 +158,11 @@ export function layout(commits: Commit[], step: number, row: number) {
       const b = position(commit);
       const merges = i > 0;
       const bend = step * 0.86;
-      const curve = (from: number, to: number) =>
-        `C${from + bend * 0.5} ${a.y} ${to - bend * 0.5} ${b.y} ${to} ${b.y}`;
-      let path = `M${a.x} ${a.y}`;
-      if (a.y === b.y) path += `H${b.x}`;
-      else if (merges) path += `H${b.x - bend}${curve(b.x - bend, b.x)}`;
-      else path += `${curve(a.x, a.x + bend)}H${b.x}`;
+      const from = b.x - bend;
+      const path =
+        a.y === b.y
+          ? `M${a.x} ${a.y}H${b.x}`
+          : `M${merges ? a.x : from} ${a.y}H${from}C${from + bend / 2} ${a.y} ${b.x - bend / 2} ${b.y} ${b.x} ${b.y}`;
       return {
         key: `${id}-${commit.id}`,
         at: commit.id,

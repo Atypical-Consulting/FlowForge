@@ -30,8 +30,10 @@ const drawing = computed(() =>
 );
 const shift = computed(() => {
   const end = (bench.value.commits.length - 1) * step.value;
-  const left = wide.value ? 150 : 90;
-  return Math.min(left, width.value - end - (wide.value ? 220 : 40));
+  // Under the headline, even where the page is wider than its text
+  const margin = Math.max(0, (width.value - 1440) / 2);
+  const left = margin + (wide.value ? 150 : 90);
+  return Math.min(left, width.value - margin - end - (wide.value ? 220 : 40));
 });
 const keyName = computed(
   () => bench.value.key[0].toUpperCase() + bench.value.key.slice(1),
@@ -69,7 +71,11 @@ onMounted(() => {
   });
   if (mat.value) watcher.observe(mat.value);
   // So that the first press is not a blank picture
-  for (const { id } of keys) new Image().src = withBase(`/keys/${id}.webp`);
+  for (const { id } of keys) {
+    const picture = new Image();
+    picture.fetchPriority = "low";
+    picture.src = withBase(`/keys/${id}.avif`);
+  }
 });
 onBeforeUnmount(() => {
   watcher?.disconnect();
@@ -123,7 +129,7 @@ onBeforeUnmount(() => {
 
       <div class="pad">
         <img
-          :src="withBase(`/keys/${pressed ?? 'idle'}.webp`)"
+          :src="withBase(`/keys/${pressed ?? 'idle'}.avif`)"
           width="2600"
           height="1200"
           fetchpriority="high"
@@ -264,8 +270,27 @@ svg {
 .pad button {
   position: absolute;
   border-radius: 14px;
+  cursor: pointer;
   pointer-events: auto;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* A light on the cap, which is narrower at the top */
+.pad button::before {
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(5% 0, 95% 0, 100% 100%, 0 100%);
+  content: "";
+}
+
+.pad button:last-of-type::before {
+  clip-path: polygon(1.5% 0, 98.5% 0, 100% 100%, 0 100%);
+}
+
+@media (hover: hover) {
+  .pad button:hover::before {
+    backdrop-filter: brightness(1.09);
+  }
 }
 
 .pad button:focus-visible {

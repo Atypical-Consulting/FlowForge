@@ -96,4 +96,16 @@ describe("the Gitflow graph", () => {
       commits.reduce((n, c) => n + c.parents.length, 0),
     );
   });
+
+  it("draws a hotfix clear of the feature finished before it", () => {
+    let bench = finish(start(finish(opening()), "feature"));
+    const feature = bench.commits.findLast((c) => c.lane === "feature");
+    bench = start(bench, "hotfix");
+    const first = bench.commits.length - 2;
+    const edge = layout(bench.commits, 100, 60).edges.find(
+      (e) => e.at === first,
+    );
+    const from = Number(edge?.path.match(/^M([\d.]+)/)?.[1]);
+    expect(from).toBeGreaterThan((feature?.id ?? 0) * 100);
+  });
 });

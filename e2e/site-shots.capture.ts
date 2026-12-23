@@ -155,52 +155,48 @@ async function open(app: App, page: Page, repo: Repo, theme: string) {
   repo.git("checkout", "-q", "feature/checkout");
 }
 
-for (const theme of ["dark", "light"]) {
-  test(`history ${theme}`, async ({ app, page, createRepo }) => {
-    const repo = createRepo("shop");
-    shop(repo);
-    await open(app, page, repo, theme);
-    await page.getByRole("button", { name: "History", exact: true }).click();
-    await page.waitForTimeout(2500);
-    await page.screenshot({ path: `${out}/history-${theme}.png` });
-  });
+test("history", async ({ app, page, createRepo }) => {
+  const repo = createRepo("shop");
+  shop(repo);
+  await open(app, page, repo, "dark");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.waitForTimeout(2500);
+  await page.screenshot({ path: `${out}/history-dark.png` });
+});
 
-  test(`changes ${theme}`, async ({ app, page, createRepo }) => {
-    const repo = createRepo("shop");
-    shop(repo);
-    repo.write(
-      "src/cart.ts",
-      cart
-        .replace(
-          "  let total = 0;\n  for (const line of lines) {\n    total += line.quantity * line.unitPrice;\n  }\n  return total;",
-          "  return lines.reduce(\n    (total, line) => total + line.quantity * line.unitPrice,\n    0,\n  );",
-        )
-        .replace(
-          "export function summary",
-          "export function shipping(total: number): number {\n  return total >= 50 ? 0 : 4.9;\n}\n\nexport function summary",
-        ),
-    );
-    repo.write("src/shipping.test.ts", 'test("free from 50", () => {});\n');
-    repo.write("src/address.ts", "export const required = true;\n");
-    repo.git("add", "src/address.ts");
-    await open(app, page, repo, theme);
-    await page.getByText("cart.ts", { exact: true }).first().click();
-    await page
-      .getByPlaceholder("Commit message...")
-      .fill("feat(cart): free shipping from 50");
-    await page.waitForTimeout(3000);
-    await page.screenshot({ path: `${out}/changes-${theme}.png` });
-  });
+test("changes", async ({ app, page, createRepo }) => {
+  const repo = createRepo("shop");
+  shop(repo);
+  repo.write(
+    "src/cart.ts",
+    cart
+      .replace(
+        "  let total = 0;\n  for (const line of lines) {\n    total += line.quantity * line.unitPrice;\n  }\n  return total;",
+        "  return lines.reduce(\n    (total, line) => total + line.quantity * line.unitPrice,\n    0,\n  );",
+      )
+      .replace(
+        "export function summary",
+        "export function shipping(total: number): number {\n  return total >= 50 ? 0 : 4.9;\n}\n\nexport function summary",
+      ),
+  );
+  repo.write("src/shipping.test.ts", 'test("free from 50", () => {});\n');
+  repo.write("src/address.ts", "export const required = true;\n");
+  repo.git("add", "src/address.ts");
+  await open(app, page, repo, "light");
+  await page.getByText("cart.ts", { exact: true }).first().click();
+  await page
+    .getByPlaceholder("Commit message...")
+    .fill("feat(cart): free shipping from 50");
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: `${out}/changes-light.png` });
+});
 
-  test(`finish ${theme}`, async ({ app, page, createRepo }) => {
-    const repo = createRepo("shop");
-    shop(repo);
-    await open(app, page, repo, theme);
-    await page.getByText("Gitflow", { exact: true }).click();
-    await page.getByRole("button", { name: "Finish Feature" }).click();
-    await page.waitForTimeout(1000);
-    await page
-      .getByRole("dialog")
-      .screenshot({ path: `${out}/finish-${theme}.png` });
-  });
-}
+test("finish", async ({ app, page, createRepo }) => {
+  const repo = createRepo("shop");
+  shop(repo);
+  await open(app, page, repo, "dark");
+  await page.getByText("Gitflow", { exact: true }).click();
+  await page.getByRole("button", { name: "Finish Feature" }).click();
+  await page.waitForTimeout(1000);
+  await page.getByRole("dialog").screenshot({ path: `${out}/finish-dark.png` });
+});

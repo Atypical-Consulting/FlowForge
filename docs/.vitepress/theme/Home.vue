@@ -58,8 +58,8 @@ const inside = [
         <div class="get">
           <p>A free Git client that runs Gitflow for you.</p>
           <a class="keycap" :href="file ? file.url : '#download'">
-            <img :src="withBase('/keys/download.webp')" alt="" />
-            <img :src="withBase('/keys/download-down.webp')" alt="" />
+            <img :src="withBase('/keys/download.avif')" alt="" />
+            <img :src="withBase('/keys/download-down.avif')" alt="" />
             <span>{{
               file ? `Download for ${systems[target!]}` : "Download FlowForge"
             }}</span>
@@ -142,7 +142,7 @@ const inside = [
         <h2>And the rest of your Git day</h2>
         <img
           class="palette"
-          :src="withBase('/keys/palette.webp')"
+          :src="withBase('/keys/palette.avif')"
           width="1200"
           height="760"
           loading="lazy"
@@ -254,7 +254,7 @@ dt a:hover {
   position: relative;
   display: block;
   aspect-ratio: 3.585;
-  margin: 0.6rem 0 0.9rem;
+  margin: 0.6rem 0 1.25rem;
   border-radius: 14px;
   color: var(--cream);
   font-size: 1.375rem;
@@ -381,10 +381,11 @@ dt a:hover {
 }
 
 .palette {
-  width: 118%;
+  --w: min(118%, 36rem);
+  width: var(--w);
   max-width: none;
   height: auto;
-  margin: -12% -12% -14%;
+  margin: -3.5rem 0 -4rem calc(var(--w) * -0.1);
 }
 
 .inside p {
@@ -447,9 +448,6 @@ dd {
     height: clamp(24rem, 55vw, 30rem);
   }
 
-  .palette {
-    max-width: 34rem;
-  }
 }
 
 /* Not the whole window, but large enough to read */

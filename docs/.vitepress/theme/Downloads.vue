@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { withBase } from "vitepress";
+import Command from "./Command.vue";
 import { currentInstallers } from "./current";
 import { type Installer, releasesPage, type Target } from "./release";
 
@@ -49,7 +50,7 @@ const available = (rows: Row[]) =>
 </script>
 
 <template>
-  <div class="downloads">
+  <div class="downloads"><div class="systems">
     <section v-for="s in systems" :key="s.id">
       <a
         class="key"
@@ -57,7 +58,7 @@ const available = (rows: Row[]) =>
         :aria-label="`Download FlowForge for ${s.name}`"
       >
         <img
-          :src="withBase(`/keys/${s.id}.webp`)"
+          :src="withBase(`/keys/${s.id}.avif`)"
           width="1200"
           height="760"
           loading="lazy"
@@ -83,7 +84,7 @@ const available = (rows: Row[]) =>
             Apple has not notarized it, so macOS says it is damaged until you
             do.
           </p>
-          <pre><code>xattr -cr /Applications/FlowForge.app</code></pre>
+          <Command text="xattr -cr /Applications/FlowForge.app" />
         </template>
         <p v-else-if="s.id === 'windows'">
           The installer is not signed. If SmartScreen stops it, choose
@@ -91,22 +92,35 @@ const available = (rows: Row[]) =>
         </p>
         <template v-else>
           <p>Make the AppImage executable, then open it.</p>
-          <pre><code>chmod +x FlowForge_*.AppImage</code></pre>
+          <Command text="chmod +x FlowForge_*.AppImage" />
         </template>
       </div>
     </section>
-  </div>
+  </div></div>
 </template>
 
 <style scoped>
 .downloads {
+  container-type: inline-size;
+}
+
+.systems {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  justify-items: start;
   gap: 3rem clamp(1.5rem, 4vw, 4rem);
 }
 
+/* Three or one, never two and an orphan */
+@container (min-width: 43rem) {
+  .systems {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
 section {
+  width: 100%;
   min-width: 0;
+  max-width: 28rem;
 }
 
 .key {
@@ -133,6 +147,7 @@ section {
 }
 
 .needs {
+  text-wrap: balance;
   margin: 0 0 1rem;
   font-weight: 700;
 }
@@ -172,22 +187,5 @@ li span {
 .first p {
   margin: 0;
   line-height: 1.5;
-}
-
-pre {
-  margin: 0.8rem 0 0;
-  padding: 0.75rem 0.9rem;
-  border-radius: 8px;
-  background: var(--case-deep);
-  color: var(--cream);
-  overflow-x: auto;
-}
-
-pre code {
-  padding: 0;
-  background: none;
-  color: inherit;
-  font-family: var(--vp-font-family-mono);
-  font-size: 0.75rem;
 }
 </style>
